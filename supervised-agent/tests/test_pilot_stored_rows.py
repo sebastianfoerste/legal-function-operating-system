@@ -25,14 +25,22 @@ from typing import Any
 
 import pytest
 
+import runtime_agent.app as runtime_app
 from src.pilot import api as api_module
 from src.pilot import deliverable
+from src.pilot import service as service_module
 from src.pilot.api import PilotApi
 from src.pilot.cli import main as pilot_cli
 from src.pilot.onboarding import SYNTHETIC_ACTORS
 from src.pilot.review_room import REVIEW_ROOM_HTML
 from src.pilot.scenario_runner import ScenarioRunner
-from src.pilot.service import InvalidCommandError, PermissionDeniedError, PilotService, Stamp
+from src.pilot.service import (
+    InvalidCommandError,
+    PermissionDeniedError,
+    PilotError,
+    PilotService,
+    Stamp,
+)
 from src.pilot.store import PilotStore
 from tests.pilot_support import (
     APPROVER_GC,
@@ -352,8 +360,135 @@ def _documented() -> set[tuple[int, str]]:
     guide = (DOCS / "API.md").read_text(encoding="utf-8")
     table = guide.split("Answers to a refused request or command:", 1)[1].split("\n\n")[1]
     rows = [re.match(r"\| (\d{3}) \| `(\w+)` \|", line) for line in table.splitlines()[2:]]
-    assert all(rows) and len(rows) >= 9
+    assert all(rows) and len(rows) == len(DOCUMENTED)
     return {(int(row[1]), row[2]) for row in rows if row}
+
+
+# Every answer to a refused request or command that the API gives, as the guide lists them.
+# 400 `pilot_error` was answered and not listed until 2026-11-30.
+DOCUMENTED = {
+    (400, "pilot_error"),
+    (401, "actor_required"),
+    (403, "host_not_allowed"),
+    (403, "origin_not_allowed"),
+    (403, "permission_denied"),
+    (404, "not_found"),
+    (409, "stale_submission"),
+    (409, "transition_blocked"),
+    (409, "export_blocked"),
+    (422, "invalid_command"),
+}
+# A command the API cannot take as it is: the revision it was made against is missing.
+MALFORMED = {"command": "approve", "args": {"note": NOTE}}
+
+
+def test_the_guide_lists_every_answer_to_a_refused_request() -> None:
+    assert _documented() == DOCUMENTED
+    # Each error class of the service has the status and the word the guide lists for it.
+    classes = {(error.status, error.code) for error in _error_classes(PilotError)}
+    assert classes == DOCUMENTED - {
+        (401, "actor_required"),
+        (403, "host_not_allowed"),
+        (403, "origin_not_allowed"),
+        (409, "export_blocked"),
+    }
+
+
+def _error_classes(base: type[PilotError]) -> Iterator[type[PilotError]]:
+    yield base
+    for sub in base.__subclasses__():
+        yield from _error_classes(sub)
+
+
+def _body_refused(api: PilotApi, path: str, actor: str, body: dict[str, Any]) -> str:
+    """The message of the 400 `pilot_error` this body gets."""
+
+    status, payload, _ = api.handle("POST", path, {"X-Pilot-Actor": actor}, body)
+    assert (status, payload["error"], sorted(payload)) == (
+        400,
+        "pilot_error",
+        ["error", "message"],
+    ), payload
+    return str(payload["message"])
+
+
+def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
+    base: Path, tmp_path
+) -> None:
+    # When 400 `pilot_error` is answered: each case of the guide's row, and no other place
+    # in the API raises the plain error.
+    api = _copy(base, tmp_path, "B28")
+    matter = SPECIALIST_MATTER
+    with api.service.store.reading() as connection:
+        stored = list(connection.iterdump())
+    current = revision(api.service, matter)
+    commands, presence = (
+        f"/pilot/api/matters/{matter}/{tail}" for tail in ("commands", "presence")
+    )
+    needs = "a command needs: command, expected_revision (integer) and args"
+    command = {"command": "approve", "expected_revision": current, "args": {"note": NOTE}}
+    for body in (
+        MALFORMED,
+        {**command, "command": 7},
+        {**command, "expected_revision": str(current)},
+        {**command, "args": ["note"]},
+        {},
+    ):
+        assert _body_refused(api, commands, APPROVER_GC, body) == needs, body
+    # A command is answered so before the actor is looked up.
+    assert _body_refused(api, commands, "syn-nobody", MALFORMED) == needs
+    opened = "/pilot/api/matters"
+    assert _body_refused(api, opened, REQUESTER, {"scenario_id": "no-such"}) == (
+        "unknown scenario no-such"
+    )
+    for facts in ({"not_a_required_fact": "text"}, {"business_owner": 7}, ["business_owner"]):
+        body = {"scenario_id": "routine", "facts": facts}
+        assert _body_refused(api, opened, REQUESTER, body) == (
+            "facts must map required fact names to text"
+        )
+    intake = scenario("routine")["intake"]
+    not_base64 = {"intake": intake, "document_base64": "not base64!"}
+    assert _body_refused(api, opened, REQUESTER, not_base64) == (
+        "document_base64 is not valid base64"
+    )
+    loaded = "presence needs the revision you loaded (an integer)"
+    for body in (
+        {},
+        {"revision": "1"},
+        {"revision": True},
+        {"revision": -1},
+        {"revision": current + 1},
+    ):
+        assert _body_refused(api, presence, OWNER, body) == loaded, body
+    # Nothing was written: no matter was opened and no refusal was logged on the matter.
+    with api.service.store.reading() as connection:
+        assert list(connection.iterdump()) == stored
+
+    guide = (DOCS / "API.md").read_text(encoding="utf-8")
+    [row] = [line for line in guide.splitlines() if line.startswith("| 400 | `pilot_error` |")]
+    assert row == (
+        "| 400 | `pilot_error` | A request body the route cannot take as it is: a command "
+        "whose `command` is not text, whose `expected_revision` is not an integer or whose "
+        "`args` is not an object; a matter opened with an unknown `scenario_id`, with `facts` "
+        "that do not map required fact names to text, or with a `document_base64` that is not "
+        "base64; or a presence check-in whose `revision` is not an integer from 0 to the "
+        "matter's current revision. A command is answered so before the actor is looked up, "
+        "and nothing is written |"
+    )
+    # The plain error is raised where a body is read, in the API, and nowhere else.
+    api_source = Path(api_module.__file__).read_text(encoding="utf-8")
+    service_source = Path(service_module.__file__).read_text(encoding="utf-8")
+    assert api_source.count("raise PilotError(") == 5
+    assert service_source.count("raise PilotError(") == 0
+    # What the server itself refuses before the API sees a body is said below the table.
+    flat = " ".join(guide.split())
+    assert (
+        "The server refuses a POST that it cannot read before the pilot API sees it, with "
+        "`error` alone: 415 `unsupported_media_type` unless the content type is "
+        "`application/json`, 400 `invalid_content_length`, 413 `payload_too_large` for a body "
+        "above 1 MiB, and 400 `invalid_json` for a body that is not a JSON object."
+    ) in flat
+    assert runtime_app.MAX_BODY_BYTES == 1 << 20
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -392,6 +527,9 @@ def _requests(
                     "args": args,
                 }
                 yield "POST", f"/pilot/api/matters/{matter}/commands", actor, body
+    # A command without the revision it was made against, which no row of the store decides.
+    for matter in matters:
+        yield "POST", f"/pilot/api/matters/{matter}/commands", OWNER, dict(MALFORMED)
 
 
 def _ask_everything(
@@ -481,7 +619,7 @@ def test_the_healthy_store_answers_every_request_in_documented_words(base: Path,
     answers = _ask_everything(base, tmp_path, None, None)
     assert _worded(answers) == []
     statuses = {status for *_, status, _ in answers}
-    assert statuses == {200, 403, 409, 422}
+    assert statuses == {200, 400, 403, 409, 422}
     opened = [path for _, path, _, _, status, _ in answers if path.endswith("/package")]
     assert opened and len(answers) > 200
 

@@ -595,18 +595,108 @@ class PilotService:
             matter_id,
         )
 
-    @staticmethod
-    def _manifest_body(row: Mapping[str, Any] | sqlite3.Row) -> dict[str, Any]:
+    def _manifest_body(self, row: Mapping[str, Any] | sqlite3.Row) -> dict[str, Any]:
         """The body of a stored manifest, or an error that names the matter.
 
         The manifest of an internal review draft and that of a delivery package have the
-        same fields (``deliverable.MANIFEST_FIELDS``).
+        same fields (``deliverable.MANIFEST_FIELDS``). The folder it names is read with
+        them: a manifest whose folder is not a folder of its matter under the export root
+        cannot be read either (``_manifest_folder``), for every reader of the manifest.
         """
 
         what = f"a manifest of matter {row['matter_id']}"
-        return PilotService._stored_json(
+        body = self._stored_json(
             row["body"], what, "manifest", deliverable.MANIFEST_FIELDS, row["matter_id"]
         )
+        self._manifest_folder(row["matter_id"], body)
+        return body
+
+    def _export_folder(self, matter_id: str, folder: str) -> Path | None:
+        """``folder`` under the export root, if it is a folder of ``matter_id`` there.
+
+        The one place that joins the folder of an export to the export root. ``folder`` is
+        the path a manifest names, relative to the export root: the matter, the version and
+        the folder of the export (``<matter>/v<n>/delivery``). It is read from the store
+        when a package is opened or checked, and it is made here when an export is
+        written. Either way the joined path is resolved, so that ``..``, an absolute path
+        and a link are followed, and it has to lie inside the matter's own folder, which
+        is the folder by the matter's id directly under the export root. ``None`` says
+        that it does not. A matter whose id is no single folder name (``..``, or an id
+        with a slash) has no such folder, so nothing is written or opened for it: a
+        manifest names its folder by the last three parts of the path, which for such an
+        id is not where the files are.
+        """
+
+        try:
+            root = self.export_root.resolve()
+            own, path = (root / matter_id).resolve(), (root / folder).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None  # a link that leads nowhere, or text that is no path
+        return path if own.parent == root and path != own and path.is_relative_to(own) else None
+
+    def _manifest_folder(self, matter_id: str, body: Mapping[str, Any]) -> Path:
+        """The folder a stored manifest names, or the error of a manifest that cannot be read.
+
+        The stored text is not trusted. Until 2026-11-30 it was joined to the export root
+        as it was, so someone who edited the store could make the package route serve a
+        file from anywhere on the machine, or the package of another matter. A folder
+        that is not one of the matter's own under the export root is now a problem in the
+        field ``folder``, answered in the words of every other stored row that cannot be
+        read. The error names the matter and repeats nothing of the stored text, and no
+        file is opened.
+        """
+
+        path = self._export_folder(matter_id, body["folder"])
+        if path is None:
+            raise self._unreadable(
+                f"a manifest of matter {matter_id}",
+                "manifest",
+                [("folder", "not_a_folder_of_the_matter_in_the_export_folder")],
+                matter_id,
+            )
+        return path
+
+    # What the folder of an export is called. The first export of a kind for a version
+    # has the folder by this name; a later one for the same version has the name with its
+    # number after it (``delivery-2``).
+    _FOLDER_OF_KIND = {"internal_review": "internal-review", "delivery_package": "delivery"}
+
+    def _new_export_folder(self, ctx: _Ctx, kind: str) -> Path:
+        """The folder a new export of ``kind`` for the current version is written into.
+
+        A folder that a stored manifest names is never written again. The first export of
+        a kind for a version gets the folder it always had, ``<matter>/v<n>/delivery`` or
+        ``<matter>/v<n>/internal-review``, so a matter that is exported once per version
+        writes what it wrote before. A later export of that kind for the same version
+        gets a folder of its own beside it, numbered in the order of preparation:
+        ``delivery-2`` for the second package, ``delivery-3`` for the third. Until
+        2026-11-30 it wrote into the folder of the first, in place of its files, and the
+        first manifest stayed in the store with the hashes of files that were gone.
+
+        The number is one more than the stored manifests of that kind for the version. A
+        store written before 2026-11-30 can hold two manifests that name one folder, so
+        the folder is also compared with what every stored manifest of the matter names,
+        and the next free number is taken. A stored manifest that cannot be read
+        therefore stops the export before anything is written.
+        """
+
+        rows = ctx.connection.execute(
+            "SELECT * FROM deliverable_manifests WHERE matter_id = ? ORDER BY manifest_id",
+            (ctx.matter_id,),
+        ).fetchall()
+        named = {self._manifest_folder(row["matter_id"], self._manifest_body(row)) for row in rows}
+        number = 1 + sum(row["kind"] == kind and row["version"] == ctx.version for row in rows)
+        base = f"{ctx.matter_id}/v{ctx.version}/{self._FOLDER_OF_KIND[kind]}"
+        while True:
+            folder = self._export_folder(ctx.matter_id, base if number == 1 else f"{base}-{number}")
+            if folder is None:
+                raise InvalidCommandError(
+                    f"no export is written for matter {ctx.matter_id}: the folder it would "
+                    "be written into is not a folder of the matter under the export root"
+                )
+            if folder not in named:
+                return folder
+            number += 1
 
     @staticmethod
     def _assigned(connection: sqlite3.Connection, matter_id: str) -> dict[str, list[str]]:
@@ -2425,7 +2515,7 @@ class PilotService:
             started = time.perf_counter()
             manifest = deliverable.write_internal_review_export(
                 self._package_data(ctx, eligibility),
-                self.export_root / ctx.matter_id / f"v{ctx.version}" / "internal-review",
+                self._new_export_folder(ctx, "internal_review"),
             )
             self._store_manifest(ctx, "internal_review", manifest)
             self._event(
@@ -2449,7 +2539,7 @@ class PilotService:
             started = time.perf_counter()
             manifest = deliverable.write_delivery_package(
                 self._package_data(ctx, eligibility),
-                self.export_root / ctx.matter_id / f"v{ctx.version}" / "delivery",
+                self._new_export_folder(ctx, "delivery_package"),
             )
             self._store_manifest(ctx, "delivery_package", manifest)
             self._event(
@@ -3202,6 +3292,12 @@ class PilotService:
     def package_file(self, actor_id: str, matter_id: str) -> Path:
         """The customer package of a delivery that stands. Refused in every other case.
 
+        The file is opened from the folder the manifest of that delivery names, which
+        for a second package of one version is a folder of its own (``_new_export_folder``).
+        A folder that is not one of the matter's own under the export root is refused
+        with the error of a manifest that cannot be read, and no file is opened
+        (``_manifest_folder``).
+
         A delivery that stands but whose file is gone from the export folder is a fault in
         the store. It is answered as not found, with the file named, so the reader learns
         what is missing.
@@ -3214,8 +3310,9 @@ class PilotService:
             standing, reason = self._standing_package(ctx)
             if standing is None:
                 raise PermissionDeniedError(reason or NO_PACKAGE)
-            folder = self._manifest_body(standing)["folder"]
-            path = self.export_root / folder / "customer-package.html"
+            body = self._manifest_body(standing)
+            folder = body["folder"]
+            path = self._manifest_folder(ctx.matter_id, body) / "customer-package.html"
             if not path.is_file():
                 raise NotFoundError(
                     "the package file of this delivery is missing from the export folder: "

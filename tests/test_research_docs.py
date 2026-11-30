@@ -913,6 +913,58 @@ APPROVAL_CONSEQUENCES = (
     "Unchanged: the stored state, the state machine, the export gate's checks and their "
     "wording, the events, `legal-workflow-controls.v1` and every schema.",
 )
+# The note of 2026-11-30 in ADR 0013, which records what a delivery manifest is bound to: a
+# folder that a stored manifest names is never written again (the owner's decision 4 of
+# 2026-11-25). In the order of the note. supervised-agent/tests/test_pilot_export_folders.py
+# pins the behaviour.
+EXPORT_FOLDERS_NOTE = (
+    "Note (2026-11-30): a folder that a stored manifest names is never written again.",
+    "The owner decided it on 2026-11-25.",
+    "A delivery manifest is bound to the version and the reviewed state (Decision 1), and it "
+    "lists its files with their hashes.",
+    "`prepare_delivery` wrote every package of a version into one folder, "
+    "`<matter>/v<n>/delivery`.",
+    "A second package for the same version, after a revision request without a new version, a "
+    "new final approval and a new `prepare_delivery`, wrote its files in place of the first.",
+    "The first manifest stayed in the store with the hashes of files that were gone, so what "
+    "the first approval had been given a package for could no longer be checked.",
+    # The rule.
+    "**The rule.** The first package of a version keeps that folder, so a matter that is "
+    "delivered once writes what it wrote before.",
+    "A later package for the same version gets a folder of its own beside it, numbered in the "
+    "order of preparation (`delivery-2`, `delivery-3`), and its manifest names that folder.",
+    "Nothing a stored manifest names is overwritten or deleted.",
+    "**What is opened.** The room and the package route open the package that stands from the "
+    "folder its manifest names.",
+    "**Internal review exports** follow the same rule (`internal-review-2`).",
+    "The three scenario scripts export a version at most once per kind, so a fresh rehearsal "
+    "writes the folders of the dated one.",
+    # The folder of a stored manifest.
+    "**The folder is read with the manifest.** The folder a stored manifest names has to be a "
+    "folder of its matter under the export root.",
+    "It is joined to the export root in one place, and `..`, an absolute path and a link are "
+    "followed first.",
+    "A manifest that names another folder cannot be read: the package route, every view of "
+    "the matter and the rehearsal's integrity check answer the error of a stored row that "
+    "cannot be read, with the problem in the field `folder`, and no file is opened.",
+    "Until 2026-11-30 the stored text was joined as it was, so an edited store could make the "
+    "route serve a file from outside the export root or the package of another matter.",
+    "**The same place refuses an export.** The folder of a new export begins with the "
+    "matter's id, which the API takes as text when a matter is opened.",
+    "An export for a matter whose id is not one folder name is refused, and nothing is "
+    "written: the id `..` leads out of the export root, and for an id with a slash the "
+    "manifest would name another folder than the one the files are in.",
+    "**A new export reads the stored manifests first**, to know which folders are taken.",
+    "A manifest that cannot be read stops `prepare_delivery` and `export_internal_review` "
+    "before anything is written.",
+    # An older store, and what did not change.
+    "**A store written before 2026-11-30** can hold two manifests that name one folder.",
+    "Both are kept as they are, the next package of that version gets the next number, and "
+    "the integrity check fails for the manifest whose files were replaced.",
+    "**Unchanged.** The fields of a manifest, what a package contains, the export gate, the "
+    "state machine, when a delivery stands, and every schema.",
+    "The dated rehearsal keeps its files.",
+)
 # F3 of the plan: the two states that show "In review" in one case each, where the spec says
 # it and where its acceptance says it.
 F3_EXCEPTION = (
@@ -1558,9 +1610,16 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         opening = (
             "- Pilot: a final approval is refused where no delivery package could follow it. "
         )
-        [entry] = [line for line in changed.splitlines() if line.startswith(opening)]
-        # New entries go on top of their subsection.
-        self.assertEqual(changed.strip().splitlines()[0], entry)
+        entries = changed.strip().splitlines()
+        [entry] = [line for line in entries if line.startswith(opening)]
+        # New entries go on top of their subsection: this one stands above the entry of the
+        # change that was built before it.
+        [earlier] = [
+            line
+            for line in entries
+            if line.startswith("- Pilot: a comment whose state changed after a final approval ")
+        ]
+        self.assertLess(entries.index(entry), entries.index(earlier))
         place = 0
         for sentence in (
             "The owner decided it on 2026-11-25 and it was built on 2026-11-30.",
@@ -1670,6 +1729,83 @@ class ApprovalRecordTest(unittest.TestCase):
         rejected = _flat(text.split("\n## Alternatives rejected\n", 1)[1])
         self.assertIn("**Leave the way back.**", rejected)
         self.assertIn("**Count the reopenings of every comment, zero included.**", rejected)
+
+    def test_the_record_says_that_a_folder_a_manifest_names_is_never_written_again(self) -> None:
+        # The note stands after the consequences and before the alternatives, as the only
+        # dated note of the record, and the decision above it is as it was.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"])
+        before, after = text.split("\nNote (2026-11-30):", 1)
+        self.assertIn("\n## Consequences\n", before)
+        note, rest = after.split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assert_in_order(_flat("Note (2026-11-30):" + note), EXPORT_FOLDERS_NOTE)
+        self.assertNotIn("delivery-2", before)
+
+    def test_the_changelog_says_where_a_later_export_of_one_version_is_written(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        opening = "- Pilot: a folder that a stored manifest names is never written again. "
+        entries = changed.strip().splitlines()
+        [entry] = [line for line in entries if line.startswith(opening)]
+        # New entries go on top of their subsection: this one stands above the entry of the
+        # change that was built before it.
+        [earlier] = [
+            line
+            for line in entries
+            if line.startswith("- Pilot: a final approval is refused where no delivery package ")
+        ]
+        self.assertLess(entries.index(entry), entries.index(earlier))
+        self.assert_in_order(
+            entry,
+            (
+                "The owner decided it on 2026-11-25 and it was built on 2026-11-30.",
+                "A second package for the same version, after a revision request without a new "
+                "version, a new final approval and a new `prepare_delivery`, wrote its files "
+                "into that folder in place of the first, and the first manifest stayed in the "
+                "store with the hashes of files that were gone.",
+                "`export_internal_review` did the same in `internal-review/`.",
+                "The first export of a kind for a version keeps the folder it had, so a matter "
+                "that is exported once per version writes what it wrote before:",
+                "A later export of that kind for the same version gets a folder of its own "
+                "beside it, numbered in the order of preparation (`delivery-2`, `delivery-3`, "
+                "`internal-review-2`), and its manifest names that folder.",
+                "The room and the package route open the package that stands from the folder "
+                "its manifest names, while it stands and after it was accepted.",
+                "Nothing a stored manifest names is overwritten or deleted, and the rehearsal's "
+                'check "package files match the stored manifest" compares each manifest with '
+                "the files in its own folder.",
+                "The folder a stored manifest names is now joined to the export root in one "
+                "place, which follows `..`, an absolute path and a link first and takes only a "
+                "folder of the matter under the export root.",
+                "A manifest that names such a folder is answered as a manifest that cannot be "
+                "read (422 `invalid_command`, the problem in the field `folder`) by the package "
+                "route, by every view of the matter and by `verify`, and no file is opened.",
+                "The same place refuses an export for a matter whose id is not one folder name, "
+                "such as `..` or an id with a slash; for the id `..` the export was written "
+                "beside the export root before.",
+                "`prepare_delivery` and `export_internal_review` read the stored manifests of "
+                "the matter first, for the folders that are taken, and write nothing where one "
+                "cannot be read;",
+                "A store written before this change can hold two manifests that name one "
+                "folder: both are kept as they are, the next package of that version gets the "
+                "next number, and the check fails for the manifest whose files were replaced.",
+                "No schema, no field of a manifest and no committed example changes.",
+            ),
+        )
+        # The answer the API guide did not list has its own entry among the fixes.
+        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+        listed = [
+            line
+            for line in fixed.splitlines()
+            if line.startswith(
+                "- `supervised-agent/docs/API.md` lists the answer 400 `pilot_error`. The pilot "
+                "API gave that answer and the guide's table of answers to a refused request did "
+                "not list it. "
+            )
+        ]
+        self.assertEqual(len(listed), 1)
 
     def test_the_index_lists_every_record_and_no_other(self) -> None:
         adr = ROOT / "docs" / "adr"

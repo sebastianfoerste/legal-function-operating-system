@@ -102,12 +102,15 @@ def _stored_page(service: PilotService, matter: str) -> str:
 
     with service.store.reading() as connection:
         row = connection.execute(
-            "SELECT version FROM deliverable_manifests WHERE matter_id = ? AND kind = "
+            "SELECT version, body FROM deliverable_manifests WHERE matter_id = ? AND kind = "
             "'delivery_package' ORDER BY manifest_id DESC LIMIT 1",
             (matter,),
         ).fetchone()
-    folder = service.export_root / matter / f"v{row['version']}" / "delivery"
-    return (folder / "customer-package.html").read_text(encoding="utf-8")
+    # The folder the manifest names. The first package of a version has `delivery`, and a
+    # later one for the same version a folder of its own beside it (`delivery-2`).
+    named = json.loads(row["body"])["folder"]
+    assert named.startswith(f"{matter}/v{row['version']}/delivery"), named
+    return (service.export_root / named / "customer-package.html").read_text(encoding="utf-8")
 
 
 def _stored_manifests(service: PilotService, matter: str) -> list[dict[str, Any]]:

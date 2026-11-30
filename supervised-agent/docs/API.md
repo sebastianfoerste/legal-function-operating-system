@@ -296,6 +296,16 @@ the delivery stands but its
 `customer-package.html` is missing from the export folder, the route answers 404
 `not_found` and names the missing file.
 
+The route opens the file from the folder the manifest of that delivery names. The first
+package of a version is in `<matter>/v<n>/delivery`. A later package for the same version
+has a folder of its own beside it (`delivery-2`, then `delivery-3`), so an earlier package
+of the version is never written over, and the route serves the one that stands. A folder
+that a stored manifest names has to be a folder of its matter under the export root. A
+manifest that names another folder, outside the export root or of another matter, is
+answered 422 `invalid_command` as a manifest that cannot be read, with the problem in the
+field `folder`, by the package route and by every view of the matter, and no file is
+served.
+
 `requester_status` also goes by whether a package can be prepared. A matter that is
 `approved` while `prepare_delivery` would be refused has the stage `in_review` and the
 label "In review", not `approved` and "Approved". Its explanation is "The review was
@@ -381,12 +391,15 @@ actor record is installation data and the fault must be seen. The review room th
 `prepare_delivery` and `export_internal_review`, which read every actor record for the
 names in the files they write, stop with it too and write nothing; for the record of an
 actor who signed off or approved they are answered with the message on an actor who
-decided, which the gate gives first.
+decided, which the gate gives first. Both commands also read every stored manifest of the
+matter, for the folders that are taken, and stop on one that cannot be read before they
+write anything.
 
 Answers to a refused request or command:
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
+| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer or whose `args` is not an object; a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, or with a `document_base64` that is not base64; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
 | 401 | `actor_required` | No actor header |
 | 403 | `host_not_allowed` | The `Host` header is not this server |
 | 403 | `origin_not_allowed` | The `Origin` header names another origin |
@@ -396,6 +409,11 @@ Answers to a refused request or command:
 | 409 | `transition_blocked` | Evidence is missing; `evidence` lists each item |
 | 409 | `export_blocked` | The export gate refused; `checks` lists each condition |
 | 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that cannot be read. For such a row the message says what the row is, naming the matter, or the actor for an actor record, says how many problems the stored text has and in which field the first one is, and repeats nothing of the stored text |
+
+The server refuses a POST that it cannot read before the pilot API sees it, with `error`
+alone: 415 `unsupported_media_type` unless the content type is `application/json`, 400
+`invalid_content_length`, 413 `payload_too_large` for a body above 1 MiB, and 400
+`invalid_json` for a body that is not a JSON object.
 
 Scripted fixture timestamps cannot be set through this API.
 

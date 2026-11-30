@@ -101,6 +101,53 @@ The records described this as a way back, and tests pinned it.
   `tests/test_research_docs.py` pins this record, its row in the index and the note in
   ADR 0011.
 
+Note (2026-11-30): a folder that a stored manifest names is never written again. The
+owner decided it on 2026-11-25. A delivery manifest is bound to the version and the
+reviewed state (Decision 1), and it lists its files with their hashes. `prepare_delivery`
+wrote every package of a version into one folder, `<matter>/v<n>/delivery`. A second
+package for the same version, after a revision request without a new version, a new final
+approval and a new `prepare_delivery`, wrote its files in place of the first. The first
+manifest stayed in the store with the hashes of files that were gone, so what the first
+approval had been given a package for could no longer be checked.
+
+- **The rule.** The first package of a version keeps that folder, so a matter that is
+  delivered once writes what it wrote before. A later package for the same version gets a
+  folder of its own beside it, numbered in the order of preparation (`delivery-2`,
+  `delivery-3`), and its manifest names that folder. Nothing a stored manifest names is
+  overwritten or deleted.
+- **What is opened.** The room and the package route open the package that stands from
+  the folder its manifest names.
+- **Internal review exports** follow the same rule (`internal-review-2`). The three
+  scenario scripts export a version at most once per kind, so a fresh rehearsal writes the
+  folders of the dated one.
+- **The folder is read with the manifest.** The folder a stored manifest names has to be
+  a folder of its matter under the export root. It is joined to the export root in one
+  place, and `..`, an absolute path and a link are followed first. A manifest that names
+  another folder cannot be read: the package route, every view of the matter and the
+  rehearsal's integrity check answer the error of a stored row that cannot be read, with
+  the problem in the field `folder`, and no file is opened. Until 2026-11-30 the stored
+  text was joined as it was, so an edited store could make the route serve a file from
+  outside the export root or the package of another matter.
+- **The same place refuses an export.** The folder of a new export begins with the
+  matter's id, which the API takes as text when a matter is opened. An export for a
+  matter whose id is not one folder name is refused, and nothing is written: the id `..`
+  leads out of the export root, and for an id with a slash the manifest would name
+  another folder than the one the files are in.
+- **A new export reads the stored manifests first**, to know which folders are taken. A
+  manifest that cannot be read stops `prepare_delivery` and `export_internal_review`
+  before anything is written.
+- **A store written before 2026-11-30** can hold two manifests that name one folder. Both
+  are kept as they are, the next package of that version gets the next number, and the
+  integrity check fails for the manifest whose files were replaced.
+- **Unchanged.** The fields of a manifest, what a package contains, the export gate, the
+  state machine, when a delivery stands, and every schema. The dated rehearsal keeps its
+  files.
+- **Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds two and three
+  packages for one version, the route while the second stands and after it was accepted,
+  the integrity check, the export tree of the three scripts against the dated rehearsal,
+  a store with two manifests for one folder, each kind of folder that is refused, and
+  internal review exports.
+
 ## Alternatives rejected
 
 - **Mark the approval as invalidated when a comment is resolved or reopened.** The comment
