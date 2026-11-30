@@ -255,14 +255,42 @@ def compute_content_hash(intake: PilotIntake, playbook_hash: str, document_sha25
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _reviewed_comment(comment: Comment) -> tuple[Any, ...]:
+    """What the reviewed state holds of one comment.
+
+    Its id, its state and its severity, and how often it was reopened when that is not
+    zero. The count makes a change of state final for an approval. A comment has two
+    states. Resolved after an approval, it gets back to open only by being reopened, and
+    reopened after an approval it is counted at once. So once the state of a comment
+    changed after an approval, no later step gives the entry the approval was given on,
+    and the approval and a package prepared from it stay ended (ADR 0013, the owner's
+    decision of 2026-11-25). Until 2026-11-30 the entry was the first three alone, and
+    putting the comment back into the state it had brought the approval back, although
+    the thread had been reopened and could hold a new answer and a new resolution.
+
+    The count is left out while it is zero, so the reviewed state of a matter in which no
+    comment was ever reopened is, byte for byte, what it was before.
+    """
+
+    entry = (comment.comment_id, comment.state, comment.severity)
+    return (*entry, comment.reopen_count) if comment.reopen_count else entry
+
+
 def compute_review_hash(
     content_hash: str, changes: list[StoredChange], comments: list[Comment]
 ) -> str:
+    """The reviewed state a final approval and a delivery manifest are bound to.
+
+    It covers the content hash of the version, the decision and final wording of every
+    proposed change, and of every comment what ``_reviewed_comment`` gives. An answer to
+    a comment is not part of it and ends nothing.
+    """
+
     payload = canonical(
         {
             "content_hash": content_hash,
             "changes": sorted((c.id, c.decision, c.final_text) for c in changes),
-            "comments": sorted((c.comment_id, c.state, c.severity) for c in comments),
+            "comments": sorted(_reviewed_comment(c) for c in comments),
         }
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -2516,9 +2544,10 @@ class PilotService:
         restated, so the two cannot drift apart), and after the requester accepted that
         delivery. A withdrawal, a revision request, a new version, a comment written,
         resolved or reopened after the package was prepared, or another final approver
-        in place of the one who approved ends it. The stored manifest and its files stay
-        where they are, for the audit trail. ``(None, None)`` means that no package was
-        ever prepared.
+        in place of the one who approved ends it. A change to a comment ends it for good
+        (``_reviewed_comment``); the earlier approver assigned again brings it back. The
+        stored manifest and its files stay where they are, for the audit trail.
+        ``(None, None)`` means that no package was ever prepared.
         """
 
         latest = self._latest_delivery_manifest(ctx)

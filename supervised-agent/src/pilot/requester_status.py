@@ -23,12 +23,21 @@ as well, and is not told that a package is being prepared. The explanation names
 cause: the causes differ, some of them are internal to legal, and the sentence is true in
 every one (ADR 0011, note of 2026-11-24).
 
+In both cases a change to the state of a comment is final for the approval. Since
+2026-11-30 a comment that is put back into the state it had, resolved again or reopened
+again, does not bring the approval or the delivery back, so the requester is shown "In
+review" until a new final approval is given, and "Ready for you" only after a new
+package is prepared. The earlier approver assigned again still brings back an approval
+that stopped counting because another approver was assigned (ADR 0013, the owner's
+decision of 2026-11-25; ADR 0011, the note of 2026-11-30 on an approval that ended).
+
 The service puts the facts together in one place, ``PilotService._requester_status``,
 for the requester's matter view and for their matter list. The list shows the label of
 this status, so it cannot show a requester a pilot state that the status contradicts.
 Where a stored row of a matter cannot be read, no status can be built for it. The view
 then answers with the error, and the list keeps the matter without a label and says that
-it cannot be read, which is none of the stages below (ADR 0011, note of 2026-11-30).
+it cannot be read, which is none of the stages below (ADR 0011, the note of 2026-11-30 on
+a matter that cannot be read).
 """
 
 from __future__ import annotations

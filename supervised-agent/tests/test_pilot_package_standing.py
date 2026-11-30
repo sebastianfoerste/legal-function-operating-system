@@ -10,12 +10,16 @@ requester as "In review", not as a package to accept. The requester's view lists
 manifest of the package that may be opened, and their matter list shows the label of their
 status in place of the pilot state. An approved matter from whose approval no package can
 be prepared is shown to its requester as "In review" too, and is not told that a package is
-being prepared. The last tests hold the runbook, the API guide and the capability record to
-the sentences that describe this. Everything here is synthetic.
+being prepared. A comment that is resolved or reopened after a final approval ends that
+approval for good: put back into the state it had, it brings neither the approval nor the
+package back, and only the earlier approver assigned again does. The last tests hold the
+runbook, the API guide and the capability record to the sentences that describe this.
+Everything here is synthetic.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -24,6 +28,7 @@ from typing import Any
 
 import pytest
 
+from src.pilot import requester_status
 from src.pilot.api import PilotApi, encode
 from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.review_room import REVIEW_ROOM_HTML
@@ -36,6 +41,7 @@ from src.pilot.service import (
     UnreadableRowError,
     VersionBody,
 )
+from src.pilot.store import canonical
 from tests.pilot_support import (
     APPROVER_GC,
     APPROVER_LEAD,
@@ -613,34 +619,69 @@ def test_the_requester_status_follows_the_delivery_while_the_matter_stays_ready(
     )
 
 
-def test_resolving_a_note_ends_the_delivery_and_reopening_it_restores_the_delivery(
+def _reviewed(api: PilotApi, matter: str) -> str:
+    """The reviewed state of the matter as it stands now, as a reviewer's view gives it."""
+
+    return str(_view(api, OWNER, matter)["version"]["review_hash"])
+
+
+def _final_approval_in_the_gate(api: PilotApi, matter: str) -> str:
+    """What the export gate says of the reviewer decisions the matter needs."""
+
+    checks = _view(api, OWNER, matter)["eligibility"]["checks"]
+    [check] = [c for c in checks if c["check_id"] == "required_reviewer_decisions"]
+    return f"{check['status']}: {check['detail']}"
+
+
+def _failing_in_the_gate(api: PilotApi, matter: str) -> list[str]:
+    """The checks of the export gate that do not pass, as a reviewer's view lists them."""
+
+    checks = _view(api, OWNER, matter)["eligibility"]["checks"]
+    return [f"{c['check_id']}: {c['detail']}" for c in checks if c["status"] != "pass"]
+
+
+def _accept_is_refused(api: PilotApi, matter: str) -> None:
+    status, answer = _post(api, REQUESTER, matter, "accept_delivery", note=ACCEPTANCE)
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    assert [e["name"] for e in answer["evidence"] if not e["ok"]] == ["delivery_manifest_current"]
+    assert state(api.service, matter) == "ready_for_delivery"
+
+
+def test_resolving_a_note_ends_the_delivery_and_reopening_it_does_not_bring_it_back(
     tmp_path,
 ) -> None:
     # The reviewed state covers the state of every comment, so any change to one after the
-    # package was prepared ends the delivery. Here no comment is written and none is
-    # reopened: a note that was open when the package was prepared is resolved.
+    # package was prepared ends the delivery. Here no comment is written: a note that was
+    # open when the package was prepared is resolved, and then reopened.
     api, service, matter, note = _ready_with_an_open_note(tmp_path)
     readers = READERS["routine"]
     _offered(api, matter, readers)
     assert _told(api, matter) == TOLD_READY
     kept = _kept(service, matter)
     events = event_types(service, matter)
+    at_approval = _reviewed(api, matter)
+    stands = "pass: 1 required decision(s) bound to this version"
+    ended = "fail: final_approval:Reviewer predates a later change decision or comment resolution"
+    assert _final_approval_in_the_gate(api, matter) == stands
 
     # An answer to the note changes no comment's state and ends nothing.
-    service.respond_comment(
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "respond_comment",
         comment_id=note,
         body="An answer to the note, written after the package was prepared.",
     )
+    assert _reviewed(api, matter) == at_approval
     _offered(api, matter, readers)
     assert _told(api, matter) == TOLD_READY
 
-    service.resolve_comment(
+    _do(
+        api,
         APPROVER_LEAD,
         matter,
-        revision(service, matter),
+        "resolve_comment",
         comment_id=note,
         resolution="Read and noted; nothing changes in the package.",
     )
@@ -650,23 +691,68 @@ def test_resolving_a_note_ends_the_delivery_and_reopening_it_restores_the_delive
     assert _told(api, matter) == TOLD_ENDED
     assert _kept(service, matter) == kept
 
-    # The way back is the opposite step: reopened, the note is in the state it had when the
-    # package was prepared. The delivery stands again, for every reader and in the status.
-    service.reopen_comment(
+    # Reopened, the note is open again, as it was when the package was prepared. Until
+    # 2026-11-30 that brought the delivery back. It does not any more: the thread was
+    # reopened, and the reviewed state counts that.
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "reopen_comment",
         comment_id=note,
         reason="The note stays open until the delivery is accepted.",
     )
     assert state(service, matter) == "ready_for_delivery"
     assert event_types(service, matter)[-1] == "comment_reopened"
-    _offered(api, matter, readers)
-    assert _told(api, matter) == TOLD_READY
+    [thread] = [c for c in _view(api, OWNER, matter)["comments"] if c["comment_id"] == note]
+    assert (thread["state"], thread["reopen_count"]) == ("open", 1)
+    assert _reviewed(api, matter) != at_approval
+    # The same answer everywhere: the final approval in the gate, the package route and the
+    # package line for every reader, the requester's `delivery`, status and matter list,
+    # and the acceptance.
+    assert _final_approval_in_the_gate(api, matter) == ended
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
     assert _kept(service, matter) == kept
 
+    # Another round changes nothing: resolved again and reopened again, it stays ended.
+    _do(api, OWNER, matter, "resolve_comment", comment_id=note, resolution="Settled once more.")
+    _refused(api, matter, readers, CHANGED)
+    _do(api, OWNER, matter, "reopen_comment", comment_id=note, reason="Open once more, as before.")
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _kept(service, matter) == kept
+
+    # What brings a package back is a new final approval and a new `prepare_delivery`.
+    first = _stored_page(service, matter)
+    _do(
+        api,
+        APPROVER_LEAD,
+        matter,
+        "request_revision",
+        comment_ids=[note],
+        note="The note was reopened and has to be answered before delivery.",
+    )
+    _do(api, OWNER, matter, "respond_comment", comment_id=note, body="Answered; no change.")
+    _do(api, OWNER, matter, "submit_revision", note="The reopened note is answered.")
+    _do(api, APPROVER_LEAD, matter, "resume_review")
+    _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
+    assert _told(api, matter) == TOLD_APPROVED
+    _refused(api, matter, readers, CHANGED)  # approved again; the stored package is the old one
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _final_approval_in_the_gate(api, matter) == stands
+    _offered(api, matter, readers)
+    assert _told(api, matter) == TOLD_READY
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "Ready for you")
+    earlier, latest = _stored_manifests(service, matter)
+    assert earlier["review_hash"] == at_approval
+    assert latest["review_hash"] == _reviewed(api, matter) != at_approval
+    assert _stored_page(service, matter) != first
+
     # It is the delivery the requester can accept, and the accepted package stays open.
-    service.accept_delivery(REQUESTER, matter, revision(service, matter), note=ACCEPTANCE)
+    _do(api, REQUESTER, matter, "accept_delivery", note=ACCEPTANCE)
     row = _view(api, OWNER, matter)["matter"]
     assert (row["state"], row["closed_outcome"]) == ("closed", "delivered_locally_and_accepted")
     _offered(api, matter, readers)
@@ -680,10 +766,11 @@ def test_an_open_question_overrides_the_action_after_a_delivery_ended(tmp_path) 
 
     # The owner reopens the question that was put to the requester. That changes the
     # reviewed state, so the delivery ends, and the requester has a question to answer.
-    service.reopen_comment(
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "reopen_comment",
         comment_id=question["comment_id"],
         reason="The answer needs one more detail before delivery.",
     )
@@ -696,27 +783,93 @@ def test_an_open_question_overrides_the_action_after_a_delivery_ended(tmp_path) 
     assert _told(api, matter) == asked
 
     # The requester answers, and the question stays open until the owner resolves it.
-    service.respond_comment(
+    _do(
+        api,
         REQUESTER,
         matter,
-        revision(service, matter),
+        "respond_comment",
         comment_id=question["comment_id"],
         body="The detail is in section 3 of the order form.",
     )
     assert _told(api, matter) == asked
-    # Resolved again, the comments are in the state the approval was given on. The
-    # delivery stands again, and so does the status of a standing delivery.
-    service.resolve_comment(
+    # Resolved again, the question is in the state it had when the approval was given.
+    # Until 2026-11-30 the delivery stood again from here. It stays ended: the question was
+    # reopened and got a new answer and a new resolution after the approval. The requester
+    # has nothing left to answer and nothing to accept.
+    at_approval = _stored_manifests(service, matter)[-1]["review_hash"]
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "resolve_comment",
         comment_id=question["comment_id"],
         resolution="Answer read; nothing changes in the package.",
         evidence_refs=["synthetic:order-form-section-3"],
     )
     assert state(service, matter) == "ready_for_delivery"
-    assert _view(api, REQUESTER, matter)["package"] == {"may_open": True, "reason": None}
-    assert _told(api, matter) == TOLD_READY
+    [again] = _view(api, REQUESTER, matter)["clarifications"]
+    assert (again["state"], again["reopen_count"]) == ("resolved", 1)
+    assert _reviewed(api, matter) != at_approval
+    _refused(api, matter, READERS["specialist-revision"], CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
+    # The final approval is what ended. The specialist's sign-off is bound to the version
+    # and its content, not to the comments, and stands as before.
+    assert _final_approval_in_the_gate(api, matter) == (
+        "fail: final_approval:General Counsel predates a later change decision or comment "
+        "resolution"
+    )
+
+
+def test_a_comment_reopened_before_the_approval_and_again_after_it_stays_counted(
+    tmp_path,
+) -> None:
+    # The reviewed state holds how often a comment was reopened, not only that it was. In
+    # the second script a critical comment is reopened once before the final approval and
+    # is resolved when the approval is given. Reopened and resolved once more after the
+    # package was prepared, it is in the same state with another count, and the delivery
+    # stays ended.
+    api, service, matter = _ready(tmp_path, "specialist-revision")
+    readers = READERS["specialist-revision"]
+    [earlier] = [c for c in _view(api, OWNER, matter)["comments"] if c["reopen_count"]]
+    assert (earlier["state"], earlier["severity"], earlier["reopen_count"]) == (
+        "resolved",
+        "critical",
+        1,
+    )
+    at_approval = _reviewed(api, matter)
+    assert _stored_manifests(service, matter)[-1]["review_hash"] == at_approval
+    _offered(api, matter, readers)
+
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "reopen_comment",
+        comment_id=earlier["comment_id"],
+        reason="One more look at the Finance note before delivery.",
+    )
+    _refused(api, matter, readers, CHANGED)
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "resolve_comment",
+        comment_id=earlier["comment_id"],
+        resolution="The Finance note for ninety days stands as filed.",
+        evidence_refs=["synthetic:finance-confirmation-note-90-days"],
+    )
+
+    [again] = [
+        c for c in _view(api, OWNER, matter)["comments"] if c["comment_id"] == earlier["comment_id"]
+    ]
+    assert (again["state"], again["severity"], again["reopen_count"]) == ("resolved", "critical", 2)
+    assert _reviewed(api, matter) != at_approval
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
 
 
 def test_the_status_goes_by_the_answer_the_accept_button_goes_by(tmp_path) -> None:
@@ -2083,28 +2236,12 @@ def test_a_reviewers_view_and_list_do_not_go_through_the_requester_status(
             read()
 
 
-def test_the_status_reads_approved_again_when_a_package_can_be_prepared_again(tmp_path) -> None:
-    # The status follows the evidence. A comment put back into the state it had at the
-    # approval, or the earlier approver assigned again, lets `prepare_delivery` pass again.
-    api, matter, approver = _a_note_resolved_after_the_approval(tmp_path / "resolved")
-    assert _told(api, matter) == TOLD_NO_PACKAGE
-    note = _comment_id(api, matter, EARLY_NOTE)
-    _do(api, approver, matter, "reopen_comment", comment_id=note, reason="It stays open for now.")
-    assert state(api.service, matter) == "approved"
-    assert _told(api, matter) == TOLD_APPROVED
-    assert _listed_and_told(api, matter) == ("approved", "Approved")
-    _do(api, OWNER, matter, "prepare_delivery")
-    assert _told(api, matter) == TOLD_READY
-    assert _listed_and_told(api, matter) == ("ready_for_delivery", "Ready for you")
-
-    api, matter, approver = _a_note_reopened_after_the_approval(tmp_path / "reopened")
-    assert _told(api, matter) == TOLD_NO_PACKAGE
-    note = _comment_id(api, matter, EARLY_NOTE)
-    _do(api, approver, matter, "resolve_comment", comment_id=note, resolution="Read again.")
-    assert _told(api, matter) == TOLD_APPROVED
-    assert _listed_and_told(api, matter) == ("approved", "Approved")
-
-    api, matter, _ = _another_final_approver(tmp_path / "approver")
+def test_the_status_reads_approved_again_when_the_earlier_approver_is_assigned_again(
+    tmp_path,
+) -> None:
+    # The status follows the evidence. The earlier approver assigned again changes nothing
+    # in the review record, so the approval counts again and `prepare_delivery` passes.
+    api, matter, _ = _another_final_approver(tmp_path)
     assert _told(api, matter) == TOLD_NO_PACKAGE
     # The new approver cannot approve from here: `approve` is not open from `approved`.
     status, answer = _post(api, APPROVER_GC, matter, "approve", note=APPROVAL)
@@ -2114,6 +2251,366 @@ def test_the_status_reads_approved_again_when_a_package_can_be_prepared_again(tm
     assert _listed_and_told(api, matter) == ("approved", "Approved")
     _do(api, OWNER, matter, "prepare_delivery")
     assert _told(api, matter) == TOLD_READY
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "Ready for you")
+
+
+def _reopen_it(api: PilotApi, actor: str, matter: str, note: str) -> None:
+    _do(api, actor, matter, "reopen_comment", comment_id=note, reason="It stays open for now.")
+
+
+def _resolve_it(api: PilotApi, actor: str, matter: str, note: str) -> None:
+    _do(api, actor, matter, "resolve_comment", comment_id=note, resolution="Read again.")
+
+
+@pytest.mark.parametrize(
+    ("case", "put_back", "as_at_the_approval"),
+    [
+        pytest.param(
+            lambda tmp_path: _a_note_resolved_after_the_approval(tmp_path),
+            _reopen_it,
+            ("open", 1),
+            id="open at the approval, resolved and reopened",
+        ),
+        pytest.param(
+            lambda tmp_path: _a_note_reopened_after_the_approval(tmp_path),
+            _resolve_it,
+            ("resolved", 1),
+            id="resolved at the approval, reopened and resolved again",
+        ),
+    ],
+)
+def test_a_comment_put_back_into_its_state_does_not_bring_the_approval_back(
+    tmp_path, case, put_back, as_at_the_approval
+) -> None:
+    # The owner's decision of 2026-11-25: once the state of a comment changed after an
+    # approval, that approval stays ended. Until 2026-11-30 the opposite step brought it
+    # back, in both orders, and the requester read "Approved" again.
+    api, matter, approver = case(tmp_path)
+    service = api.service
+    ended = (
+        "required_reviewer_decisions: final_approval:Reviewer predates a later change "
+        "decision or comment resolution"
+    )
+    assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _why_no_package_can_be_prepared(api, matter) == ended
+    with service.store.reading() as connection:
+        [approval] = connection.execute(
+            "SELECT review_hash FROM decisions WHERE matter_id = ? AND kind = 'final_approval'",
+            (matter,),
+        ).fetchall()
+    note = _comment_id(api, matter, EARLY_NOTE)
+
+    put_back(api, approver, matter, note)
+
+    # The note is in the state it had at the approval, and it was reopened once since.
+    [thread] = [c for c in _view(api, OWNER, matter)["comments"] if c["comment_id"] == note]
+    assert (thread["state"], thread["reopen_count"]) == as_at_the_approval
+    assert _reviewed(api, matter) != approval["review_hash"]
+    # The same answer everywhere: the gate, `prepare_delivery`, and the requester's
+    # status, view and matter list.
+    assert state(service, matter) == "approved"
+    assert _why_no_package_can_be_prepared(api, matter) == ended
+    assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _listed_and_told(api, matter) == ("approved", "In review")
+    view = _view(api, REQUESTER, matter)
+    assert view["package"] == {"may_open": False, "reason": None} and view["delivery"] == []
+
+    # A new final approval is needed, and then a `prepare_delivery`. A revision request
+    # names an open comment. Where none is open, it is refused, and a reviewer reopens one
+    # first.
+    if thread["state"] == "resolved":
+        assert {c["state"] for c in _view(api, OWNER, matter)["comments"]} == {"resolved"}
+        status, answer = _post(
+            api,
+            approver,
+            matter,
+            "request_revision",
+            comment_ids=[note],
+            note="The note changed after the approval and has to be answered.",
+        )
+        assert (status, answer["error"]) == (409, "transition_blocked")
+        assert [(e["name"], e["detail"]) for e in answer["evidence"] if not e["ok"]] == [
+            ("revision_reason_recorded", f"not an open comment on this matter: {note}")
+        ]
+        _reopen_it(api, approver, matter, note)
+    _do(
+        api,
+        approver,
+        matter,
+        "request_revision",
+        comment_ids=[note],
+        note="The note changed after the approval and has to be answered.",
+    )
+    assert _told(api, matter) == TOLD_IN_REVIEW
+    _do(api, OWNER, matter, "respond_comment", comment_id=note, body="Answered; no change.")
+    _do(api, OWNER, matter, "submit_revision", note="The note is answered.")
+    _do(api, approver, matter, "resume_review")
+    _do(api, approver, matter, "approve", note=APPROVAL)
+    assert _told(api, matter) == TOLD_APPROVED
+    assert _listed_and_told(api, matter) == ("approved", "Approved")
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _told(api, matter) == TOLD_READY
+    assert _view(api, REQUESTER, matter)["package"] == {"may_open": True, "reason": None}
+
+
+# -- what the reviewed state holds of a comment ----------------------------------------
+
+# A final approval and a delivery manifest are bound to the reviewed state. Since
+# 2026-11-30 it holds, of a comment that was reopened, how often that happened, and of a
+# comment that never was it holds what it always held. So every reviewed state of a store
+# in which no comment was ever reopened is what it was, and an approval given before the
+# change on a matter with a reopened comment no longer counts.
+
+
+def _reviewed_until_2026_11_30(service: PilotService, matter: str, counted: bool = False) -> str:
+    """The reviewed state by the recipe in use until 2026-11-30, from the stored rows.
+
+    Of each comment its id, its state and its severity. With ``counted`` the entry of a
+    comment that was reopened also holds how often, which is the recipe since then.
+    """
+
+    with service.store.reading() as connection:
+        row = service._matter(connection, matter)
+        body, version = service._version(connection, matter, row["current_version"])
+        changes = service._changes(connection, matter, row["current_version"])
+        comments = service._comments(connection, matter)
+        content_hash = service._current_content_hash(body, version)
+    entries = [
+        (
+            (c.comment_id, c.state, c.severity, c.reopen_count)
+            if counted and c.reopen_count
+            else (c.comment_id, c.state, c.severity)
+        )
+        for c in comments
+    ]
+    payload = canonical(
+        {
+            "content_hash": content_hash,
+            "changes": sorted((c.id, c.decision, c.final_text) for c in changes),
+            "comments": sorted(entries),
+        }
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _stored_review_hashes(service: PilotService, matter: str) -> list[str]:
+    """The reviewed states that the standing final approval and the manifests were bound to."""
+
+    with service.store.reading() as connection:
+        rows = connection.execute(
+            "SELECT review_hash FROM decisions WHERE matter_id = :m AND kind = 'final_approval' "
+            "AND invalidated_at IS NULL UNION ALL SELECT review_hash FROM "
+            "deliverable_manifests WHERE matter_id = :m AND kind = 'delivery_package'",
+            {"m": matter},
+        ).fetchall()
+    return [row["review_hash"] for row in rows]
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "last", "bound"),
+    [
+        pytest.param("routine", "A12", 2, id="routine, ready for delivery"),
+        pytest.param("routine", "A13", 2, id="routine, accepted"),
+        pytest.param(
+            "specialist-revision", "B33", 0, id="specialist, before a comment is reopened"
+        ),
+        pytest.param("blocked", "C02", 0, id="blocked, in triage"),
+    ],
+)
+def test_the_reviewed_state_of_a_matter_without_a_reopened_comment_is_what_it_was(
+    tmp_path, scenario_id: str, last: str, bound: int
+) -> None:
+    service = make_service(tmp_path)
+    matter = run_until(service, scenario_id, last)
+    with service.store.reading() as connection:
+        assert not any(c.reopen_count for c in service._comments(connection, matter))
+    as_it_was = _reviewed_until_2026_11_30(service, matter)
+    assert _reviewed(PilotApi(service), matter) == as_it_was
+    # The approval and the package of the matter are bound to that same state.
+    assert _stored_review_hashes(service, matter) == [as_it_was] * bound
+
+
+def test_the_reviewed_state_counts_how_often_a_comment_was_reopened(tmp_path) -> None:
+    # The second script reopens a comment at B34, before its final approval, and resolves it
+    # again at B36. From B34 on the reviewed state is no longer what the earlier recipe
+    # gave, also where the comment is resolved again.
+    service = make_service(tmp_path)
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B33")
+    for last in ("B34", "B36", "B44"):
+        _continue(
+            service, "specialist-revision", {"B34": "B33", "B36": "B34", "B44": "B36"}[last], last
+        )
+        with service.store.reading() as connection:
+            assert [c.reopen_count for c in service._comments(connection, matter)] == [0, 0, 0, 1]
+        assert _reviewed(api, matter) != _reviewed_until_2026_11_30(service, matter)
+        assert _reviewed(api, matter) == _reviewed_until_2026_11_30(service, matter, counted=True)
+    # The approval of B42 and the package of B44 are bound to the state that counts it.
+    assert _stored_review_hashes(service, matter) == [_reviewed(api, matter)] * 2
+
+
+DATED_REHEARSAL = Path(__file__).resolve().parents[1] / "examples/pilot/rehearsal-2026-10-06"
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "last", "folder", "comments", "reopened"),
+    [
+        pytest.param("routine", "A12", "PM-ROUTINE-001/v1/delivery", 0, 0, id="no comment"),
+        pytest.param(
+            "specialist-revision",
+            "B11",
+            "PM-SPECIALIST-002/v2/internal-review",
+            1,
+            0,
+            id="a comment, none reopened",
+        ),
+        pytest.param(
+            "specialist-revision",
+            "B44",
+            "PM-SPECIALIST-002/v3/delivery",
+            4,
+            1,
+            id="a comment reopened",
+        ),
+    ],
+)
+def test_the_earlier_recipe_is_the_one_the_dated_rehearsal_was_written_with(
+    tmp_path, scenario_id: str, last: str, folder: str, comments: int, reopened: int
+) -> None:
+    # The rehearsal of 2026-10-06 was written before the change and its files are kept as
+    # they are. Each of its manifests carries the reviewed state the export was written on.
+    # The earlier recipe gives that hash for a fresh run of the same script, so the recipe
+    # the tests here call the earlier one is the one that was in use. A fresh run gives the
+    # dated hash where no comment was reopened, and another where one was: the package of
+    # the second script.
+    service = make_service(tmp_path)
+    matter = run_until(service, scenario_id, last)
+    with service.store.reading() as connection:
+        threads = service._comments(connection, matter)
+        stored = connection.execute(
+            "SELECT version, kind, review_hash FROM deliverable_manifests WHERE matter_id = ? "
+            "ORDER BY manifest_id DESC LIMIT 1",
+            (matter,),
+        ).fetchone()
+    assert (len(threads), sum(c.reopen_count for c in threads)) == (comments, reopened)
+    manifest = json.loads(
+        (DATED_REHEARSAL / "exports" / folder / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert (manifest["matter_id"], manifest["matter_version"], manifest["kind"]) == (
+        matter,
+        stored["version"],
+        stored["kind"],
+    )
+    dated = manifest["review_hash"]
+    assert _reviewed_until_2026_11_30(service, matter) == dated
+    fresh = _reviewed(PilotApi(service), matter)
+    assert stored["review_hash"] == fresh
+    assert (fresh != dated) is bool(reopened)
+
+
+def _as_stored_before_the_change(service: PilotService, matter: str) -> str:
+    """Bind the stored approval and package to the reviewed state the earlier recipe gave.
+
+    That is what a store written before 2026-11-30 holds for them.
+    """
+
+    earlier = _reviewed_until_2026_11_30(service, matter)
+    with service.store.transaction() as connection:
+        approvals = connection.execute(
+            "UPDATE decisions SET review_hash = ? WHERE matter_id = ? AND kind = "
+            "'final_approval' AND invalidated_at IS NULL",
+            (earlier, matter),
+        ).rowcount
+        for row in connection.execute(
+            "SELECT manifest_id, body FROM deliverable_manifests WHERE matter_id = ? AND kind = "
+            "'delivery_package'",
+            (matter,),
+        ).fetchall():
+            body = json.dumps({**json.loads(row["body"]), "review_hash": earlier}, sort_keys=True)
+            connection.execute(
+                "UPDATE deliverable_manifests SET review_hash = ?, body = ? WHERE manifest_id = ?",
+                (earlier, body, row["manifest_id"]),
+            )
+    assert approvals == 1
+    return earlier
+
+
+def test_an_approval_given_before_the_change_on_a_reopened_comment_no_longer_counts(
+    tmp_path,
+) -> None:
+    # The specialist matter was approved at B42 with a comment that had been reopened once.
+    # In a store written before 2026-11-30 that approval is bound to a reviewed state
+    # without the count. It no longer counts, and it has to be given again.
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", "B42")
+    assert _told(api, matter) == TOLD_APPROVED
+    earlier = _as_stored_before_the_change(service, matter)
+    assert _reviewed(api, matter) != earlier
+
+    ended = (
+        "required_reviewer_decisions: final_approval:General Counsel predates a later change "
+        "decision or comment resolution"
+    )
+    assert _why_no_package_can_be_prepared(api, matter) == ended
+    assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _listed_and_told(api, matter) == ("approved", "In review")
+
+    # Given again: a reviewer asks for a revision on the note that is still open, the
+    # matter owner answers it, and the final approver approves the matter as it stands.
+    [note] = [
+        c["comment_id"] for c in _view(api, OWNER, matter)["comments"] if c["state"] == "open"
+    ]
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "request_revision",
+        comment_ids=[note],
+        note="The approval has to be given again on the matter as it stands.",
+    )
+    _do(api, OWNER, matter, "respond_comment", comment_id=note, body="Nothing changed here.")
+    _do(api, OWNER, matter, "submit_revision", note="Nothing changed; ready for approval.")
+    _do(api, APPROVER_GC, matter, "resume_review")
+    _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
+    assert _told(api, matter) == TOLD_APPROVED
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _told(api, matter) == TOLD_READY
+    assert _stored_review_hashes(service, matter) == [_reviewed(api, matter)] * 2
+
+
+def test_a_package_prepared_before_the_change_on_a_reopened_comment_is_no_longer_offered(
+    tmp_path,
+) -> None:
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", "B44")
+    readers = READERS["specialist-revision"]
+    _offered(api, matter, readers)
+    _as_stored_before_the_change(service, matter)
+
+    assert state(service, matter) == "ready_for_delivery"
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
+
+
+def test_a_package_accepted_before_the_change_stays_open(tmp_path) -> None:
+    # A closed matter accepts no command, and its package is the one whose delivery was
+    # accepted: the version and the content, not the reviewed state, are asked for it.
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", "B45")
+    closed = "matter_state_permits_delivery: matter state closed does not permit delivery"
+    assert _failing_in_the_gate(api, matter) == [closed]
+    _as_stored_before_the_change(service, matter)
+    _offered(api, matter, READERS["specialist-revision"])
+    assert _listed_and_told(api, matter) == ("closed", "Closed: delivered locally and accepted")
+    # A reviewer's view lists the reviewer decisions as failed as well. The state fails for
+    # every closed matter, so the matter was not eligible before either.
+    assert _failing_in_the_gate(api, matter) == [
+        "required_reviewer_decisions: final_approval:General Counsel predates a later change "
+        "decision or comment resolution",
+        closed,
+    ]
 
 
 def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tmp_path) -> None:
@@ -2290,8 +2787,10 @@ def test_an_open_question_overrides_the_action_while_an_approval_gives_no_packag
             )
             assert _told(api, matter) == asked
         # Its author resolves it again, the first time on the answer it already has, so
-        # legal can move the matter without the requester. Resolved again, the comments are
-        # in the state the approval was given on.
+        # legal can move the matter without the requester. Resolved again, the question is
+        # in the state it had at the approval. Until 2026-11-30 the requester then read
+        # "Approved" again. The approval stays ended: the question is no longer asked of
+        # the requester, nothing blocks the gate, and the approval still does not count.
         _do(
             api,
             OWNER,
@@ -2301,8 +2800,12 @@ def test_an_open_question_overrides_the_action_while_an_approval_gives_no_packag
             resolution="Answer read; nothing changes in the package.",
             evidence_refs=["synthetic:order-form-section-3"],
         )
-        assert _told(api, matter) == TOLD_APPROVED
-        assert _listed_and_told(api, matter) == ("approved", "Approved")
+        assert _why_no_package_can_be_prepared(api, matter) == (
+            "required_reviewer_decisions: final_approval:General Counsel predates a later "
+            "change decision or comment resolution"
+        )
+        assert _told(api, matter) == TOLD_NO_PACKAGE
+        assert _listed_and_told(api, matter) == ("approved", "In review")
 
 
 # -- a delivered and accepted matter ------------------------------------------------
@@ -2522,17 +3025,25 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
         "manifest of the package that may be opened now: one manifest while a delivery stands "
         "and after it was accepted, and none once the delivery has ended.",
         "A reviewer's view keeps every stored manifest under `manifests`.",
-        # The ways back, and the one change that has none.
-        "If the reviewed state the approval was given on comes back, the delivery stands "
-        f'again and the status reads "{TOLD_READY[1]}" again.',
-        "That happens when a comment is put back into the state it had when the package was "
-        "prepared (a reopened comment is resolved again, or a resolved one is reopened) or "
-        "when the earlier approver is assigned again.",
-        "A comment written after the package was prepared cannot be taken back: resolving it "
-        "does not restore the delivery.",
+        # The one way back, and the changes that have none (the owner's decision of
+        # 2026-11-25, built on 2026-11-30).
+        "A delivery that ended because another final approver was assigned stands again when "
+        "the earlier approver is assigned again, which changes nothing in the review record, "
+        f'and the status then reads "{TOLD_READY[1]}" again.',
+        "A change to a comment has no way back.",
+        "Once a comment was written, resolved or reopened after the package was prepared, the "
+        "delivery stays ended, also when the comment is put back into the state it had (a "
+        "resolved one is reopened, or a reopened one is resolved again), because the reviewed "
+        "state also counts how often a comment was reopened.",
+        "Until 2026-11-30 putting the comment back restored the delivery, and the earlier "
+        "package was offered again although the thread had been reopened.",
         "A new package opens after a new final approval and a new `prepare_delivery`.",
     ):
         assert sentence in section_7, sentence
+    # What the paragraph said until 2026-11-30 is named as the earlier rule and nowhere
+    # stated as in force.
+    assert "the delivery stands again and the status reads" not in runbook
+    assert "put it back into the state it had" not in runbook
 
     # The troubleshooting row: one row, in full.
     [row] = [line for line in runbook.splitlines() if line.startswith(f"| {ROW} |")]
@@ -2596,15 +3107,16 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
         '| `prepare_delivery` refused | Open "Export eligibility" in the review room; each '
         "failing check names its cause. While the matter stays `approved`, its requester reads "
         f'"{label}" and, unless a question to them is open, "{action}", in the status and in '
-        "their matter list, and is not told that a package is being prepared (section 7). If a "
-        "comment was resolved or reopened after the approval, put it back into the state it had "
-        "at the approval (reopen it, or resolve it again). If another final approver was "
-        "assigned, the matter owner assigns the earlier approver again. The requester then "
-        f'reads "{TOLD_APPROVED[1]}" again. A comment written after the approval cannot be '
-        "taken back, and a new approver cannot approve from `approved`: a reviewer runs "
-        "`request_revision` on an open comment, the matter owner answers it and runs "
+        "their matter list, and is not told that a package is being prepared (section 7). If "
+        "another final approver was assigned, the matter owner assigns the earlier approver "
+        f'again. The requester then reads "{TOLD_APPROVED[1]}" again. A comment written, '
+        "resolved or reopened after the approval cannot be taken back: since 2026-11-30 "
+        "putting it back into the state it had at the approval does not bring the approval "
+        "back. A new approver cannot approve from `approved` either. In both cases a reviewer "
+        "runs `request_revision` on an open comment, the matter owner answers it and runs "
         "`submit_revision`, and after `resume_review` and a new final approval "
-        "`prepare_delivery` passes. Known limit: `approve` does not refuse a matter under a "
+        "`prepare_delivery` passes. Where no comment is open, a reviewer reopens one or writes "
+        "one first. Known limit: `approve` does not refuse a matter under a "
         "pilot scope hold (`no_unresolved_blockers` names the hold) or with an unchecked listed "
         "matter document (`assessment_approved` fails although the matter is approved), and a "
         "review and a new approval do not help. Such a matter gets a package only after "
@@ -2628,6 +3140,13 @@ def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
         'false, "reason": "<sentence>"}` when one was prepared and its delivery has ended.',
         "The review room shows the link or the sentence from that field, and offers the "
         'requester "Accept delivery" only while `may_open` is true.',
+        # A change to a comment is final for the delivery, and the one way back.
+        "A change to the state of a comment ends the delivery for good: the reviewed state "
+        "also counts how often a comment was reopened, so a comment put back into the state "
+        "it had does not bring the delivery back, and a new final approval and a new "
+        "`prepare_delivery` are needed.",
+        "The earlier approver assigned again is the one step that brings a delivery back, "
+        "where it ended because another approver was assigned.",
         # The status.
         "The requester's `requester_status` goes by the same answer: a matter that is "
         "`ready_for_delivery` while `may_open` is false has the stage `in_review` and, unless "
@@ -2671,8 +3190,86 @@ def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
         "checks or reasons.",
         "A reviewer's view is unchanged: it lists `prepare_delivery` under `allowed` with that "
         "evidence, and the gate's checks under `eligibility`.",
+        "An approval that ended because a comment was resolved or reopened after it stays "
+        "ended whatever state the comment is put into afterwards, so such a matter keeps the "
+        "stage `in_review` until a new final approval is given.",
     ):
         assert sentence in room, sentence
+
+
+# What the runbook says of a store written before 2026-11-30 in which a comment had been
+# reopened before a final approval. The tests on such a store above run each sentence.
+APPROVAL_OF_AN_OLDER_STORE = (
+    "A final approval given before 2026-11-30 on a matter in which a comment had been "
+    "reopened no longer counts, because the reviewed state now counts how often a comment was "
+    "reopened (section 5).",
+    "Such a matter that is `approved` gets no package from that approval, and one that is "
+    "`ready_for_delivery` no longer offers its package.",
+    "The approval has to be given again: a reviewer runs `request_revision` on an open "
+    "comment, the matter owner answers it and runs `submit_revision`, and `resume_review`, a "
+    "new final approval and `prepare_delivery` follow.",
+    "A package that was accepted stays open, and a matter in which no comment was ever "
+    "reopened is not affected.",
+    'For a closed matter of this kind, "Export eligibility" lists the reviewer decisions as '
+    "failed as well, beside the state, which fails for every closed matter.",
+)
+
+
+def test_the_runbook_says_that_a_change_to_a_comment_ends_an_approval_for_good() -> None:
+    # The owner's decision of 2026-11-25, built on 2026-11-30. The tests above run each
+    # sentence: both orders, the earlier approver, an answer, the reviewed state of a matter
+    # without a reopened comment and a store written before the change.
+    runbook = (DOCS / "pilot" / "RUNBOOK.md").read_text(encoding="utf-8")
+    versions = runbook.split("## 5. Versions, approvals and reassessment", 1)[1].split("\n## ", 1)[
+        0
+    ]
+    opening = "- A change to the state of a comment ends a final approval for good. "
+    [rule] = [line for line in versions.splitlines() if line.startswith(opening)]
+    assert rule == (
+        f"{opening}Of a comment that was reopened, the reviewed-state hash also covers how "
+        "often that happened. So once a comment was resolved or reopened after a final "
+        "approval, that approval and a package prepared from it stay ended, also when the "
+        "comment is put back into the state it had. A new final approval is needed, and a new "
+        "`prepare_delivery` after it. An answer to a comment changes no comment's state and "
+        "ends nothing, and the earlier approver assigned again brings back an approval that "
+        "ended because another approver was assigned. The owner decided this on 2026-11-25 "
+        "and it was built on 2026-11-30 "
+        "(`docs/adr/0013-approval-bound-to-the-reviewed-state.md` in the parent repository); "
+        "until then, putting the comment back brought the approval back. The hash of a matter "
+        "in which no comment was ever reopened is what it was before. A final approval given "
+        "before 2026-11-30 on a matter in which a comment had been reopened no longer counts "
+        "and has to be given again (section 9)."
+    )
+    # It follows the sentence on what a final approval is bound to.
+    lines = versions.splitlines()
+    assert lines[lines.index(rule) - 1].startswith(
+        "- A sign-off is bound to the version and its content hash. A final approval is also "
+        "bound to the reviewed-state hash,"
+    )
+
+    rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
+    [opened] = [line for line in rows if line.startswith("| A store written before 2026-11-30 ")]
+    place = 0
+    for sentence in APPROVAL_OF_AN_OLDER_STORE:
+        assert sentence in opened, sentence
+        assert opened.find(sentence, place) >= place, sentence
+        place = opened.find(sentence, place) + len(sentence)
+    assert opened.endswith(f"{APPROVAL_OF_AN_OLDER_STORE[-1]} |")
+
+
+def test_the_status_module_says_that_a_change_to_a_comment_is_final_for_the_approval() -> None:
+    said = " ".join((requester_status.__doc__ or "").split())
+    for sentence in (
+        "In both cases a change to the state of a comment is final for the approval.",
+        "Since 2026-11-30 a comment that is put back into the state it had, resolved again or "
+        "reopened again, does not bring the approval or the delivery back, so the requester "
+        f'is shown "{TOLD_ENDED[1]}" until a new final approval is given, and '
+        f'"{TOLD_READY[1]}" only after a new package is prepared.',
+        "The earlier approver assigned again still brings back an approval that stopped "
+        "counting because another approver was assigned (ADR 0013, the owner's decision of "
+        "2026-11-25; ADR 0011, the note of 2026-11-30 on an approval that ended).",
+    ):
+        assert sentence in said, sentence
 
 
 def test_the_capability_record_says_when_the_package_is_opened_and_what_is_shown() -> None:
