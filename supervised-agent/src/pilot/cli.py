@@ -183,6 +183,22 @@ def _verify(
                 == read_paragraph_texts(source, "accepted"),
                 f"{len(list_tracked_changes(reviewed))} tracked changes",
             )
+    # Every matter of the store, not only the scripted ones. A comment the records of a
+    # matter name and the store does not hold was lost under the key the store had until
+    # 2026-11-30. The check is listed only where it fails, so the report of a store that
+    # lost nothing is the report it always was.
+    with service.store.reading() as connection:
+        lost = {
+            row["matter_id"]: service._comments_not_in_store(connection, row["matter_id"])
+            for row in connection.execute("SELECT matter_id FROM matters ORDER BY matter_id")
+        }
+    for matter_id, comment_ids in lost.items():
+        if comment_ids:
+            check(
+                f"{matter_id}: every comment its records name is in the store",
+                False,
+                f"not in the store: {', '.join(comment_ids)}",
+            )
     return checks
 
 
