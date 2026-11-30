@@ -16,6 +16,7 @@ import re
 import sqlite3
 import time
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -189,6 +190,14 @@ class VersionBody(BaseModel):
 
 
 _Row = TypeVar("_Row", bound=BaseModel)
+# What a stored value of another JSON type is called, in the validation library's words.
+_JSON_TYPE_PROBLEM = {
+    str: "string_type",
+    int: "int_type",
+    bool: "bool_type",
+    list: "list_type",
+    dict: "dict_type",
+}
 
 
 @dataclass
@@ -332,7 +341,7 @@ class PilotService:
                     (actor.actor_id, actor.model_dump_json()),
                 )
                 return actor
-            stored = Actor.model_validate_json(row["body"])
+            stored = self._actor_record(row["body"], actor.actor_id)
             changed = sorted(
                 name
                 for name, value in actor.model_dump(exclude={"onboarded"}).items()
@@ -361,9 +370,32 @@ class PilotService:
         return actor
 
     def list_actors(self) -> list[Actor]:
+        """Every registered actor, for the role picker. Writes nothing.
+
+        The list stops when one record cannot be read, with the error that names that
+        actor (``_actor_record``). An actor record is installation data, not a matter's:
+        no entry is made up for it and it is not left out, so the fault is seen by
+        whoever opens the room.
+        """
+
         with self.store.reading() as connection:
-            rows = connection.execute("SELECT body FROM actors ORDER BY actor_id").fetchall()
-        return [Actor.model_validate_json(row["body"]) for row in rows]
+            rows = connection.execute(
+                "SELECT actor_id, body FROM actors ORDER BY actor_id"
+            ).fetchall()
+        return [self._actor_record(row["body"], row["actor_id"]) for row in rows]
+
+    def has_actors(self) -> bool:
+        """Whether any actor is registered. Reads no record, so it answers for a store
+        whose records cannot be read as well."""
+
+        with self.store.reading() as connection:
+            return connection.execute("SELECT 1 FROM actors LIMIT 1").fetchone() is not None
+
+    @staticmethod
+    def _actor_record(text: str, actor_id: str) -> Actor:
+        """A stored actor record, or an error that names the actor and quotes nothing."""
+
+        return PilotService._stored(Actor, text, f"the record of actor {actor_id}", "record")
 
     @staticmethod
     def _actor(
@@ -385,11 +417,9 @@ class PilotService:
             raise PermissionDeniedError(
                 f"unknown actor {actor_id!r}: a supplied name is not an identity"
             )
-        what = (
-            f"the record of actor {actor_id}"
-            if decided_on is None
-            else f"the record of an actor who decided on matter {decided_on}"
-        )
+        if decided_on is None:
+            return PilotService._actor_record(row["body"], actor_id)
+        what = f"the record of an actor who decided on matter {decided_on}"
         return PilotService._stored(Actor, row["body"], what, "record")
 
     # ------------------------------------------------------------- loading
@@ -437,26 +467,79 @@ class PilotService:
     def _stored(model: type[_Row], text: str, what: str, noun: str) -> _Row:
         """A stored row as the application wrote it, or an error that says which row it is.
 
-        The rule of ``_version_body``, for every row the requester's view and matter list
-        read: the version, the matter's comments and, where the status asks the export
-        gate, the proposed changes and the records of the actors who decided. A row that
-        cannot be read stops the request with an error that says what the row is
-        (``what``, which names the matter and never a reviewer), how many problems its text
-        has and in which field the first one is. The validation library's own message is
-        not passed on: it quotes the stored text, which can hold what a requester is not
-        shown, such as the rationale of a change or the text of a comment among reviewers.
+        The rule of ``_version_body``, for every stored row the application reads into a
+        model: a version, a comment, a proposed change, a finding and an actor record. A
+        row that cannot be read stops the request with an error that says what the row is
+        (``what``, which names the matter, or the actor for an actor record, and never a
+        reviewer of a matter), how many problems its text has and in which field the first
+        one is. The validation library's own message is not passed on: it quotes the stored
+        text, which can hold what a requester is not shown, such as the rationale of a
+        change or the text of a comment among reviewers. Stored JSON that is not a model
+        goes through ``_stored_json``, which answers in the same words.
         """
 
         try:
             return model.model_validate_json(text)
         except ValidationError as error:
             problems = error.errors(include_url=False, include_context=False, include_input=False)
-            where = problems[0]["loc"]
-            first = f"in the field {where[0]}" if where else "in the text as a whole"
-            raise InvalidCommandError(
-                f"{what} cannot be read from the store: {len(problems)} problem(s) in the "
-                f"stored {noun}, the first {first} ({problems[0]['type']})"
+            raise PilotService._unreadable(
+                what, noun, [(p["loc"][0] if p["loc"] else None, p["type"]) for p in problems]
             ) from error
+
+    @staticmethod
+    def _stored_json(text: Any, what: str, noun: str, fields: Mapping[str, type]) -> dict[str, Any]:
+        """Stored JSON that is not a model, or the error ``_stored`` gives for a model.
+
+        A delivery manifest and the payload of a recorded decision are JSON objects the
+        application wrote with ``fields``: these keys, each of this JSON type. Text that is
+        no JSON, JSON that is no object, a key that is missing and a value of another type
+        are problems, counted and named as ``_stored`` names them, and nothing of the stored
+        text is repeated. The answer holds the keys of ``fields`` only, in the stored
+        order, so a key written into the store by hand is not passed on, as a model
+        ignores a field it does not declare. What is inside a value is not checked.
+        """
+
+        try:
+            value = json.loads(text)
+        except (TypeError, ValueError, RecursionError) as error:
+            raise PilotService._unreadable(what, noun, [(None, "json_invalid")]) from error
+        if type(value) is not dict:
+            raise PilotService._unreadable(what, noun, [(None, "dict_type")])
+        problems = [
+            (name, "missing" if name not in value else _JSON_TYPE_PROBLEM[kind])
+            for name, kind in fields.items()
+            if type(value.get(name)) is not kind
+        ]
+        if problems:
+            raise PilotService._unreadable(what, noun, problems)
+        return {name: value[name] for name in value if name in fields}
+
+    @staticmethod
+    def _unreadable(what: str, noun: str, problems: list[tuple[Any, str]]) -> InvalidCommandError:
+        """The one wording for a stored row that cannot be read.
+
+        ``problems`` gives, for each problem, the top-level field it is in (``None`` for
+        the text as a whole) and its kind. Only the count, the first field and the first
+        kind are told.
+        """
+
+        where, kind = problems[0]
+        first = "in the text as a whole" if where is None else f"in the field {where}"
+        return InvalidCommandError(
+            f"{what} cannot be read from the store: {len(problems)} problem(s) in the "
+            f"stored {noun}, the first {first} ({kind})"
+        )
+
+    @staticmethod
+    def _manifest_body(row: Mapping[str, Any] | sqlite3.Row) -> dict[str, Any]:
+        """The body of a stored manifest, or an error that names the matter.
+
+        The manifest of an internal review draft and that of a delivery package have the
+        same fields (``deliverable.MANIFEST_FIELDS``).
+        """
+
+        what = f"a manifest of matter {row['matter_id']}"
+        return PilotService._stored_json(row["body"], what, "manifest", deliverable.MANIFEST_FIELDS)
 
     @staticmethod
     def _assigned(connection: sqlite3.Connection, matter_id: str) -> dict[str, list[str]]:
@@ -485,7 +568,8 @@ class PilotService:
             "SELECT body FROM findings WHERE matter_id = ? AND version = ? ORDER BY finding_key",
             (matter_id, version),
         ).fetchall()
-        return [Finding.model_validate_json(row["body"]) for row in rows]
+        what = f"a finding of version {version} of matter {matter_id}"
+        return [PilotService._stored(Finding, row["body"], what, "finding") for row in rows]
 
     @staticmethod
     def _comments(connection: sqlite3.Connection, matter_id: str) -> list[Comment]:
@@ -859,7 +943,13 @@ class PilotService:
         ).fetchone()
         if request is None:
             return False, "no revision request on record"
-        named = set(json.loads(request["payload"]).get("comment_ids", []))
+        what = f"the latest revision request on matter {ctx.matter_id}"
+        payload = self._stored_json(
+            request["payload"], what, "revision request", {"comment_ids": list}
+        )
+        if not all(type(comment_id) is str for comment_id in payload["comment_ids"]):
+            raise self._unreadable(what, "revision request", [("comment_ids", "string_type")])
+        named = set(payload["comment_ids"])
         owners = set(self._assigned(ctx.connection, ctx.matter_id).get("matter_owner", []))
         pending = [
             c.comment_id
@@ -1256,7 +1346,7 @@ class PilotService:
             known = connection.execute(
                 "SELECT body FROM actors WHERE actor_id = ?", (actor_id,)
             ).fetchone()
-            role = Actor.model_validate_json(known["body"]).role if known else "unverified"
+            role = self._actor_record(known["body"], actor_id).role if known else "unverified"
             self.store.append_event(
                 connection,
                 matter_id=matter_id,
@@ -2426,9 +2516,14 @@ class PilotService:
         )
 
     def list_actors_in(self, connection: sqlite3.Connection) -> list[Actor]:
+        """Every actor record, for the names in the files an export writes.
+
+        A record that cannot be read stops the export with the error that names the actor.
+        """
+
         return [
-            Actor.model_validate_json(r["body"])
-            for r in connection.execute("SELECT body FROM actors")
+            self._actor_record(r["body"], r["actor_id"])
+            for r in connection.execute("SELECT actor_id, body FROM actors")
         ]
 
     # ---------------------------------------------------------- source support
@@ -2612,7 +2707,7 @@ class PilotService:
                     "version": r["version"],
                     "kind": r["kind"],
                     "created_at": r["created_at"],
-                    **json.loads(r["body"]),
+                    **self._manifest_body(r),
                 }
                 for r in connection.execute(
                     "SELECT * FROM deliverable_manifests WHERE matter_id = ? ORDER BY manifest_id",
@@ -2913,7 +3008,7 @@ class PilotService:
             standing, reason = self._standing_package(ctx)
             if standing is None:
                 raise PermissionDeniedError(reason or NO_PACKAGE)
-            folder = str(json.loads(standing["body"])["folder"])
+            folder = self._manifest_body(standing)["folder"]
             path = self.export_root / folder / "customer-package.html"
             if not path.is_file():
                 raise NotFoundError(

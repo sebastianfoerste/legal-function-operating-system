@@ -644,6 +644,42 @@ try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
 """
 
 
+ACTORS_FAULT_SCRIPT = r"""
+let chromium;
+try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch(); } catch (e) { process.exit(3); }
+  const [base] = process.argv.slice(2);
+  const errors = [];
+  const asked = [];
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
+  // Every request the page makes to the API, in order.
+  page.on("request", (r) => { const path = new URL(r.url()).pathname; if (path.startsWith("/pilot/api/")) asked.push(path); });
+  await page.goto(base + "/pilot");
+  // The alert, or the first role where the actors loaded. Neither within five seconds is
+  // an answer too: what is read below then says what the page shows instead.
+  await page.waitForSelector("#matter [role='alert'], #actor option", { state: "attached", timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const out = {
+    alert: await page.locator("#matter [role='alert'] > *").allInnerTexts(),
+    alerts: await page.locator("[role='alert']").count(),
+    roles: await page.locator("#actor option").count(),
+    list: await page.locator("#list > *").count(),
+    create: await page.locator("#create > *").count(),
+    notice: await page.locator("#notice").innerText(),
+    reads: await page.locator("body").innerText(),
+    asked,
+    errors,
+  };
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 def _node_env() -> dict[str, str] | None:
     node, npm = shutil.which("node"), shutil.which("npm")
     if not node or not npm:
@@ -1057,6 +1093,47 @@ def test_the_room_says_when_the_matter_list_could_not_be_loaded(tmp_path, monkey
     assert requester["entries"] == [] and requester["muted"] == []
     assert nothing_visible not in requester["reads"]
     assert out[OWNER]["entries"] == [good, bad] and out[OWNER]["alert"] == []
+
+
+def test_the_room_says_when_the_actors_could_not_be_loaded(tmp_path, monkeypatch) -> None:
+    service = make_service(tmp_path)
+    run_until(service, "routine", "A06")
+    # One actor record the application cannot read. The actor list, which the page loads
+    # first, answers with the error that names the actor (tests/test_pilot_stored_rows.py).
+    with service.store.transaction() as connection:
+        (stored,) = connection.execute(
+            "SELECT body FROM actors WHERE actor_id = ?", (OTHER_OWNER,)
+        ).fetchone()
+        connection.execute(
+            "UPDATE actors SET body = substr(body, 1, 40) WHERE actor_id = ?", (OTHER_OWNER,)
+        )
+    api = PilotApi(service)
+    status, answer, _ = api.handle("GET", "/pilot/api/actors", {})
+    assert status == 422
+    assert answer["message"].startswith(f"the record of actor {OTHER_OWNER} cannot be read")
+    out = _run_node(tmp_path, monkeypatch, service, ACTORS_FAULT_SCRIPT)
+    not_loaded = "The actors could not be loaded."
+
+    # The page read the actors out of whatever came back, so its script failed on this
+    # answer and the page stayed as it was served, with no word about a fault. It now shows
+    # the alert with the server's message. No role can be chosen, no matter list is asked
+    # for, and the notice above stays the one the page was served with.
+    assert out["errors"] == []
+    assert out["alert"] == [not_loaded, answer["message"]] and out["alerts"] == 1
+    assert (out["roles"], out["list"], out["create"]) == (0, 0, 0)
+    assert out["asked"] == ["/pilot/api/actors"]
+    assert out["notice"].startswith("Simulated local roles. Selecting an actor is not")
+    assert "Choose a role, then a matter." not in out["reads"]
+    assert stored[:12] not in out["reads"] and "pydantic" not in out["reads"]
+
+    # With the record as the application wrote it, the page loads as it always did.
+    with service.store.transaction() as connection:
+        connection.execute("UPDATE actors SET body = ? WHERE actor_id = ?", (stored, OTHER_OWNER))
+    out = _run_node(tmp_path, monkeypatch, service, ACTORS_FAULT_SCRIPT)
+    assert out["errors"] == [] and out["alert"] == [] and out["alerts"] == 0
+    assert out["roles"] == 6 and out["list"] == 1
+    assert out["asked"] == ["/pilot/api/actors", "/pilot/api/matters"]
+    assert not_loaded not in out["reads"] and "Choose a role, then a matter." in out["reads"]
 
 
 def test_triage_verbs_take_a_typed_reason_in_the_room(tmp_path, monkeypatch) -> None:

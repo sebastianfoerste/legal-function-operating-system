@@ -16,7 +16,7 @@ from typing import Any
 
 from src.pilot.ledger import matter_ledger
 from src.pilot.parent_bridge import contract_review_state, parent_module, parent_request
-from src.pilot.service import StoredChange, VersionBody
+from src.pilot.service import PilotService
 from src.pilot.snooze import parse_time, snooze_windows
 from src.pilot.state_machine import TERMINAL_STATES
 from src.pilot.store import PilotStore
@@ -75,22 +75,15 @@ def _load(store: PilotStore) -> list[dict[str, Any]]:
                     "SELECT * FROM events WHERE matter_id = ? ORDER BY seq", (row["matter_id"],)
                 )
             ]
-            version = connection.execute(
-                "SELECT body FROM matter_versions WHERE matter_id = ? AND version = ?",
-                (row["matter_id"], row["current_version"]),
-            ).fetchone()
-            changes = [
-                StoredChange.model_validate_json(c["body"])
-                for c in connection.execute(
-                    "SELECT body FROM changes WHERE matter_id = ? AND version = ? ORDER BY position",
-                    (row["matter_id"], row["current_version"]),
-                )
-            ]
+            # The version and its changes are read as the service reads them, so one that
+            # cannot be read stops the report with the error that names the matter.
+            body, _ = PilotService._version(connection, row["matter_id"], row["current_version"])
+            changes = PilotService._changes(connection, row["matter_id"], row["current_version"])
             matters.append(
                 {
                     "row": dict(row),
                     "events": events,
-                    "body": VersionBody.model_validate_json(version["body"]),
+                    "body": body,
                     "changes": changes,
                     "chain": store.verify_chain(connection, row["matter_id"]),
                 }

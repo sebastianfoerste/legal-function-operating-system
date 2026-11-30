@@ -337,11 +337,25 @@ which field the first one is, and repeats nothing of that text; the third names 
 request whose own actor record cannot be read answers "the record of actor A cannot be read
 from the store". The same message names the actor a matter owner names in `assign` and, to
 a reviewer, an actor assigned to the matter. For an assigned actor who has signed off or
-approved, a reviewer can be answered with the message on an actor who decided instead. Two
-kinds of stored row do not get such a message. A stored finding, which no requester's view
-reads, and the actor records where all of them are read at once (`GET /pilot/api/actors`,
-`prepare_delivery` and `export_internal_review`) still answer 422 `invalid_command` with
-the validation library's own message, which quotes the stored text.
+approved, a reviewer can be answered with the message on an actor who decided instead.
+
+Every other stored row the pilot reads answers in the same words, and none answers with
+the validation library's own message or a JSON decoder's. A finding of the current
+version, which no requester's view reads, is named "a finding of version N of matter X". A
+stored manifest is named "a manifest of matter X": every view of the matter reads every
+manifest of it, and the package route reads the manifest of the package it opens. A
+manifest is read at its top level: each field the application writes has to be there with
+its JSON type, and a key the application does not write is not passed on. The stored
+revision request, which `submit_revision` and a reviewer's view of a matter in
+`revision_requested` read, is named "the latest revision request on matter X". Where every
+actor record is read at once, the message names the record that cannot be read, "the
+record of actor A". `GET /pilot/api/actors` stops with it and gives no actors, because an
+actor record is installation data and the fault must be seen. The review room then shows
+"The actors could not be loaded." and that message, and loads nothing else.
+`prepare_delivery` and `export_internal_review`, which read every actor record for the
+names in the files they write, stop with it too and write nothing; for the record of an
+actor who signed off or approved they are answered with the message on an actor who
+decided, which the gate gives first.
 
 Answers to a refused request or command:
 
@@ -355,7 +369,7 @@ Answers to a refused request or command:
 | 409 | `stale_submission` | The matter changed; `current_revision` is returned |
 | 409 | `transition_blocked` | Evidence is missing; `evidence` lists each item |
 | 409 | `export_blocked` | The export gate refused; `checks` lists each condition |
-| 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that cannot be read. For a matter version, a comment, a proposed change and an actor record that is read on its own, the message names the matter or the actor and repeats nothing of the stored text. For a stored finding, and where every actor record is read at once (`GET /pilot/api/actors`, `prepare_delivery`, `export_internal_review`), it is the validation library's own message, which quotes the stored text |
+| 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that cannot be read. For such a row the message says what the row is, naming the matter, or the actor for an actor record, says how many problems the stored text has and in which field the first one is, and repeats nothing of the stored text |
 
 Scripted fixture timestamps cannot be set through this API.
 

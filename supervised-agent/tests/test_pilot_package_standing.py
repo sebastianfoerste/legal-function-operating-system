@@ -1485,27 +1485,39 @@ def test_the_error_names_an_actor_named_in_assign_and_to_a_reviewer_an_assigned_
     assert _get(api, OWNER, view)[0] == 200
 
 
-# What these commits did not change. Two kinds of stored row are still read without the
-# helper that names the row: a finding, and the actor records where all of them are read at
-# once. They answer with the validation library's own message, which quotes the stored
-# text. The records say so, and this test holds the limit as it is: when one of these rows
-# gets the worded error, it fails and the records have to follow.
+# Every other stored row answers in the same words. Until 2026-11-30 two kinds of row were
+# read without the helper that names the row: a finding, and the actor records where all of
+# them are read at once. They answered with the validation library's own message, which
+# quotes the stored text. The owner decided on 2026-11-25 that no row is left with it. The
+# actor list still stops when a record cannot be read, because an actor record is
+# installation data and the fault must be seen; its error now names the actor.
 A_FINDING = (
     "SELECT rowid FROM findings WHERE matter_id = :matter AND version = (SELECT "
     "current_version FROM matters WHERE matter_id = :matter) ORDER BY finding_key LIMIT 1"
 )
 
 
-def _the_librarys_message(answer: tuple[int, Any], model: str, quoted: str) -> None:
+def _quotes_nothing(answer: tuple[int, Any], *stored: str) -> None:
+    """The answer is the worded error: no words of the library and none of the store."""
+
     status, body = answer
     assert (status, body["error"]) == (422, "invalid_command"), answer
     message = body["message"]
-    assert message.startswith(f"1 validation error for {model}\n"), message
-    assert "cannot be read from the store" not in message
-    assert quoted in message, message
+    assert " cannot be read from the store: " in message, message
+    for text in (*stored, NOT_FOR_THE_REQUESTER, "validation error", "input_value", "pydantic"):
+        assert text not in message, (text, message)
 
 
-def test_every_actor_read_at_once_and_a_finding_still_answer_with_the_librarys_message(
+def _everything_written(service: PilotService) -> tuple[list[str], list[str]]:
+    """Every row of the store and every file of the export folder."""
+
+    with service.store.reading() as connection:
+        rows = list(connection.iterdump())
+    files = sorted(str(path) for path in service.export_root.rglob("*"))
+    return rows, files
+
+
+def test_the_actor_list_and_the_exports_name_the_actor_record_that_cannot_be_read(
     tmp_path,
 ) -> None:
     service = make_service(tmp_path, clock=_StepClock())
@@ -1513,42 +1525,111 @@ def test_every_actor_read_at_once_and_a_finding_still_answer_with_the_librarys_m
     matter = run_until(service, "specialist-revision", "B42")
     assert _listed_and_told(api, matter) == ("approved", "Approved")
     view = f"/pilot/api/matters/{matter}"
-
-    def written() -> tuple[int, int]:
-        with service.store.reading() as connection:
-            (manifests,) = connection.execute(
-                "SELECT COUNT(*) FROM deliverable_manifests WHERE matter_id = ?", (matter,)
-            ).fetchone()
-        return revision(service, matter), int(manifests)
-
-    before = written()
     # The lead approver is on no matter, so no request reads that record on its own.
     stored = _cut_the_record_of(service, APPROVER_LEAD)
-    quoted = stored[:12]
-    assert quoted == '{"actor_id":'
-    # The actor list, which anyone may read and the room loads first.
-    _the_librarys_message(_get(api, "", "/pilot/api/actors"), "Actor", quoted)
+    before = _everything_written(service)
+    refused = _record_of(APPROVER_LEAD)
+
+    # The actor list, which anyone may read and the room loads first, stops. It gives no
+    # actors: no record is made up for the one that cannot be read and it is not left out.
+    assert _get(api, "", "/pilot/api/actors") == refused
     # The two commands that write files read every actor record for the names they print.
+    # They stop with the same error, and nothing is written: no row, no event, no file.
     for command in ("prepare_delivery", "export_internal_review"):
-        _the_librarys_message(_post(api, OWNER, matter, command), "Actor", quoted)
-    # Nothing was written, and every view of the matter and both lists still answer.
-    assert (state(service, matter), written()) == ("approved", before)
+        assert _post(api, OWNER, matter, command) == refused, command
+    assert _everything_written(service) == before
+    _quotes_nothing(refused, stored[:12], stored[20:40])
+    # Every view of the matter and both lists still answer.
     assert _get(api, OWNER, view)[0] == 200
     assert _listed_and_told(api, matter) == ("approved", "Approved")
     assert [m["matter_id"] for m in _list(api, OWNER)] == [matter]
-    _write_the_record_of(service, APPROVER_LEAD, stored)
-    assert _get(api, "", "/pilot/api/actors")[0] == 200
 
-    # A finding of the current version. A reviewer's view reads it, a requester's does not.
+    # A record that is JSON, with a field of another type that holds words of the store as
+    # a key: the error names the field and repeats none of them.
+    retyped = json.dumps({**json.loads(stored), "display_name": {NOT_FOR_THE_REQUESTER: 1}})
+    _write_the_record_of(service, APPROVER_LEAD, retyped)
+    named = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": f"the record of actor {APPROVER_LEAD} cannot be read from the store: 1 "
+            "problem(s) in the stored record, the first in the field display_name (string_type)",
+        },
+    )
+    assert _get(api, "", "/pilot/api/actors") == named
+    assert _post(api, OWNER, matter, "prepare_delivery") == named
+    _quotes_nothing(named)
+
+    # With the record as the application wrote it, the list and the command answer again.
+    _write_the_record_of(service, APPROVER_LEAD, stored)
+    status, answer = _get(api, "", "/pilot/api/actors")
+    assert status == 200 and len(answer["actors"]) == 6
+    assert _post(api, OWNER, matter, "prepare_delivery")[0] == 200
+    assert state(service, matter) == "ready_for_delivery"
+
+
+def test_the_exports_name_the_matter_where_the_damaged_record_is_a_deciders(tmp_path) -> None:
+    # The gate reads the records of the actors who signed off or approved before an export
+    # reads every record. For such an actor the error names the matter and not the actor,
+    # as it does in every view. The actor list, which is no matter's, names the actor.
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B42")
+    _cut_the_record_of(service, APPROVER_GC)
+    decided = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": DECIDED.format(matter=matter)
+            + " cannot be read from the store: "
+            + ONE_PROBLEM_IN_THE_RECORD,
+        },
+    )
+    assert _post(api, OWNER, matter, "prepare_delivery") == decided
+    assert _get(api, "", "/pilot/api/actors") == _record_of(APPROVER_GC)
+
+
+def test_a_finding_that_cannot_be_read_names_the_matter_and_repeats_nothing(tmp_path) -> None:
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B42")
+    view = f"/pilot/api/matters/{matter}"
+    version = _view(api, OWNER, matter)["matter"]["current_version"]
     with service.store.transaction() as connection:
         (rowid,) = connection.execute(A_FINDING, {"matter": matter}).fetchone()
         (finding,) = connection.execute(
             "SELECT body FROM findings WHERE rowid = ?", (rowid,)
         ).fetchone()
         connection.execute("UPDATE findings SET body = ? WHERE rowid = ?", (finding[:40], rowid))
-    _the_librarys_message(_get(api, OWNER, view), "Finding", finding[:12])
+    before = _everything_written(service)
+    refused = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": f"a finding of version {version} of matter {matter} cannot be read from "
+            "the store: 1 problem(s) in the stored finding, the first in the text as a whole "
+            "(json_invalid)",
+        },
+    )
+    # A reviewer's view reads the findings of the current version, and so do the exports.
+    assert _get(api, OWNER, view) == refused
+    for command in ("prepare_delivery", "export_internal_review"):
+        assert _post(api, OWNER, matter, command) == refused, command
+    assert _everything_written(service) == before
+    _quotes_nothing(refused, finding[:12], finding[20:40])
+    # A requester's view and list read no finding, and neither does a reviewer's list.
     assert _listed_and_told(api, matter) == ("approved", "Approved")
     assert [m["matter_id"] for m in _list(api, OWNER)] == [matter]
+
+    # A finding with a field of another type: the field is named, its words are not.
+    retyped = json.dumps({**json.loads(finding), "summary": {NOT_FOR_THE_REQUESTER: 1}})
+    with service.store.transaction() as connection:
+        connection.execute("UPDATE findings SET body = ? WHERE rowid = ?", (retyped, rowid))
+    status, answer = _get(api, OWNER, view)
+    assert answer["message"].endswith(
+        "1 problem(s) in the stored finding, the first in the field summary (string_type)"
+    )
+    _quotes_nothing((status, answer))
 
 
 # -- what the requester is told while an approval gives no package --------------------
@@ -2485,10 +2566,6 @@ def test_the_capability_record_says_when_the_package_is_opened_and_what_is_shown
     assert "`tests/test_pilot_package_standing.py`" in tests
 
 
-# The limit the behaviour test above holds as it is, in the words of the records.
-THE_LIBRARYS = "the validation library's own message, which quotes the stored text"
-
-
 def test_the_records_say_what_a_version_that_cannot_be_read_does() -> None:
     # The words the service answers with, as the behaviour test above compares them.
     named = '"version N of matter X cannot be read from the store"'
@@ -2528,13 +2605,14 @@ def test_the_records_say_what_a_version_that_cannot_be_read_does() -> None:
         f"The review room then shows {not_loaded} and that message where the list was.",
         f"It says {nothing_visible} only for a list that loaded and is empty.",
         "| 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that "
-        "cannot be read. For a matter version, a comment, a proposed change and an actor "
-        "record that is read on its own, the message names the matter or the actor and repeats "
-        "nothing of the stored text. For a stored finding, and where every actor record is "
-        "read at once (`GET /pilot/api/actors`, `prepare_delivery`, `export_internal_review`), "
-        f"it is {THE_LIBRARYS} |",
+        "cannot be read. For such a row the message says what the row is, naming the matter, or "
+        "the actor for an actor record, says how many problems the stored text has and in which "
+        "field the first one is, and repeats nothing of the stored text |",
     ):
         assert sentence in room, sentence
+    # The row said that some stored rows answer with the library's message. None does
+    # (tests/test_pilot_stored_rows.py).
+    assert "library's own message, which quotes" not in guide
 
 
 def test_the_records_say_what_another_row_that_cannot_be_read_does() -> None:
@@ -2564,12 +2642,17 @@ def test_the_records_say_what_another_row_that_cannot_be_read_does() -> None:
         f"and repeats nothing of the stored text. {own} names the record of the actor who made "
         "the request, of the actor a matter owner names in `assign`, or, to a reviewer, that "
         "of an actor assigned to the matter. For an assigned actor who has signed off or "
-        "approved, a reviewer can read the sentence on an actor who decided instead. The actor "
-        "list as a whole (`GET /pilot/api/actors`, which the room loads first, and "
-        "`prepare_delivery` and `export_internal_review`, which read every actor record) and a "
-        f"stored finding still answer with {THE_LIBRARYS}. Preserve the store file and inform "
-        "the pilot lead. |"
+        "approved, a reviewer can read the sentence on an actor who decided instead. Every "
+        'other stored row answers in the same words: "a finding of version N of matter X", '
+        'which a reviewer\'s view reads, "a manifest of matter X", which every view of the '
+        "matter reads and the package route reads for the package it opens, and "
+        '"the latest revision request on matter X", which `submit_revision` and a reviewer\'s '
+        "view of a matter in `revision_requested` read. `prepare_delivery` and "
+        "`export_internal_review` read every actor record for the names in the files they "
+        f"write. On one that cannot be read they stop with {own} and write nothing. Preserve "
+        "the store file and inform the pilot lead. |"
     )
+    assert "library's own message" not in runbook
     # "The row above" is the one on a version that cannot be read.
     assert rows[rows.index(row) - 1].startswith(
         "| A matter view or a requester's matter list answers "
@@ -2593,9 +2676,6 @@ def test_the_records_say_what_another_row_that_cannot_be_read_does() -> None:
         "an actor assigned to the matter.",
         "For an assigned actor who has signed off or approved, a reviewer can be answered with "
         "the message on an actor who decided instead.",
-        "Two kinds of stored row do not get such a message.",
-        "A stored finding, which no requester's view reads, and the actor records where all of "
-        "them are read at once (`GET /pilot/api/actors`, `prepare_delivery` and "
-        f"`export_internal_review`) still answer 422 `invalid_command` with {THE_LIBRARYS}.",
     ):
         assert sentence in room, sentence
+    assert "Two kinds of stored row do not get such a message." not in room

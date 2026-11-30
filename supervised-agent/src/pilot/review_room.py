@@ -653,6 +653,9 @@ function render() {
 window.addEventListener("resize", () => { const stale = $("stale"); if (stale && stale.childNodes.length) padForStale(stale); });
 async function start() {
   const response = await fetch("/pilot/api/actors"); const payload = await response.json();
+  // Without the actors there is no role to choose and no list to ask for. An answer that is
+  // not the actor list is shown as it is, with the server's reason, and nothing else is loaded.
+  if (response.status !== 200) { $("matter").replaceChildren(h("div", {class: "error-summary", role: "alert"}, h("h3", null, "The actors could not be loaded."), h("p", null, payload.message || "The server gave no reason."))); return; }
   state.actors = payload.actors; state.scenarios = payload.scenarios; $("notice").textContent = payload.identity_notice + " Synthetic data only. External delivery is disabled.";
   const select = $("actor");
   for (const actor of state.actors) select.append(h("option", {value: actor.actor_id}, actor.display_name + " [" + words(actor.role) + "]"));

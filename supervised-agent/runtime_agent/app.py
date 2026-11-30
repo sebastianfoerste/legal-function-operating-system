@@ -48,7 +48,9 @@ def pilot_api() -> PilotApi:
     global _pilot_api
     if _pilot_api is None:
         service = PilotService(PilotStore(Path(os.getenv("PILOT_DB", str(DEFAULT_PILOT_DB)))))
-        if not service.list_actors():
+        # Whether to seed is asked without reading a record, so a store whose actor
+        # records cannot be read is served as it is and the actor list names the fault.
+        if not service.has_actors():
             seed_actors(service)
         _pilot_api = PilotApi(service)
     return _pilot_api
