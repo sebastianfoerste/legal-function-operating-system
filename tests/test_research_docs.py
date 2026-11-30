@@ -577,6 +577,53 @@ ENDED_DELIVERY_NOTE = (
     "**Unchanged.** The stored state, the state machine, the export gate and "
     "`legal-workflow-controls.v1`. No manifest is deleted or rewritten.",
 )
+# The note of 2026-11-30 in the same record, on a matter whose stored rows cannot be read:
+# what its requester's matter list shows, that "Cannot be read" is no stage, why the list
+# keeps the other matters, what still stops the list and what is unchanged. The owner
+# decided it on 2026-11-25. In the order of the note.
+UNREADABLE_MATTER_NOTE = (
+    "Note (2026-11-30): what a requester's matter list shows for a matter that cannot be "
+    "read.",
+    "The owner decided it on 2026-11-25.",
+    "It replaces the rule recorded on 2026-11-24, that such a matter stops its requester's "
+    "whole list.",
+    "The status of a matter is built from its stored rows: the current version, the comments, "
+    "the manifests and, where the export gate is asked, the proposed changes and the records "
+    "of the actors who decided.",
+    "If the application cannot read one of them, or the row of the current version is "
+    "missing, no status can be built for the matter.",
+    "Its own view then answers with an error that names the matter and repeats nothing of the "
+    "stored text.",
+    # What the list shows.
+    "The list answers and keeps the matter.",
+    "The entry of that matter has no `requester_status_label`.",
+    "It carries `requester_status_error` instead, the message the matter's own view answers "
+    "with.",
+    'The review room shows "Cannot be read" in the pill of that entry, and the error of the '
+    "view when the entry is opened.",
+    "Every other entry keeps its label, and every other matter opens as before.",
+    # Not a stage.
+    '**"Cannot be read" is not a stage.** The six stages stand and none is added.',
+    "The words say something about the store and nothing about the request: where the matter "
+    "is with legal cannot be told from rows that cannot be read, so no stage is shown for it.",
+    "The pill never shows the pilot state in its place.",
+    # Why the list keeps the other matters.
+    "The fault is one matter's.",
+    "While the list stopped, the room showed the requester no entry, so they could open none "
+    "of their matters from the page, the readable ones included, although each of those "
+    "answered on its own route.",
+    "Keeping the list does not hide the fault: the matter is listed, no label is made up for "
+    "it, and the error is in its entry.",
+    # What still stops the list.
+    "A fault that is not one matter's: an unknown actor, the record of the actor who asks "
+    "when it cannot be read, and every other kind of error.",
+    'The room then shows "The matter list could not be loaded." with the server\'s message.',
+    # Unchanged.
+    "`state` stays in every entry, a reviewer's list is unchanged byte for byte, and listing "
+    "writes nothing.",
+    "No stage, no state and no contract value is added.",
+    "A healthy store gives the list it gave before.",
+)
 # The note of 2026-11-24 in the same record, on an approved matter from whose approval no
 # package can be prepared: what the requester is shown, the four ways it happens, why the
 # explanation names no cause, who can move the matter in each way, where the answer comes
@@ -1163,34 +1210,37 @@ class OwnerChoicesTest(unittest.TestCase):
             )
 
 
-def _dated_notes() -> tuple[str, str, str]:
-    """ADR 0011 up to its two dated notes, and each note, flattened.
+def _dated_notes() -> tuple[str, str, str, str]:
+    """ADR 0011 up to its three dated notes, and each note, flattened.
 
     The notes stand after the decision and its confirmation and before the alternatives,
-    the older one first. Each runs to the next note or heading and includes its list.
+    the oldest one first. Each runs to the next note or heading and includes its list.
     """
 
     text = (ROOT / "docs" / "adr" / "0011-requester-vocabulary.md").read_text(encoding="utf-8")
-    for day in ("2026-11-23", "2026-11-24"):
+    for day in ("2026-11-23", "2026-11-24", "2026-11-30"):
         assert len(re.findall(rf"^Note \({day}\):", text, re.M)) == 1, day
     before, after = text.split("\nNote (2026-11-23):", 1)
     assert "\nConfirmed: 2026-11-20," in before
     first, after = after.split("\nNote (2026-11-24):", 1)
-    second, rest = after.split("\n## ", 1)
+    second, after = after.split("\nNote (2026-11-30):", 1)
+    third, rest = after.split("\n## ", 1)
     assert rest.startswith("Alternatives rejected\n"), rest[:40]
-    assert "\n## " not in first and "\nNote (" not in first + second
+    assert "\n## " not in first + second and "\nNote (" not in first + second + third
     return (
         _flat(before),
         _flat("Note (2026-11-23):" + first),
         _flat("Note (2026-11-24):" + second),
+        _flat("Note (2026-11-30):" + third),
     )
 
 
 class EndedDeliveryRecordsTest(unittest.TestCase):
     """What the records say a requester is shown where a state alone would mislead them.
 
-    Once a delivery has ended (2026-11-23), and while an approval gives no package
-    (2026-11-24).
+    Once a delivery has ended (2026-11-23), while an approval gives no package
+    (2026-11-24), and in their matter list for a matter whose stored rows cannot be read
+    (2026-11-30).
     """
 
     def assert_in_order(self, note: str, sentences: tuple[str, ...]) -> None:
@@ -1204,7 +1254,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertTrue(note.startswith(sentences[0]))
 
     def test_the_vocabulary_record_says_what_the_requester_is_shown(self) -> None:
-        before, note, _ = _dated_notes()
+        before, note, _, _ = _dated_notes()
         self.assert_in_order(note, ENDED_DELIVERY_NOTE)
         # The note changes what one state shows. It adds no stage: Decision 1 stands.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1212,7 +1262,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("every other state shows the stage Decision 5 lists.", note)
 
     def test_the_vocabulary_record_says_what_an_approval_without_a_package_shows(self) -> None:
-        before, earlier, note = _dated_notes()
+        before, earlier, note, _ = _dated_notes()
         self.assert_in_order(note, NO_PACKAGE_NOTE)
         # No stage is added for it either, and the earlier note keeps its own subject.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1220,6 +1270,20 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         # The wording that was decided against, because two of the four ways make it false,
         # is quoted once, to say so, and is not what the requester is shown.
         self.assertEqual(note.count("The approval no longer counts because the matter changed"), 1)
+
+    def test_the_vocabulary_record_says_what_the_list_shows_for_an_unreadable_matter(
+        self,
+    ) -> None:
+        before, first, second, note = _dated_notes()
+        self.assert_in_order(note, UNREADABLE_MATTER_NOTE)
+        # No stage is added for it: the six stand, and the two earlier notes keep their
+        # subjects. Each of them is older than the key this note names.
+        self.assertIn("Every pilot state maps to one of the six", before)
+        self.assertNotIn("requester_status_error", before + first + second)
+        self.assertNotIn("Cannot be read", before + first + second)
+        # The rule this note replaces is named as replaced, and is not stated as in force.
+        self.assertNotIn("the list still stops", note)
+        self.assertNotIn("the whole list stops", note)
 
     def test_the_plan_names_the_two_exceptions(self) -> None:
         plan = (RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8")

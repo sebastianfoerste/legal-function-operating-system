@@ -250,14 +250,20 @@ async function loadList() {
   // An answer that is not the list is not an empty list. The room says that the list could
   // not be loaded and gives the server's reason, in the list itself, where it stays until
   // the list loads again. No matter can be opened from the list while it is in this state.
+  // A matter whose stored rows cannot be read does not bring the list into it: a
+  // requester's list keeps that matter, and its entry says so (below).
   if (status !== 200) list.append(h("div", {class: "error-summary", role: "alert"}, h("h3", null, "The matter list could not be loaded."), h("p", null, payload.message || "The server gave no reason.")));
   for (const matter of payload.matters || []) {
     // A requester's entry carries the label of their status, the one the matter itself shows
     // under "Status". Every other role's entry has none, and the pill shows the pilot state.
     // A status label can be longer than the list is wide, so its pill may wrap.
-    const label = matter.requester_status_label;
+    // A requester's entry for a matter whose stored rows cannot be read carries the error in
+    // place of the label. Its pill says that the matter cannot be read, which is no stage,
+    // and never shows the pilot state. Opening the entry shows the error, as the matter's
+    // own view answers it.
+    const label = matter.requester_status_label, unread = matter.requester_status_error;
     list.append(h("button", {class: "matter", "aria-current": matter.matter_id === state.matterId ? "true" : null, onclick: () => loadMatter(matter.matter_id)},
-      h("strong", null, matter.matter_id), h("br"), matter.title, h("br"), h("span", {class: label ? "pill stage" : "pill"}, label || words(matter.state)), "v" + matter.current_version));
+      h("strong", null, matter.matter_id), h("br"), matter.title, h("br"), h("span", {class: label ? "pill stage" : "pill"}, unread ? "Cannot be read" : label || words(matter.state)), "v" + matter.current_version));
   }
   if (status === 200 && !(payload.matters || []).length) list.append(h("p", {class: "muted"}, "No matter is visible to this role."));
   const create = $("create"); create.replaceChildren();

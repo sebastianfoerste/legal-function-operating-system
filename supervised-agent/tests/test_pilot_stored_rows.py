@@ -437,7 +437,34 @@ def _ask(
             for fragment in fragments:
                 assert fragment not in text, (asked, fragment, text[:300])
         answers.append((*asked, status, payload))
+    _the_requesters_list_says_what_each_view_says(answers)
     return answers
+
+
+def _the_requesters_list_says_what_each_view_says(answers: list[tuple[Any, ...]]) -> None:
+    """Where the requester's list answers, each entry agrees with their view of the matter.
+
+    An entry has the label of the status in the view, or, where the view answers that a
+    stored row cannot be read or that the version row is missing, that message as
+    ``requester_status_error`` and no label. Whatever was damaged, the two never differ.
+    """
+
+    asked = {
+        (path, actor): (status, payload)
+        for _, path, actor, command, status, payload in answers
+        if not command
+    }
+    status, listed = asked[("/pilot/api/matters", REQUESTER)]
+    if status != 200:
+        return
+    for entry in listed["matters"]:
+        status, view = asked[(f"/pilot/api/matters/{entry['matter_id']}", REQUESTER)]
+        if status == 200:
+            assert "requester_status_error" not in entry, entry
+            assert entry["requester_status_label"] == view["requester_status"]["label"], entry
+        else:
+            assert "requester_status_label" not in entry, entry
+            assert entry["requester_status_error"] == view["message"], (entry, view)
 
 
 def _worded(answers: list[tuple[Any, ...]]) -> list[str]:
@@ -470,6 +497,23 @@ def test_a_damaged_row_of_any_table_is_answered_in_words(
     answers = _ask_everything(base, tmp_path, table, how)
     worded = _worded(answers)
     readable = DAMAGES[how][1]
+    # No damage to a matter's row stops a matter list, a requester's included: their list
+    # keeps the matter and gives the error in its entry, which the check in ``_ask`` compares
+    # with the matter's view. Four stores, six actors.
+    lists = [status for _, path, _, _, status, _ in answers if path == "/pilot/api/matters"]
+    assert lists == [200] * (len(STORES) * len(ACTORS))
+    kept = [
+        entry
+        for _, path, actor, _, _, payload in answers
+        if path == "/pilot/api/matters" and actor == REQUESTER
+        for entry in payload["matters"]
+        if "requester_status_error" in entry
+    ]
+    # Of the rows a requester's status reads, those of four tables can stop it.
+    assert bool(kept) == (
+        not readable
+        and table in {"matter_versions", "changes", "comments", "deliverable_manifests"}
+    ), (table, how, kept)
     if table == "events":
         # An event payload is read for the audit and never stops a request. The chain
         # check reports it, in its own words, to the reviewers.
@@ -611,6 +655,13 @@ def test_a_manifest_that_cannot_be_read_names_the_matter(
         assert _get(api, actor, view) == refused, actor
         assert _get(api, actor, package) == refused, actor
     assert MARKER not in refused[1]["message"] and stored[:12] not in refused[1]["message"]
+    # The requester's list reads what their view reads. It keeps the matter and gives the
+    # view's message in the entry, where the label "Ready for you" was.
+    status, listed = _get(api, REQUESTER, "/pilot/api/matters")
+    [entry] = listed["matters"]
+    assert status == 200 and "requester_status_label" not in entry
+    assert entry["requester_status_error"] == refused[1]["message"]
+    assert _get(api, OWNER, "/pilot/api/matters")[0] == 200
     _rewrite(
         api.service, "deliverable_manifests", "body", "kind = 'delivery_package'", lambda s: stored
     )
@@ -960,8 +1011,6 @@ def test_the_records_say_what_every_other_stored_row_answers(base: Path, tmp_pat
         "store and does not seed the synthetic actors over it. Preserve the store file and "
         "inform the pilot lead. |"
     )
-    assert rows[rows.index(row) - 1].startswith(
-        '| A matter view or a requester\'s matter list answers "a comment on matter X", '
-    )
+    assert rows[rows.index(row) - 1].startswith('| A matter view answers "a comment on matter X", ')
     for name in (finding, manifest, request):
         assert name in rows[rows.index(row) - 1], name

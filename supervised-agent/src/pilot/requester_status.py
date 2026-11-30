@@ -26,6 +26,9 @@ every one (ADR 0011, note of 2026-11-24).
 The service puts the facts together in one place, ``PilotService._requester_status``,
 for the requester's matter view and for their matter list. The list shows the label of
 this status, so it cannot show a requester a pilot state that the status contradicts.
+Where a stored row of a matter cannot be read, no status can be built for it. The view
+then answers with the error, and the list keeps the matter without a label and says that
+it cannot be read, which is none of the stages below (ADR 0011, note of 2026-11-30).
 """
 
 from __future__ import annotations

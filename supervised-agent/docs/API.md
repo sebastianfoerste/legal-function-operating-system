@@ -319,19 +319,28 @@ for a matter that is `ready_for_delivery` after its delivery ended and "Closed: 
 without delivery" for a withdrawn one. The service puts both together in one place, so
 the list and the view cannot differ. The review room shows a requester that label in the
 list and every other role the pilot state. No other role's entry has the key. The label is
-built from each matter's current version. If the store holds one that cannot be read, a
-requester's list answers as that matter's own view does, with 422 `invalid_command` and
-"version N of matter X cannot be read from the store", and gives no entries: no label is
-made up for the matter and the matter is not left out. The review room then shows "The
-matter list could not be loaded." and that message where the list was. It says "No matter
-is visible to this role." only for a list that loaded and is empty.
+built from the stored rows of the matter, the current version first. If the store holds a
+current version that cannot be read, that matter's own view answers 422 `invalid_command`
+and "version N of matter X cannot be read from the store". A requester's list still
+answers 200 and keeps the matter. The entry of that matter has no
+`requester_status_label`. It carries `requester_status_error` instead, the message of that
+view, so no label is made up for the matter and the matter is not left out. Every other
+entry keeps its label. The same holds for a matter whose current version row is missing,
+with the view's message "matter X has no version N". The review room shows "Cannot be
+read" in the pill of such an entry, which is none of the six stages and never the pilot
+state, and the error of the view when the entry is opened. A fault that is not one
+matter's still stops the list: an unknown actor, or the record of the actor who asks when
+it cannot be read. The review room then shows "The matter list could not be loaded." and
+the server's message where the list was. It says "No matter is visible to this role." only
+for a list that loaded and is empty.
 
-The status also reads the matter's comments, in every state, and it asks the export gate
-while the matter is `approved` or `ready_for_delivery`. The gate reads the proposed changes
-of the current version and the records of the actors who signed off or approved. If one of
-these rows cannot be read, the requester's view and list answer in the same way, with "a
-comment on matter X", "a proposed change of version N of matter X" or "the record of an
-actor who decided on matter X", followed by "cannot be read from the store". The message
+The status also reads the matter's comments and its manifests, in every state, and it asks
+the export gate while the matter is `approved` or `ready_for_delivery`. The gate reads the
+proposed changes of the current version and the records of the actors who signed off or
+approved. If one of these rows cannot be read, the requester's view answers, and their
+list carries in the entry of the matter, "a comment on matter X", "a proposed change of
+version N of matter X", "the record of an actor who decided on matter X" or "a manifest of
+matter X", followed by "cannot be read from the store". The message
 names the matter and the kind of row, says how many problems the stored text has and in
 which field the first one is, and repeats nothing of that text; the third names no actor. A
 request whose own actor record cannot be read answers "the record of actor A cannot be read

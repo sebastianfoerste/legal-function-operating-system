@@ -130,6 +130,28 @@ class InvalidCommandError(PilotError):
     status, code = 422, "invalid_command"
 
 
+class UnreadableRowError(InvalidCommandError):
+    """A stored row that the application cannot read (``PilotService._stored``).
+
+    ``matter_id`` is the matter the row belongs to. It is ``None`` for an actor record
+    that is read for its own sake, which is no matter's row. The answer to a caller is
+    the one of ``InvalidCommandError``; the class and the matter are for the requester's
+    matter list, which keeps a matter whose rows cannot be read (``list_matters``).
+    """
+
+    def __init__(self, message: str, matter_id: str | None = None) -> None:
+        super().__init__(message)
+        self.matter_id = matter_id
+
+
+class MissingVersionError(NotFoundError):
+    """A matter names a version of which the store holds no row."""
+
+    def __init__(self, matter_id: str, version: int) -> None:
+        super().__init__(f"matter {matter_id} has no version {version}")
+        self.matter_id = matter_id
+
+
 class StaleSubmissionError(PilotError):
     status, code = 409, "stale_submission"
 
@@ -420,7 +442,7 @@ class PilotService:
         if decided_on is None:
             return PilotService._actor_record(row["body"], actor_id)
         what = f"the record of an actor who decided on matter {decided_on}"
-        return PilotService._stored(Actor, row["body"], what, "record")
+        return PilotService._stored(Actor, row["body"], what, "record", decided_on)
 
     # ------------------------------------------------------------- loading
 
@@ -442,7 +464,7 @@ class PilotService:
             (matter_id, version),
         ).fetchone()
         if row is None:
-            raise NotFoundError(f"matter {matter_id} has no version {version}")
+            raise MissingVersionError(matter_id, version)
         return PilotService._version_body(row), row
 
     @staticmethod
@@ -451,20 +473,23 @@ class PilotService:
 
         A body that cannot be read is a fault in the store: it is not what the application
         wrote. It is not hidden and nothing is put in its place. The matter's own view
-        stops here, and so does the matter list of its requester, which reads the current
-        version of every matter it lists: no status is invented for the matter and the
-        matter is not left out. The error therefore names the matter and the version. It
-        says how many problems the stored text has and in which field of the version the
-        first one is, and it repeats nothing of that text, which can hold what a requester
-        is not shown: deeper parts of a location can be keys of the stored text, so only
-        the field is named.
+        stops here. The matter list of its requester, which reads the current version of
+        every matter it lists, keeps the matter and gives this error in its entry, where
+        the label would be: no status is invented for the matter and the matter is not
+        left out (``list_matters``). The error therefore names the matter and the version.
+        It says how many problems the stored text has and in which field of the version
+        the first one is, and it repeats nothing of that text, which can hold what a
+        requester is not shown: deeper parts of a location can be keys of the stored text,
+        so only the field is named.
         """
 
         what = f"version {row['version']} of matter {row['matter_id']}"
-        return PilotService._stored(VersionBody, row["body"], what, "version")
+        return PilotService._stored(VersionBody, row["body"], what, "version", row["matter_id"])
 
     @staticmethod
-    def _stored(model: type[_Row], text: str, what: str, noun: str) -> _Row:
+    def _stored(
+        model: type[_Row], text: str, what: str, noun: str, matter_id: str | None = None
+    ) -> _Row:
         """A stored row as the application wrote it, or an error that says which row it is.
 
         The rule of ``_version_body``, for every stored row the application reads into a
@@ -475,7 +500,8 @@ class PilotService:
         one is. The validation library's own message is not passed on: it quotes the stored
         text, which can hold what a requester is not shown, such as the rationale of a
         change or the text of a comment among reviewers. Stored JSON that is not a model
-        goes through ``_stored_json``, which answers in the same words.
+        goes through ``_stored_json``, which answers in the same words. ``matter_id`` is the
+        matter the row belongs to, carried by the error (``UnreadableRowError``).
         """
 
         try:
@@ -483,11 +509,16 @@ class PilotService:
         except ValidationError as error:
             problems = error.errors(include_url=False, include_context=False, include_input=False)
             raise PilotService._unreadable(
-                what, noun, [(p["loc"][0] if p["loc"] else None, p["type"]) for p in problems]
+                what,
+                noun,
+                [(p["loc"][0] if p["loc"] else None, p["type"]) for p in problems],
+                matter_id,
             ) from error
 
     @staticmethod
-    def _stored_json(text: Any, what: str, noun: str, fields: Mapping[str, type]) -> dict[str, Any]:
+    def _stored_json(
+        text: Any, what: str, noun: str, fields: Mapping[str, type], matter_id: str
+    ) -> dict[str, Any]:
         """Stored JSON that is not a model, or the error ``_stored`` gives for a model.
 
         A delivery manifest and the payload of a recorded decision are JSON objects the
@@ -502,32 +533,37 @@ class PilotService:
         try:
             value = json.loads(text)
         except (TypeError, ValueError, RecursionError) as error:
-            raise PilotService._unreadable(what, noun, [(None, "json_invalid")]) from error
+            raise PilotService._unreadable(
+                what, noun, [(None, "json_invalid")], matter_id
+            ) from error
         if type(value) is not dict:
-            raise PilotService._unreadable(what, noun, [(None, "dict_type")])
+            raise PilotService._unreadable(what, noun, [(None, "dict_type")], matter_id)
         problems = [
             (name, "missing" if name not in value else _JSON_TYPE_PROBLEM[kind])
             for name, kind in fields.items()
             if type(value.get(name)) is not kind
         ]
         if problems:
-            raise PilotService._unreadable(what, noun, problems)
+            raise PilotService._unreadable(what, noun, problems, matter_id)
         return {name: value[name] for name in value if name in fields}
 
     @staticmethod
-    def _unreadable(what: str, noun: str, problems: list[tuple[Any, str]]) -> InvalidCommandError:
+    def _unreadable(
+        what: str, noun: str, problems: list[tuple[Any, str]], matter_id: str | None
+    ) -> UnreadableRowError:
         """The one wording for a stored row that cannot be read.
 
         ``problems`` gives, for each problem, the top-level field it is in (``None`` for
         the text as a whole) and its kind. Only the count, the first field and the first
-        kind are told.
+        kind are told. ``matter_id`` is the matter the row belongs to, if it is a matter's.
         """
 
         where, kind = problems[0]
         first = "in the text as a whole" if where is None else f"in the field {where}"
-        return InvalidCommandError(
+        return UnreadableRowError(
             f"{what} cannot be read from the store: {len(problems)} problem(s) in the "
-            f"stored {noun}, the first {first} ({kind})"
+            f"stored {noun}, the first {first} ({kind})",
+            matter_id,
         )
 
     @staticmethod
@@ -539,7 +575,9 @@ class PilotService:
         """
 
         what = f"a manifest of matter {row['matter_id']}"
-        return PilotService._stored_json(row["body"], what, "manifest", deliverable.MANIFEST_FIELDS)
+        return PilotService._stored_json(
+            row["body"], what, "manifest", deliverable.MANIFEST_FIELDS, row["matter_id"]
+        )
 
     @staticmethod
     def _assigned(connection: sqlite3.Connection, matter_id: str) -> dict[str, list[str]]:
@@ -560,7 +598,10 @@ class PilotService:
             (matter_id, version),
         ).fetchall()
         what = f"a proposed change of version {version} of matter {matter_id}"
-        return [PilotService._stored(StoredChange, row["body"], what, "change") for row in rows]
+        return [
+            PilotService._stored(StoredChange, row["body"], what, "change", matter_id)
+            for row in rows
+        ]
 
     @staticmethod
     def _findings(connection: sqlite3.Connection, matter_id: str, version: int) -> list[Finding]:
@@ -569,7 +610,9 @@ class PilotService:
             (matter_id, version),
         ).fetchall()
         what = f"a finding of version {version} of matter {matter_id}"
-        return [PilotService._stored(Finding, row["body"], what, "finding") for row in rows]
+        return [
+            PilotService._stored(Finding, row["body"], what, "finding", matter_id) for row in rows
+        ]
 
     @staticmethod
     def _comments(connection: sqlite3.Connection, matter_id: str) -> list[Comment]:
@@ -577,7 +620,9 @@ class PilotService:
             "SELECT body FROM comments WHERE matter_id = ? ORDER BY rowid", (matter_id,)
         ).fetchall()
         what = f"a comment on matter {matter_id}"
-        return [PilotService._stored(Comment, row["body"], what, "comment") for row in rows]
+        return [
+            PilotService._stored(Comment, row["body"], what, "comment", matter_id) for row in rows
+        ]
 
     @staticmethod
     def _save_comment(connection: sqlite3.Connection, comment: Comment) -> None:
@@ -945,10 +990,12 @@ class PilotService:
             return False, "no revision request on record"
         what = f"the latest revision request on matter {ctx.matter_id}"
         payload = self._stored_json(
-            request["payload"], what, "revision request", {"comment_ids": list}
+            request["payload"], what, "revision request", {"comment_ids": list}, ctx.matter_id
         )
         if not all(type(comment_id) is str for comment_id in payload["comment_ids"]):
-            raise self._unreadable(what, "revision request", [("comment_ids", "string_type")])
+            raise self._unreadable(
+                what, "revision request", [("comment_ids", "string_type")], ctx.matter_id
+            )
         named = set(payload["comment_ids"])
         owners = set(self._assigned(ctx.connection, ctx.matter_id).get("matter_owner", []))
         pending = [
@@ -2617,12 +2664,20 @@ class PilotService:
         the status their matter view gives, so the list does not show them a pilot state
         that the status contradicts. Every other role gets the entry as it always was.
 
-        The label is built from each matter's current version. If the store holds one that
-        cannot be read, the requester's list stops with the error that matter's own view
-        gives, which names the matter (``_version_body``). No label is invented for it and
-        the matter is not left out, so the fault is not hidden. The same holds for the other
-        rows the status reads (``_stored``): the matter's comments and, where the export gate
-        is asked, its proposed changes and the records of the actors who decided.
+        The label is built from the matter's stored rows, the ones the requester's view of
+        it reads: its current version, its comments, its manifests and, where the export
+        gate is asked, its proposed changes and the records of the actors who decided. If
+        one of them cannot be read, or the row of the current version is missing, the list
+        keeps the matter and every other one. That entry has no label. It carries
+        ``requester_status_error`` instead, the message the matter's own view answers
+        with, so no label is invented for the matter, the matter is not left out and the
+        fault is not hidden. Until 2026-11-30 the whole list stopped with that error, and
+        the requester could open none of their matters from the room.
+
+        Only a fault in the rows of that one matter is kept in its entry
+        (``UnreadableRowError`` and ``MissingVersionError`` that name the matter). Any
+        other error stops the list as before: an unknown actor, the record of the actor
+        who asks, which is read first and is no matter's row, and every other kind.
         """
 
         with self.store.reading() as connection:
@@ -2646,14 +2701,47 @@ class PilotService:
                     )
                 }
                 if actor.role == "business_requester":
-                    ctx = self._context(connection, actor_id, row["matter_id"], Stamp())
-                    standing, _ = self._standing_package(ctx)
-                    status = self._requester_status(
-                        ctx, standing, self._comments(connection, ctx.matter_id)
-                    )
-                    entry["requester_status_label"] = status["label"]
+                    try:
+                        ctx = self._context(connection, actor_id, row["matter_id"], Stamp())
+                        comments, _, standing, _ = self._read_for_view(ctx)
+                        status = self._requester_status(ctx, standing, comments)
+                        entry["requester_status_label"] = status["label"]
+                    except (UnreadableRowError, MissingVersionError) as error:
+                        if error.matter_id != row["matter_id"]:
+                            raise
+                        entry["requester_status_error"] = str(error)
                 matters.append(entry)
             return matters
+
+    def _read_for_view(
+        self, ctx: _Ctx
+    ) -> tuple[list[Comment], list[dict[str, Any]], sqlite3.Row | None, str | None]:
+        """What every view of a matter reads first: comments, manifests, standing package.
+
+        The matter view reads them here, in this order, and so does the requester's matter
+        list. A row that cannot be read therefore gives the list the error the view
+        answers with, also where more than one row of the matter is damaged. Reads only.
+        """
+
+        comments = self._comments(ctx.connection, ctx.matter_id)
+        manifests = [
+            {
+                "manifest_id": r["manifest_id"],
+                "version": r["version"],
+                "kind": r["kind"],
+                "created_at": r["created_at"],
+                **self._manifest_body(r),
+            }
+            for r in ctx.connection.execute(
+                "SELECT * FROM deliverable_manifests WHERE matter_id = ? ORDER BY manifest_id",
+                (ctx.matter_id,),
+            )
+        ]
+        # Decided once, here: the package route gives the same answer and the room shows
+        # it as it is. The reason is null while a package may be opened and when none was
+        # ever prepared.
+        standing, reason = self._standing_package(ctx)
+        return comments, manifests, standing, reason
 
     def _requester_status(
         self, ctx: _Ctx, standing: sqlite3.Row | None, comments: list[Comment]
@@ -2700,20 +2788,7 @@ class PilotService:
             if not self._can_read(connection, ctx.actor, ctx.matter):
                 raise PermissionDeniedError(f"{actor_id} has no access to matter {matter_id}")
             matter = {key: ctx.matter[key] for key in ctx.matter.keys()}
-            comments = self._comments(connection, matter_id)
-            manifests = [
-                {
-                    "manifest_id": r["manifest_id"],
-                    "version": r["version"],
-                    "kind": r["kind"],
-                    "created_at": r["created_at"],
-                    **self._manifest_body(r),
-                }
-                for r in connection.execute(
-                    "SELECT * FROM deliverable_manifests WHERE matter_id = ? ORDER BY manifest_id",
-                    (matter_id,),
-                )
-            ]
+            comments, manifests, standing, reason = self._read_for_view(ctx)
             base: dict[str, Any] = {
                 "identity_notice": IDENTITY_NOTICE,
                 "actor": ctx.actor.model_dump(),
@@ -2722,10 +2797,6 @@ class PilotService:
                 "required_facts": required_fact_checklist(ctx.body.intake.facts),
                 "external_delivery_allowed": False,
             }
-            # Decided once, here: the package route gives the same answer and the room
-            # shows this field as it is. "reason" is null while a package may be opened
-            # and when none was ever prepared.
-            standing, reason = self._standing_package(ctx)
             base["package"] = {"may_open": standing is not None, "reason": reason}
             if ctx.actor.role == "business_requester":
                 # Requesters see status, questions addressed to them and the approved package.

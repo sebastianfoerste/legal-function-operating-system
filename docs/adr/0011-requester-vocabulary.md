@@ -257,6 +257,42 @@ with such a case, and every other state shows the stage Decision 5 lists.
   matter list in each of the four ways, the ways back to "Approved" and a reviewer's view
   and list (`supervised-agent/tests/test_pilot_package_standing.py`).
 
+Note (2026-11-30): what a requester's matter list shows for a matter that cannot be read.
+The owner decided it on 2026-11-25. It replaces the rule recorded on 2026-11-24, that such
+a matter stops its requester's whole list. The status of a matter is built from its stored
+rows: the current version, the comments, the manifests and, where the export gate is
+asked, the proposed changes and the records of the actors who decided. If the application
+cannot read one of them, or the row of the current version is missing, no status can be
+built for the matter. Its own view then answers with an error that names the matter and
+repeats nothing of the stored text.
+
+- **What the list shows.** The list answers and keeps the matter. The entry of that matter
+  has no `requester_status_label`. It carries `requester_status_error` instead, the
+  message the matter's own view answers with. The review room shows "Cannot be read" in
+  the pill of that entry, and the error of the view when the entry is opened. Every other
+  entry keeps its label, and every other matter opens as before.
+- **"Cannot be read" is not a stage.** The six stages stand and none is added. The words
+  say something about the store and nothing about the request: where the matter is with
+  legal cannot be told from rows that cannot be read, so no stage is shown for it. The
+  pill never shows the pilot state in its place.
+- **Why the list keeps the other matters.** The fault is one matter's. While the list
+  stopped, the room showed the requester no entry, so they could open none of their
+  matters from the page, the readable ones included, although each of those answered on
+  its own route. Keeping the list does not hide the fault: the matter is listed, no label
+  is made up for it, and the error is in its entry.
+- **What still stops the list.** A fault that is not one matter's: an unknown actor, the
+  record of the actor who asks when it cannot be read, and every other kind of error. The
+  room then shows "The matter list could not be loaded." with the server's message.
+- **Unchanged.** `state` stays in every entry, a reviewer's list is unchanged byte for
+  byte, and listing writes nothing. No stage, no state and no contract value is added. A
+  healthy store gives the list it gave before.
+- **Tests.** `supervised-agent/tests/test_pilot_package_standing.py` damages a version
+  body, removes the version row, and damages a comment, a proposed change and the record
+  of an actor who decided, and compares the entry with the answer of the matter's view.
+  `supervised-agent/tests/test_pilot_stored_rows.py` holds the list and the view together
+  for every table of the store. `supervised-agent/tests/test_review_room_browser.py` reads
+  the pill and opens both matters in Chromium.
+
 ## Alternatives rejected
 
 - **Full alignment:** one stage module shared by the pilot and the core, with German

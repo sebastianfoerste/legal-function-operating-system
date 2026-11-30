@@ -28,7 +28,14 @@ from src.pilot.api import PilotApi, encode
 from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.review_room import REVIEW_ROOM_HTML
 from src.pilot.scenario_runner import ScenarioRunner
-from src.pilot.service import PilotService, VersionBody
+from src.pilot.service import (
+    InvalidCommandError,
+    MissingVersionError,
+    NotFoundError,
+    PilotService,
+    UnreadableRowError,
+    VersionBody,
+)
 from tests.pilot_support import (
     APPROVER_GC,
     APPROVER_LEAD,
@@ -1022,10 +1029,12 @@ def test_the_list_follows_the_delivery_while_the_matter_stays_ready(tmp_path) ->
 # -- a matter whose stored version cannot be read --------------------------------------
 
 # A requester's list builds the status of each matter from its current version. A version
-# body the application cannot read is a fault in the store. It is not hidden: the list stops
-# with the error that matter's own view gives, no label is invented for the matter and the
-# matter is not left out. The error names the matter and the version, and repeats nothing
-# of the stored text.
+# body the application cannot read is a fault in the store. It is not hidden: the matter's
+# own view stops with an error that names the matter and the version and repeats nothing of
+# the stored text. Until 2026-11-30 the requester's whole list stopped with that error. By
+# the owner's decision of 2026-11-25 the list keeps the matters it can read: it answers, the
+# entry of that matter carries the error where the label would be, no label is invented for
+# it, the matter is not left out, and every other entry is as it was.
 A_KEY_IN_THE_STORE = "A key written into the store by hand"
 
 
@@ -1104,12 +1113,60 @@ def _store_body(service: PilotService, matter: str, version: int, body: str) -> 
         )
 
 
+def _lists(api: PilotApi) -> tuple[list[dict[str, Any]], bytes]:
+    """The requester's list and a reviewer's list as the API answers them now."""
+
+    status, payload, _ = api.handle("GET", "/pilot/api/matters", {"X-Pilot-Actor": OWNER})
+    assert status == 200, payload
+    return _list(api, REQUESTER), encode(payload)
+
+
+def _kept_in_the_list(
+    api: PilotApi,
+    before: tuple[list[dict[str, Any]], bytes],
+    bad: str,
+    refused: tuple[int, Any],
+    *not_told: str,
+) -> None:
+    """The requester's list keeps every matter and marks the one that cannot be read.
+
+    ``before`` is what ``_lists`` gave before the row was damaged, and ``refused`` is what
+    the matter's own view answers now.
+    """
+
+    listed, reviewers = before
+    assert _get(api, REQUESTER, f"/pilot/api/matters/{bad}") == refused
+    status, payload = _get(api, REQUESTER, "/pilot/api/matters")
+    # The list answers. It has an entry for every matter it had, in the same order.
+    assert status == 200, payload
+    entries = payload["matters"]
+    assert [entry["matter_id"] for entry in entries] == [entry["matter_id"] for entry in listed]
+    for entry, was in zip(entries, listed, strict=True):
+        if entry["matter_id"] != bad:
+            # Every other matter is as it was: the same keys in the same order, and its label.
+            assert entry == was and list(entry) == [*LIST_KEYS, "requester_status_label"]
+            continue
+        # The matter that cannot be read is not left out and no label is made up for it.
+        # Where the label would be, the entry carries the error: the message of the view.
+        assert list(entry) == [*LIST_KEYS, "requester_status_error"]
+        assert entry["requester_status_error"] == refused[1]["message"]
+        # What the list always gave of the matter is as stored, the pilot state included.
+        assert {key: entry[key] for key in LIST_KEYS} == {key: was[key] for key in LIST_KEYS}
+    # Nothing of the stored text reaches the requester through the list.
+    for entry in entries:
+        for text in (*not_told, "input_value", "pydantic", "validation error"):
+            assert all(text not in str(value) for value in entry.values()), (text, entry)
+    # A reviewer's list is unchanged byte for byte.
+    assert _lists(api)[1] == reviewers
+
+
 @pytest.mark.parametrize(("damage", "problem"), UNREADABLE)
-def test_a_version_that_cannot_be_read_stops_the_requesters_list_and_names_the_matter(
+def test_a_version_that_cannot_be_read_is_named_and_the_requesters_list_keeps_the_others(
     tmp_path, damage: Callable[[str], str], problem: str
 ) -> None:
     api, good, bad, version = _two_matters_in_review(tmp_path)
     service = api.service
+    before = _lists(api)
     stored = _stored_body(service, bad, version)
     _store_body(service, bad, version, damage(stored))
 
@@ -1123,39 +1180,97 @@ def test_a_version_that_cannot_be_read_stops_the_requesters_list_and_names_the_m
     # The matter's own view stops, for its requester and for a reviewer.
     for actor in (REQUESTER, OWNER):
         assert _get(api, actor, f"/pilot/api/matters/{bad}") == refused
-    # The requester's list stops with the same error. It has no entry for the matter, so no
-    # label was made up for it, and no shorter list either, so the matter was not left out.
-    assert _get(api, REQUESTER, "/pilot/api/matters") == refused
     # The error repeats nothing of the stored text: no value, and no key of it.
     told = encode(refused[1]).decode("utf-8")
     for text in (stored[:40], stored[160:200], A_KEY_IN_THE_STORE, "input_value", "pydantic"):
         assert text not in told, text
+    # The requester's list no longer stops with it. It answers, keeps both matters and
+    # gives the error in the entry of the one that cannot be read.
+    _kept_in_the_list(api, before, bad, refused, stored[:40], stored[160:200], A_KEY_IN_THE_STORE)
 
-    # The fault is one matter's. The other one still opens for the requester, and a
-    # reviewer's list, which reads no version, gives both matters as they are stored.
-    assert _told(api, good)[:2] == ("in_review", "In review")
-    assert [(m["matter_id"], m["state"]) for m in _list(api, OWNER)] == [
-        (good, "review"),
-        (bad, "review"),
-    ]
-    # With the body as the application wrote it, the list answers again.
+    # The fault is one matter's. The other one still opens for the requester.
+    assert _listed_and_told(api, good) == ("review", "In review")
+    # With the body as the application wrote it, the entry has its label again.
     _store_body(service, bad, version, stored)
     assert _listed_and_told(api, bad) == ("review", "In review")
+    assert _lists(api) == before
 
 
-def test_a_matter_without_its_current_version_stops_the_requesters_list_as_its_view(
-    tmp_path,
-) -> None:
+def test_a_matter_without_its_current_version_is_kept_in_the_requesters_list(tmp_path) -> None:
     # The neighbouring fault, where the error always named the matter: the row is gone.
+    # The view answers 404, and the list gives that message in the matter's entry.
     api, good, bad, version = _two_matters_in_review(tmp_path)
+    before = _lists(api)
     with api.service.store.transaction() as connection:
         connection.execute("DELETE FROM matter_versions WHERE matter_id = ?", (bad,))
     refused = (404, {"error": "not_found", "message": f"matter {bad} has no version {version}"})
     for actor in (REQUESTER, OWNER):
         assert _get(api, actor, f"/pilot/api/matters/{bad}") == refused
-    assert _get(api, REQUESTER, "/pilot/api/matters") == refused
-    assert _told(api, good)[:2] == ("in_review", "In review")
-    assert [m["matter_id"] for m in _list(api, OWNER)] == [good, bad]
+    _kept_in_the_list(api, before, bad, refused)
+    assert _listed_and_told(api, good) == ("review", "In review")
+
+
+def test_a_fault_that_is_not_one_matters_still_stops_the_requesters_list(
+    tmp_path, monkeypatch
+) -> None:
+    # Only a row of the matter that cannot be read, or its missing version row, is kept in
+    # the entry. Every other error stops the list as before, with its own status.
+    api, good, bad, version = _two_matters_in_review(tmp_path)
+    listed = _list(api, REQUESTER)
+
+    # An actor the store does not know.
+    assert _get(api, "syn-nobody", "/pilot/api/matters") == (
+        403,
+        {
+            "error": "permission_denied",
+            "message": "unknown actor 'syn-nobody': a supplied name is not an identity",
+        },
+    )
+    # The record of the actor who asks is in its own test below
+    # (test_an_actors_own_record_that_cannot_be_read_names_the_actor).
+
+    # An error of another kind while a matter's status is built, raised for the second
+    # matter only: a refusal that is no stored row, a matter the store does not know, a row
+    # that cannot be read but is another matter's, and one that is no matter's.
+    status_of = PilotService._requester_status
+    for error, answer in (
+        (InvalidCommandError("not a stored row"), (422, "invalid_command", "not a stored row")),
+        (NotFoundError(f"unknown matter {bad}"), (404, "not_found", f"unknown matter {bad}")),
+        (
+            UnreadableRowError("a row of another matter", good),
+            (422, "invalid_command", "a row of another matter"),
+        ),
+        (
+            UnreadableRowError("the record of an actor", None),
+            (422, "invalid_command", "the record of an actor"),
+        ),
+        (MissingVersionError(good, 9), (404, "not_found", f"matter {good} has no version 9")),
+    ):
+
+        def raising(self, ctx, standing, comments, error=error):
+            if ctx.matter_id == bad:
+                raise error
+            return status_of(self, ctx, standing, comments)
+
+        monkeypatch.setattr(PilotService, "_requester_status", raising)
+        status, payload = _get(api, REQUESTER, "/pilot/api/matters")
+        assert (status, payload["error"], payload["message"]) == answer
+        assert "matters" not in payload
+    # The same two kinds of error, naming the matter itself, are kept in its entry.
+    for error in (UnreadableRowError("a row of this matter", bad), MissingVersionError(bad, 9)):
+
+        def raising(self, ctx, standing, comments, error=error):
+            if ctx.matter_id == bad:
+                raise error
+            return status_of(self, ctx, standing, comments)
+
+        monkeypatch.setattr(PilotService, "_requester_status", raising)
+        entries = _list(api, REQUESTER)
+        assert entries[0] == listed[0]
+        assert entries[1]["requester_status_error"] == str(error)
+        assert "requester_status_label" not in entries[1]
+    monkeypatch.setattr(PilotService, "_requester_status", status_of)
+    assert _list(api, REQUESTER) == listed and version == 2
 
 
 def test_the_history_names_an_earlier_version_that_cannot_be_read(tmp_path) -> None:
@@ -1274,6 +1389,7 @@ def test_another_row_that_cannot_be_read_names_the_matter_and_repeats_nothing(
         ("specialist_signoff", SPECIALIST),
     ]
 
+    before = _lists(api)
     rowid, stored = _row(service, kind, bad)
     if cut_short:
         damaged = stored[: len(stored) * 2 // 3]
@@ -1287,11 +1403,14 @@ def test_another_row_that_cannot_be_read_names_the_matter_and_repeats_nothing(
     _write_row(service, kind, rowid, damaged)
 
     refused = _cannot_be_read(kind, bad, version, problem)
-    # The requester's view of the matter and their whole list stop with the error, and so
-    # does a reviewer's view of the matter: the row is read in one place for all of them.
+    # The requester's view of the matter stops with the error, and so does a reviewer's
+    # view of it: the row is read in one place for all of them. The requester's list keeps
+    # both matters and gives the error in the entry of this one.
     assert _get(api, REQUESTER, f"/pilot/api/matters/{bad}") == refused
-    assert _get(api, REQUESTER, "/pilot/api/matters") == refused
     assert _get(api, OWNER, f"/pilot/api/matters/{bad}") == refused
+    _kept_in_the_list(
+        api, before, bad, refused, stored[:30], NOT_FOR_THE_REQUESTER, APPROVER_GC, SPECIALIST
+    )
     # It names the matter and no reviewer, and repeats nothing of the stored text: not its
     # beginning, not the place where it breaks off, no value and no key.
     told = encode(refused[1]).decode("utf-8")
@@ -1308,21 +1427,23 @@ def test_another_row_that_cannot_be_read_names_the_matter_and_repeats_nothing(
         assert text not in told, text
 
     # The fault is one matter's. The other one opens, and a reviewer's list is unchanged.
-    assert _told(api, good)[:2] == ("in_review", "In review")
+    assert _listed_and_told(api, good) == ("review", "In review")
     assert [(m["matter_id"], m["state"]) for m in _list(api, OWNER)] == [
         (good, "review"),
         (bad, "approved"),
     ]
-    # With the row as the application wrote it, the view and the list answer again.
+    # With the row as the application wrote it, the view answers and the entry has its label.
     _write_row(service, kind, rowid, stored)
     assert _listed_and_told(api, bad) == ("approved", "Approved")
+    assert _lists(api) == before
 
 
 # Which of these rows a requester's view and list read in which state. The comments are
 # read in every state. The gate is asked only while the matter is approved, for whether a
 # package can be prepared, and while it is ready for delivery, for whether the delivery
 # stands. So a damaged change, or a damaged record of the approver or of the specialist who
-# signed off, stops a requester there and in no other state.
+# signed off, stops a requester's view there and in no other state, and there and nowhere
+# else their list gives the error in place of the label.
 READ_FOR_THE_REQUESTER = [
     pytest.param("B10", "review", "In review", {A_COMMENT}, id="review"),
     pytest.param("B42", "approved", "Approved", set(STORED_ROWS), id="approved"),
@@ -1336,7 +1457,7 @@ READ_FOR_THE_REQUESTER = [
 
 
 @pytest.mark.parametrize(("step", "reached", "label", "read"), READ_FOR_THE_REQUESTER)
-def test_a_damaged_change_or_decider_stops_the_requester_only_where_the_gate_is_asked(
+def test_a_damaged_change_or_decider_reaches_the_requester_only_where_the_gate_is_asked(
     tmp_path, step: str, reached: str, label: str, read: set[str]
 ) -> None:
     service = make_service(tmp_path, clock=_StepClock())
@@ -1344,14 +1465,14 @@ def test_a_damaged_change_or_decider_stops_the_requester_only_where_the_gate_is_
     matter = run_until(service, "specialist-revision", step)
     assert _listed_and_told(api, matter) == (reached, label)
     version = _view(api, OWNER, matter)["matter"]["current_version"]
+    before = _lists(api)
     problem = "1 problem(s) in the stored {noun}, the first in the text as a whole (json_invalid)"
     for kind in STORED_ROWS:
         rowid, stored = _row(service, kind, matter)
         _write_row(service, kind, rowid, stored[:20])
         refused = _cannot_be_read(kind, matter, version, problem)
         if kind in read:
-            assert _get(api, REQUESTER, f"/pilot/api/matters/{matter}") == refused, kind
-            assert _get(api, REQUESTER, "/pilot/api/matters") == refused, kind
+            _kept_in_the_list(api, before, matter, refused, stored[:20])
         else:
             # Not read for the requester here: their view and list answer as before.
             assert _listed_and_told(api, matter) == (reached, label), kind
@@ -2327,14 +2448,22 @@ def test_the_room_takes_the_package_line_from_the_service() -> None:
 
 def test_the_room_shows_a_requester_the_status_label_in_the_matter_list() -> None:
     # One pill per entry of the list. It shows the label the entry carries, which only a
-    # requester's entry does, and the pilot state where the entry carries none.
+    # requester's entry does, and the pilot state where the entry carries none. A
+    # requester's entry that carries an error in place of the label, because a stored row
+    # of the matter cannot be read, says "Cannot be read": the error is looked at first, so
+    # such an entry never shows the pilot state, and it does not get the look of a stage.
     assert REVIEW_ROOM_HTML.count("matter.requester_status_label") == 1
-    assert "const label = matter.requester_status_label;" in REVIEW_ROOM_HTML
+    assert REVIEW_ROOM_HTML.count("matter.requester_status_error") == 1
     assert (
-        'h("span", {class: label ? "pill stage" : "pill"}, label || words(matter.state))'
+        "const label = matter.requester_status_label, unread = matter.requester_status_error;"
         in REVIEW_ROOM_HTML
     )
+    assert (
+        'h("span", {class: label ? "pill stage" : "pill"}, '
+        'unread ? "Cannot be read" : label || words(matter.state))' in REVIEW_ROOM_HTML
+    )
     assert REVIEW_ROOM_HTML.count("words(matter.state)") == 1
+    assert REVIEW_ROOM_HTML.count('"Cannot be read"') == 1
     # A status label can be longer than the list is wide, so its pill, and no other, wraps.
     assert REVIEW_ROOM_HTML.count("pill stage") == 1
     assert ".pill.stage{white-space:normal;border-radius:12px}" in REVIEW_ROOM_HTML
@@ -2569,26 +2698,35 @@ def test_the_capability_record_says_when_the_package_is_opened_and_what_is_shown
 def test_the_records_say_what_a_version_that_cannot_be_read_does() -> None:
     # The words the service answers with, as the behaviour test above compares them.
     named = '"version N of matter X cannot be read from the store"'
-    # The two sentences of the page, as its script writes them. The browser test reads them
-    # on the page (tests/test_review_room_browser.py).
+    missing = '"matter X has no version N"'
+    # The sentences of the page, as its script writes them. The browser tests read them on
+    # the page (tests/test_review_room_browser.py).
     not_loaded = '"The matter list could not be loaded."'
     nothing_visible = '"No matter is visible to this role."'
-    for sentence in (not_loaded, nothing_visible):
+    unread = '"Cannot be read"'
+    for sentence in (not_loaded, nothing_visible, unread):
         assert REVIEW_ROOM_HTML.count(sentence) == 1, sentence
     runbook = (DOCS / "pilot" / "RUNBOOK.md").read_text(encoding="utf-8")
-    [row] = [line for line in runbook.splitlines() if f"answers {named} |" in line]
+    [row] = [line for line in runbook.splitlines() if f"answers {named}, or " in line]
     assert row == (
-        f"| A matter view or a requester's matter list answers {named} | The store holds a "
-        "current version of that matter which the application cannot read, so the matter's own "
-        "view stops with this error for every reader and the whole matter list of its requester "
-        "stops with the same error, because no status is made up for the matter and it is not "
-        "left out of the list, while the requester's other matters still answer on their own "
-        "route and a reviewer's list, which reads no version, is not affected; preserve the "
-        "store file and inform the pilot lead, as for a chain that fails verification. In the "
-        f"review room that requester reads {not_loaded} and this error where the list was. "
-        "While the fault lasts the room shows them no entry, so they can open none of their "
-        "matters from the page, the readable ones included. |"
+        f"| A matter view answers {named}, or a requester's matter list shows {unread} for a "
+        "matter | The store holds a current version of that matter which the application "
+        "cannot read. The matter's own view stops with this error for every reader. Its "
+        "requester's matter list does not stop: it keeps the matter, and the entry carries "
+        "this error as `requester_status_error` and no `requester_status_label`, because no "
+        "status is made up for the matter and it is not left out of the list. Every other "
+        "matter of the list keeps its label and opens as before, and a reviewer's list, which "
+        "reads no version, is not affected. In the review room that requester reads "
+        f"{unread} in the entry of the matter, which is none of the six stages and not the "
+        "pilot state, and reads this error when they open it. A matter whose current version "
+        f"row is missing is shown in the same way, with {missing}. The room shows "
+        f"{not_loaded} only where the list as a whole answers an error, for example when the "
+        "record of the actor who asks cannot be read. Preserve the store file and inform the "
+        "pilot lead, as for a chain that fails verification. |"
     )
+    # The row said that the whole list stops and that no matter can be opened from the page.
+    assert "the whole matter list of its requester stops" not in runbook
+    assert "they can open none of their matters" not in runbook
     # It stands in the troubleshooting table, below the row on the event chain.
     rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
     assert rows[rows.index(row) - 1].startswith(
@@ -2598,11 +2736,21 @@ def test_the_records_say_what_a_version_that_cannot_be_read_does() -> None:
     guide = " ".join((DOCS / "API.md").read_text(encoding="utf-8").split())
     room = guide.split("## Pilot review-room API ", 1)[1].split(" ## ", 1)[0]
     for sentence in (
-        "The label is built from each matter's current version.",
-        "If the store holds one that cannot be read, a requester's list answers as that "
-        f"matter's own view does, with 422 `invalid_command` and {named}, and gives no entries: "
-        "no label is made up for the matter and the matter is not left out.",
-        f"The review room then shows {not_loaded} and that message where the list was.",
+        "The label is built from the stored rows of the matter, the current version first.",
+        "If the store holds a current version that cannot be read, that matter's own view "
+        f"answers 422 `invalid_command` and {named}.",
+        "A requester's list still answers 200 and keeps the matter.",
+        "The entry of that matter has no `requester_status_label`.",
+        "It carries `requester_status_error` instead, the message of that view, so no label is "
+        "made up for the matter and the matter is not left out.",
+        "Every other entry keeps its label.",
+        "The same holds for a matter whose current version row is missing, with the view's "
+        f"message {missing}.",
+        f"The review room shows {unread} in the pill of such an entry, which is none of the six "
+        "stages and never the pilot state, and the error of the view when the entry is opened.",
+        "A fault that is not one matter's still stops the list: an unknown actor, or the record "
+        "of the actor who asks when it cannot be read.",
+        f"The review room then shows {not_loaded} and the server's message where the list was.",
         f"It says {nothing_visible} only for a list that loaded and is empty.",
         "| 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that "
         "cannot be read. For such a row the message says what the row is, naming the matter, or "
@@ -2611,8 +2759,9 @@ def test_the_records_say_what_a_version_that_cannot_be_read_does() -> None:
     ):
         assert sentence in room, sentence
     # The row said that some stored rows answer with the library's message. None does
-    # (tests/test_pilot_stored_rows.py).
+    # (tests/test_pilot_stored_rows.py). And the guide said that the list gives no entries.
     assert "library's own message, which quotes" not in guide
+    assert "and gives no entries" not in guide
 
 
 def test_the_records_say_what_another_row_that_cannot_be_read_does() -> None:
@@ -2632,10 +2781,11 @@ def test_the_records_say_what_another_row_that_cannot_be_read_does() -> None:
     rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
     [row] = [line for line in rows if comment in line]
     assert row == (
-        f"| A matter view or a requester's matter list answers {comment}, {change} or {decided}, "
-        f"followed by {cannot} | The store holds such a row which the application cannot read, "
-        "and the view and the list stop as they do for a version that cannot be read (the row "
-        "above). For the requester a comment is read in every state, and a proposed change of "
+        f"| A matter view answers {comment}, {change} or {decided}, followed by {cannot} | The "
+        "store holds such a row which the application cannot read. The view stops, and the "
+        'requester\'s matter list keeps the matter and shows "Cannot be read" for it, as they '
+        "do for a version that cannot be read (the row above). For the requester a comment is "
+        "read in every state, and a proposed change of "
         "the current version or the record of an actor who signed off or approved only while "
         "the matter is `approved` or `ready_for_delivery`, where the requester's status asks "
         "the export gate. The error names the matter and the kind of row, names no reviewer "
@@ -2655,19 +2805,19 @@ def test_the_records_say_what_another_row_that_cannot_be_read_does() -> None:
     assert "library's own message" not in runbook
     # "The row above" is the one on a version that cannot be read.
     assert rows[rows.index(row) - 1].startswith(
-        "| A matter view or a requester's matter list answers "
-        '"version N of matter X cannot be read from the store" |'
+        '| A matter view answers "version N of matter X cannot be read from the store", or '
     )
 
     guide = " ".join((DOCS / "API.md").read_text(encoding="utf-8").split())
     room = guide.split("## Pilot review-room API ", 1)[1].split(" ## ", 1)[0]
     for sentence in (
-        "The status also reads the matter's comments, in every state, and it asks the export "
-        "gate while the matter is `approved` or `ready_for_delivery`.",
+        "The status also reads the matter's comments and its manifests, in every state, and it "
+        "asks the export gate while the matter is `approved` or `ready_for_delivery`.",
         "The gate reads the proposed changes of the current version and the records of the "
         "actors who signed off or approved.",
-        "If one of these rows cannot be read, the requester's view and list answer in the same "
-        f"way, with {comment}, {change} or {decided}, followed by {cannot}.",
+        "If one of these rows cannot be read, the requester's view answers, and their list "
+        f"carries in the entry of the matter, {comment}, {change}, {decided} or "
+        f'"a manifest of matter X", followed by {cannot}.',
         "The message names the matter and the kind of row, says how many problems the stored "
         "text has and in which field the first one is, and repeats nothing of that text; the "
         "third names no actor.",
