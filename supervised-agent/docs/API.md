@@ -278,7 +278,12 @@ a comment written, resolved or reopened after the package was prepared (any chan
 state of a comment) or another final approver assigned in place of the one who approved
 ends the delivery. The route then answers 403
 `permission_denied` with a sentence that says why, and the stored manifest and its files
-are kept. The matter view (`GET /pilot/api/matters/{id}`) carries the same answer for both
+are kept. A change to the state of a comment ends the delivery for good: the reviewed
+state also counts how often a comment was reopened, so a comment put back into the state
+it had does not bring the delivery back, and a new final approval and a new
+`prepare_delivery` are needed. The earlier approver assigned again is the one step that
+brings a delivery back, where it ended because another approver was assigned. The matter
+view (`GET /pilot/api/matters/{id}`) carries the same answer for both
 kinds of reader as `package`: `{"may_open": true, "reason": null}` while the package may
 be opened, `{"may_open": false, "reason": null}` when none was ever prepared, and
 `{"may_open": false, "reason": "<sentence>"}` when one was prepared and its delivery has
@@ -301,7 +306,9 @@ from you.". The service asks the evidence that transition needs (`export_gate_pa
 once, for the requester's view and for their matter list. The explanation names no cause,
 and the requester's view carries none of the gate's checks or reasons. A reviewer's view
 is unchanged: it lists `prepare_delivery` under `allowed` with that evidence, and the
-gate's checks under `eligibility`.
+gate's checks under `eligibility`. An approval that ended because a comment was resolved
+or reopened after it stays ended whatever state the comment is put into afterwards, so
+such a matter keeps the stage `in_review` until a new final approval is given.
 
 `package` is the answer to whether a package may be opened. The lists of manifests in the
 matter view do not say it. In a requester's view, `delivery` holds the manifest of the

@@ -3,6 +3,18 @@
 One file, standard library only. Every write happens inside a ``BEGIN IMMEDIATE``
 transaction, so two processes cannot interleave a read-check-write sequence; the
 matter ``revision`` column is the optimistic-concurrency token callers must echo.
+
+The key of every table is as wide as the scope in which its ids are made. A matter, an
+actor, a decision, an event and a manifest have ids that are made for the whole store.
+A version, a finding, a proposed change and a comment have ids that are made for one
+matter or one version of it, and the matter, and the version where there is one, are
+part of their key.
+
+``meta`` holds the schema version of the file. Version 1 keyed a comment by its id
+alone although comment ids are made per matter, so a comment written on one matter
+replaced the comment with the same id on another. Version 2 keys a comment by its matter
+and its id. A store of version 1 is brought to version 2 when it is opened
+(``PilotStore._upgrade``).
 """
 
 from __future__ import annotations
@@ -18,9 +30,20 @@ from typing import Any, Protocol
 
 from models import AuditChainVerification, compute_audit_event_hash
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
-_SCHEMA = """
+# A comment id is made for one matter: a written comment is numbered within its matter
+# (``c-001``, ``c-002``) and a coverage gap is named after the unread content
+# (``cov-<digest>``), which two matters can share. So the matter is part of the key. The
+# upgrade of a version 1 store creates the table from the same text.
+_COMMENTS_TABLE = """CREATE TABLE IF NOT EXISTS comments (
+    matter_id TEXT NOT NULL REFERENCES matters(matter_id),
+    comment_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (matter_id, comment_id)
+);"""
+
+_SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS actors (actor_id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS matters (
@@ -67,11 +90,7 @@ CREATE TABLE IF NOT EXISTS changes (
     body TEXT NOT NULL,
     PRIMARY KEY (matter_id, version, change_id)
 );
-CREATE TABLE IF NOT EXISTS comments (
-    comment_id TEXT PRIMARY KEY,
-    matter_id TEXT NOT NULL REFERENCES matters(matter_id),
-    body TEXT NOT NULL
-);
+{_COMMENTS_TABLE}
 CREATE TABLE IF NOT EXISTS decisions (
     decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
     matter_id TEXT NOT NULL REFERENCES matters(matter_id),
@@ -202,6 +221,40 @@ class PilotStore:
                 "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
             )
+        self._upgrade()
+
+    @staticmethod
+    def _schema_version(connection: sqlite3.Connection) -> str:
+        row = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+        return "" if row is None else str(row["value"])
+
+    def _upgrade(self) -> None:
+        """Bring a store of schema version 1 to version 2. Any other store is left as it is.
+
+        Version 1 created ``comments`` with the comment id alone as its key. The table
+        that ``_SCHEMA`` creates takes its place, with every row as it was: the matter,
+        the id, the stored text and its place in the order of the table, which is the
+        order the comments of a matter are read in. Nothing is worked out again and
+        nothing is repaired: a comment that was replaced under the old key is not in the
+        file any more. One transaction does all of it, so a store is never left between
+        the two versions, and the version is asked again inside the transaction because
+        another process may have brought the store over in the meantime.
+        """
+
+        with self.reading() as connection:
+            if self._schema_version(connection) != "1":
+                return
+        with self.transaction() as connection:
+            if self._schema_version(connection) != "1":
+                return
+            connection.execute("ALTER TABLE comments RENAME TO comments_v1")
+            connection.execute(_COMMENTS_TABLE)
+            connection.execute(
+                "INSERT INTO comments (rowid, matter_id, comment_id, body) "
+                "SELECT rowid, matter_id, comment_id, body FROM comments_v1 ORDER BY rowid"
+            )
+            connection.execute("DROP TABLE comments_v1")
+            connection.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)

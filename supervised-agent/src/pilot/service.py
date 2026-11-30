@@ -16,6 +16,7 @@ import re
 import sqlite3
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -254,14 +255,42 @@ def compute_content_hash(intake: PilotIntake, playbook_hash: str, document_sha25
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _reviewed_comment(comment: Comment) -> tuple[Any, ...]:
+    """What the reviewed state holds of one comment.
+
+    Its id, its state and its severity, and how often it was reopened when that is not
+    zero. The count makes a change of state final for an approval. A comment has two
+    states. Resolved after an approval, it gets back to open only by being reopened, and
+    reopened after an approval it is counted at once. So once the state of a comment
+    changed after an approval, no later step gives the entry the approval was given on,
+    and the approval and a package prepared from it stay ended (ADR 0013, the owner's
+    decision of 2026-11-25). Until 2026-11-30 the entry was the first three alone, and
+    putting the comment back into the state it had brought the approval back, although
+    the thread had been reopened and could hold a new answer and a new resolution.
+
+    The count is left out while it is zero, so the reviewed state of a matter in which no
+    comment was ever reopened is, byte for byte, what it was before.
+    """
+
+    entry = (comment.comment_id, comment.state, comment.severity)
+    return (*entry, comment.reopen_count) if comment.reopen_count else entry
+
+
 def compute_review_hash(
     content_hash: str, changes: list[StoredChange], comments: list[Comment]
 ) -> str:
+    """The reviewed state a final approval and a delivery manifest are bound to.
+
+    It covers the content hash of the version, the decision and final wording of every
+    proposed change, and of every comment what ``_reviewed_comment`` gives. An answer to
+    a comment is not part of it and ends nothing.
+    """
+
     payload = canonical(
         {
             "content_hash": content_hash,
             "changes": sorted((c.id, c.decision, c.final_text) for c in changes),
-            "comments": sorted((c.comment_id, c.state, c.severity) for c in comments),
+            "comments": sorted(_reviewed_comment(c) for c in comments),
         }
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -616,6 +645,8 @@ class PilotService:
 
     @staticmethod
     def _comments(connection: sqlite3.Connection, matter_id: str) -> list[Comment]:
+        """The comments of one matter, in the order they were first written."""
+
         rows = connection.execute(
             "SELECT body FROM comments WHERE matter_id = ? ORDER BY rowid", (matter_id,)
         ).fetchall()
@@ -625,12 +656,74 @@ class PilotService:
         ]
 
     @staticmethod
-    def _save_comment(connection: sqlite3.Connection, comment: Comment) -> None:
+    def _save_comment(connection: sqlite3.Connection, matter_id: str, comment: Comment) -> None:
+        """Write a comment of ``matter_id``: a new row, or the new text of its own row.
+
+        A comment belongs to its matter. Its id is made for that matter: a written
+        comment is numbered within its matter (``c-001``, ``c-002`` and so on), and a
+        coverage gap is named after the unread content (``cov-<digest>``), which two
+        matters can share. So the row is found by the matter together with the id, and a
+        comment of another matter is never written over. Until 2026-11-30 the row was
+        found by the id alone, and the first comment on a second matter replaced the
+        comment with that id on the first. The matter is the caller's, the one the
+        command runs on, and not what the comment itself says.
+        """
+
         connection.execute(
-            "INSERT INTO comments (comment_id, matter_id, body) VALUES (?, ?, ?) "
-            "ON CONFLICT(comment_id) DO UPDATE SET body = excluded.body",
-            (comment.comment_id, comment.matter_id, comment.model_dump_json()),
+            "INSERT INTO comments (matter_id, comment_id, body) VALUES (?, ?, ?) "
+            "ON CONFLICT(matter_id, comment_id) DO UPDATE SET body = excluded.body",
+            (matter_id, comment.comment_id, comment.model_dump_json()),
         )
+
+    def _comments_not_in_store(
+        self,
+        connection: sqlite3.Connection,
+        matter_id: str,
+        versions: list[VersionBody] | None = None,
+    ) -> list[str]:
+        """The comments the matter's records name and the store does not hold for it.
+
+        A comment is never deleted, so each of these was lost. The records that name a
+        comment are the events that wrote one (``comment_added``, and ``change_decided``
+        for a clarification) and the coverage problems of ``versions``, each of which got
+        a ``cov-`` comment when its version was built. The export gate gives the current
+        version, the one it has read, so a request reads no more rows than it did and an
+        earlier version that cannot be read stops the history only, as before. Without
+        ``versions`` every stored version of the matter is read, which ``pilot verify``
+        does.
+
+        The store holds a comment for the matter when a row of the matter has that id and
+        its text names the matter: under the key the store had until 2026-11-30 the first
+        comment of another matter took the row of this one, and the text of such a row is
+        the other matter's. An id that the events record as written more than once is
+        lost too. A matter gives each comment it writes the next number, so that happens
+        only to a matter whose earlier comment was not in its rows when the later one was
+        written, and the earlier one is the one that is gone. Reads only; empty for a
+        store that was never damaged.
+        """
+
+        held = {
+            c.comment_id for c in self._comments(connection, matter_id) if c.matter_id == matter_id
+        }
+        written = Counter(
+            event["payload"].get("comment_id")
+            for event in self._event_rows(connection, matter_id)[1]
+            if event["event_type"] in {"comment_added", "change_decided"}
+        )
+        if versions is None:
+            versions = [
+                self._version_body(row)
+                for row in connection.execute(
+                    "SELECT * FROM matter_versions WHERE matter_id = ? ORDER BY version",
+                    (matter_id,),
+                ).fetchall()
+            ]
+        named = set(written) | {
+            f"cov-{hashlib.sha256(problem.encode()).hexdigest()[:12]}"
+            for version in versions
+            for problem in version.coverage_problems
+        }
+        return sorted(c for c in named if isinstance(c, str) and (c not in held or written[c] > 1))
 
     @staticmethod
     def _save_change(
@@ -867,7 +960,9 @@ class PilotService:
         for comment in existing.values():
             status = "current" if comment.anchor_id in anchors[comment.anchor_kind] else "orphaned"
             if status != comment.anchor_status:
-                self._save_comment(connection, comment.model_copy(update={"anchor_status": status}))
+                self._save_comment(
+                    connection, matter_id, comment.model_copy(update={"anchor_status": status})
+                )
         for problem in problems:
             digest = hashlib.sha256(problem.encode()).hexdigest()[:12]
             comment_id = f"cov-{digest}"
@@ -875,6 +970,7 @@ class PilotService:
                 continue
             self._save_comment(
                 connection,
+                matter_id,
                 Comment(
                     comment_id=comment_id,
                     matter_id=matter_id,
@@ -1177,6 +1273,12 @@ class PilotService:
             f"{c.kind} {c.comment_id} on {c.anchor_kind} {c.anchor_id} ({c.anchor_status})"
             for c in comments
             if c.blocking
+        ]
+        # A comment the matter's records name and the store does not hold was lost, and
+        # with it whatever it held open. No package is prepared over that.
+        open_items += [
+            f"hold: comment {lost} is named in the records of this matter and is not in the store"
+            for lost in self._comments_not_in_store(ctx.connection, ctx.matter_id, [body])
         ]
         open_items += [f"hold: {reason}" for reason in body.scope_exclusions]
         open_items += [
@@ -1708,7 +1810,7 @@ class PilotService:
                 body=_require_text(body, 10, "comment body"),
                 created_at=ctx.now,
             )
-            self._save_comment(ctx.connection, comment)
+            self._save_comment(ctx.connection, ctx.matter_id, comment)
             self._event(
                 ctx,
                 "comment_added",
@@ -1798,7 +1900,7 @@ class PilotService:
                     created_at=ctx.now,
                 )
             )
-            self._save_comment(ctx.connection, comment)
+            self._save_comment(ctx.connection, ctx.matter_id, comment)
             self._event(
                 ctx,
                 "comment_response_added",
@@ -1853,7 +1955,7 @@ class PilotService:
             comment.resolution = _require_text(resolution, 10, "resolution")
             comment.resolution_evidence = refs
             comment.resolved_by, comment.resolved_at = actor.actor_id, ctx.now
-            self._save_comment(ctx.connection, comment)
+            self._save_comment(ctx.connection, ctx.matter_id, comment)
             self._event(
                 ctx,
                 "comment_resolved",
@@ -1882,7 +1984,7 @@ class PilotService:
                     created_at=ctx.now,
                 )
             )
-            self._save_comment(ctx.connection, comment)
+            self._save_comment(ctx.connection, ctx.matter_id, comment)
             self._event(
                 ctx, "comment_reopened", f"{comment_id} reopened.", {"comment_id": comment_id}
             )
@@ -1995,7 +2097,7 @@ class PilotService:
                     body=text,
                     created_at=ctx.now,
                 )
-                self._save_comment(ctx.connection, clarification)
+                self._save_comment(ctx.connection, ctx.matter_id, clarification)
                 payload["comment_id"] = clarification.comment_id
             self._event(ctx, "change_decided", f"{change_id}: {outcome}.", payload)
 
@@ -2442,9 +2544,10 @@ class PilotService:
         restated, so the two cannot drift apart), and after the requester accepted that
         delivery. A withdrawal, a revision request, a new version, a comment written,
         resolved or reopened after the package was prepared, or another final approver
-        in place of the one who approved ends it. The stored manifest and its files stay
-        where they are, for the audit trail. ``(None, None)`` means that no package was
-        ever prepared.
+        in place of the one who approved ends it. A change to a comment ends it for good
+        (``_reviewed_comment``); the earlier approver assigned again brings it back. The
+        stored manifest and its files stay where they are, for the audit trail.
+        ``(None, None)`` means that no package was ever prepared.
         """
 
         latest = self._latest_delivery_manifest(ctx)

@@ -550,16 +550,16 @@ ENDED_DELIVERY_NOTE = (
     "`approved` would say that the review is approved and a package is being prepared, and "
     "neither is true.",
     "no stage is added, renamed or moved, and no pilot state is added either.",
-    # The status follows the delivery, and the ways back.
+    # The status follows the delivery, and the one way back. These sentences were corrected
+    # on 2026-11-30: until then a comment put back into the state it had was a way back too.
     "`requester_status` receives it as `delivery_stands` and does not work it out again.",
-    "If legal restores the reviewed state the approval was given on, the delivery stands "
-    "again and the stage is `ready` again.",
-    "A comment has two ways back, and each puts it into the state it had when the package "
-    "was prepared: a comment that was reopened is resolved again, or a comment that was "
-    "resolved is reopened.",
-    "The approver has one: the earlier approver is assigned again.",
-    "A new comment cannot be taken back, so after one a package is offered only after a "
-    "revision request or a new version, a review and a new approval.",
+    "If the earlier approver is assigned again, the delivery that ended with the other "
+    "approver stands again and the stage is `ready` again.",
+    "A change to a comment has no way back (corrected on 2026-11-30; the note of that day on "
+    "an approval that ended says what stood here).",
+    "A comment written, resolved or reopened after the package was prepared cannot be taken "
+    "back, so after one a package is offered only after a revision request or a new version, "
+    "a review and a new approval.",
     # What the matter list shows a requester, and every other role.
     "For a requester, each entry of `GET /pilot/api/matters` now also carries "
     "`requester_status_label`, the label of the status in their view of that matter, and the "
@@ -661,12 +661,12 @@ NO_PACKAGE_NOTE = (
     "In each of the four ways a package can be prepared only after someone in legal acts, "
     "and people in legal can run every command that leads to one, so the matter does not "
     "wait for its requester.",
-    "A comment that was resolved or reopened after the approval can be put back into the "
-    "state it had at the approval: a reviewer reopens it, or it is resolved again.",
     "In place of another approver, the matter owner can assign the earlier approver again.",
     "The stage is then `approved` again.",
-    "A comment written after the approval cannot be taken back, and a new approver cannot "
-    "approve from `approved`, because `approve` is not open from that state.",
+    "A comment written, resolved or reopened after the approval cannot be taken back "
+    "(corrected on 2026-11-30; the note of that day on an approval that ended says what "
+    "stood here), and a new approver cannot approve from `approved`, because `approve` is "
+    "not open from that state.",
     "A reviewer then requests a revision that names an open comment, the matter owner answers "
     "it and submits the revision, a reviewer resumes the review, the final approver approves "
     "and the matter owner prepares the package.",
@@ -699,6 +699,104 @@ NO_PACKAGE_NOTE = (
     "`legal-workflow-controls.v1` and every schema.",
     "A reviewer's view and matter list are unchanged, and their list shows the pilot state, "
     "`approved`.",
+)
+# The second note of 2026-11-30 in the same record, on an approval that ended because a
+# comment changed: it stays ended. The owner decided it on 2026-11-25. What the requester is
+# shown, the one way back that stays, a reopened question, and what is unchanged. In the
+# order of the note. supervised-agent/tests/test_pilot_package_standing.py pins the behaviour.
+ENDED_APPROVAL_NOTE = (
+    "Note (2026-11-30): an approval that ended because a comment changed stays ended.",
+    "The owner decided it on 2026-11-25, and [ADR "
+    "0013](0013-approval-bound-to-the-reviewed-state.md) records the rule and how it is built.",
+    "The notes of 2026-11-23 and 2026-11-24 described a way back: a comment put back into the "
+    "state it had when the approval was given brought the approval and the delivery back, and "
+    'the requester read "Approved" or "Ready for you" again.',
+    "The earlier package was then offered again although the thread had been reopened and "
+    "could hold an answer and a resolution written after the approval.",
+    # What the requester is shown.
+    "Once a comment was resolved or reopened after the final approval, an `approved` matter "
+    "and a `ready_for_delivery` matter are shown as `in_review`, whatever state the comment "
+    "is put into afterwards.",
+    "The explanations and the next steps are the ones of the two earlier notes.",
+    "The stage is `approved` again after a new final approval, and `ready` again after a new "
+    "`prepare_delivery`.",
+    # The one way back.
+    "**The one way back that stays.** The earlier approver assigned again, where the approval "
+    "stopped counting because another final approver was assigned.",
+    "That changes nothing in the review record.",
+    # A reopened question.
+    "A question to the requester that is reopened after the approval is asked of them again.",
+    'When its author resolves it again, the requester has nothing to answer and reads "No '
+    'action needed from you.", and the stage stays `in_review` until the new approval.',
+    # What it corrected, and what did not change.
+    "Both notes now say that a comment written, resolved or reopened cannot be taken back, "
+    "and keep the earlier approver as the way back.",
+    "**Unchanged.** The six stages, the two explanations, the stored state, the state "
+    "machine, `legal-workflow-controls.v1` and every schema.",
+    "An answer to a comment still ends nothing.",
+)
+# What the two earlier notes said of the way back until 2026-11-30. The note above quotes
+# each of them once, as what stood there, and the earlier notes no longer say them.
+THE_WAY_BACK_AS_IT_WAS = (
+    "If legal restores the reviewed state the approval was given on, the delivery stands "
+    "again and the stage is `ready` again.",
+    "A comment has two ways back, and each puts it into the state it had when the package "
+    "was prepared: a comment that was reopened is resolved again, or a comment that was "
+    "resolved is reopened.",
+    "The approver has one: the earlier approver is assigned again.",
+    "A new comment cannot be taken back, so after one a package is offered only after a "
+    "revision request or a new version, a review and a new approval.",
+    "A comment that was resolved or reopened after the approval can be put back into the "
+    "state it had at the approval: a reviewer reopens it, or it is resolved again.",
+    "A comment written after the approval cannot be taken back",
+)
+# ADR 0013, which records what a final approval is bound to and the owner's decision 5 of
+# 2026-11-25: each sentence that carries the decision, in the order of the record.
+APPROVAL_RECORD = "0013-approval-bound-to-the-reviewed-state.md"
+APPROVAL_DECISION = (
+    # The binding.
+    "A specialist sign-off is bound to the version and its content hash.",
+    "A final approval and a delivery manifest are bound to the version, its content hash and "
+    "the reviewed state.",
+    # The rule, and why it holds in both orders.
+    "**A comment's change of state ends an approval for good.** Of a comment that was "
+    "reopened, the reviewed state also covers how often that happened (`reopen_count`).",
+    "Resolved after an approval, it gets back to open only by being reopened, which is "
+    "counted.",
+    "Reopened after an approval, it is counted at once.",
+    "So once a comment was resolved or reopened after a final approval, no later step gives "
+    "the reviewed state the approval was given on.",
+    "The approval and a package prepared from it stay ended, and a new final approval and a "
+    "new `prepare_delivery` are needed.",
+    # What stays as it was.
+    "**A comment written after the approval** ends it as before, and cannot be taken back, as "
+    "before.",
+    "**An answer ends nothing.** A response to a comment changes no comment's state and is "
+    "not part of the reviewed state, as before.",
+    "**One way back stays.** An approval also stops counting while its author is not the "
+    "assigned final approver.",
+    "Assigning the earlier approver again brings it back, because that changes nothing in the "
+    "review record.",
+    "**The count is left out while it is zero.** The entry of a comment that was never "
+    "reopened is what it was, so the reviewed state of a matter in which no comment was ever "
+    "reopened is the same hash as before, byte for byte.",
+)
+# The same record, on a store written before the change and on the files of the repository.
+APPROVAL_CONSEQUENCES = (
+    "A specialist sign-off is not bound to the reviewed state.",
+    "A store written before 2026-11-30: a final approval given on a matter in which a comment "
+    "had been reopened is bound to a hash without the count.",
+    "It no longer counts and has to be given again.",
+    "A package prepared from it is no longer offered.",
+    "A package whose delivery was accepted stays open, because for a closed matter the "
+    "version and the content are asked, not the reviewed state.",
+    "A matter in which no comment was ever reopened is not affected.",
+    "The second scripted scenario reopens a comment before its final approval (step B34, "
+    "resolved again at B36).",
+    "The dated rehearsal of 2026-10-06 keeps its files, and no committed file is regenerated "
+    "with another content.",
+    "Unchanged: the stored state, the state machine, the export gate's checks and their "
+    "wording, the events, `legal-workflow-controls.v1` and every schema.",
 )
 # F3 of the plan: the two states that show "In review" in one case each, where the spec says
 # it and where its acceptance says it.
@@ -1210,28 +1308,30 @@ class OwnerChoicesTest(unittest.TestCase):
             )
 
 
-def _dated_notes() -> tuple[str, str, str, str]:
-    """ADR 0011 up to its three dated notes, and each note, flattened.
+def _dated_notes() -> tuple[str, str, str, str, str]:
+    """ADR 0011 up to its four dated notes, and each note, flattened.
 
     The notes stand after the decision and its confirmation and before the alternatives,
-    the oldest one first. Each runs to the next note or heading and includes its list.
+    the oldest one first, and a later note of the same day below the earlier one. Each runs
+    to the next note or heading and includes its list.
     """
 
     text = (ROOT / "docs" / "adr" / "0011-requester-vocabulary.md").read_text(encoding="utf-8")
-    for day in ("2026-11-23", "2026-11-24", "2026-11-30"):
-        assert len(re.findall(rf"^Note \({day}\):", text, re.M)) == 1, day
+    days = re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M)
+    assert days == ["2026-11-23", "2026-11-24", "2026-11-30", "2026-11-30"], days
     before, after = text.split("\nNote (2026-11-23):", 1)
     assert "\nConfirmed: 2026-11-20," in before
     first, after = after.split("\nNote (2026-11-24):", 1)
-    second, after = after.split("\nNote (2026-11-30):", 1)
-    third, rest = after.split("\n## ", 1)
+    second, third, after = after.split("\nNote (2026-11-30):")
+    fourth, rest = after.split("\n## ", 1)
     assert rest.startswith("Alternatives rejected\n"), rest[:40]
-    assert "\n## " not in first + second and "\nNote (" not in first + second + third
+    assert "\n## " not in first + second + third
     return (
         _flat(before),
         _flat("Note (2026-11-23):" + first),
         _flat("Note (2026-11-24):" + second),
         _flat("Note (2026-11-30):" + third),
+        _flat("Note (2026-11-30):" + fourth),
     )
 
 
@@ -1239,8 +1339,9 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
     """What the records say a requester is shown where a state alone would mislead them.
 
     Once a delivery has ended (2026-11-23), while an approval gives no package
-    (2026-11-24), and in their matter list for a matter whose stored rows cannot be read
-    (2026-11-30).
+    (2026-11-24), in their matter list for a matter whose stored rows cannot be read
+    (2026-11-30), and after a comment was put back into the state it had at an approval
+    (2026-11-30, the owner's decision of 2026-11-25).
     """
 
     def assert_in_order(self, note: str, sentences: tuple[str, ...]) -> None:
@@ -1254,7 +1355,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertTrue(note.startswith(sentences[0]))
 
     def test_the_vocabulary_record_says_what_the_requester_is_shown(self) -> None:
-        before, note, _, _ = _dated_notes()
+        before, note, _, _, _ = _dated_notes()
         self.assert_in_order(note, ENDED_DELIVERY_NOTE)
         # The note changes what one state shows. It adds no stage: Decision 1 stands.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1262,7 +1363,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("every other state shows the stage Decision 5 lists.", note)
 
     def test_the_vocabulary_record_says_what_an_approval_without_a_package_shows(self) -> None:
-        before, earlier, note, _ = _dated_notes()
+        before, earlier, note, _, _ = _dated_notes()
         self.assert_in_order(note, NO_PACKAGE_NOTE)
         # No stage is added for it either, and the earlier note keeps its own subject.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1274,7 +1375,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
     def test_the_vocabulary_record_says_what_the_list_shows_for_an_unreadable_matter(
         self,
     ) -> None:
-        before, first, second, note = _dated_notes()
+        before, first, second, note, _ = _dated_notes()
         self.assert_in_order(note, UNREADABLE_MATTER_NOTE)
         # No stage is added for it: the six stand, and the two earlier notes keep their
         # subjects. Each of them is older than the key this note names.
@@ -1284,6 +1385,22 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         # The rule this note replaces is named as replaced, and is not stated as in force.
         self.assertNotIn("the list still stops", note)
         self.assertNotIn("the whole list stops", note)
+
+    def test_the_vocabulary_record_says_that_an_ended_approval_stays_ended(self) -> None:
+        before, first, second, unreadable, note = _dated_notes()
+        self.assert_in_order(note, ENDED_APPROVAL_NOTE)
+        # The note stands below the other note of its day and keeps to its own subject.
+        self.assertNotIn("Cannot be read", note)
+        self.assertNotIn("ADR 0013", before + first + second + unreadable)
+        # What the two earlier notes said of the way back is quoted in this note, each
+        # sentence once, as what stood there. The earlier notes no longer say it.
+        for sentence in THE_WAY_BACK_AS_IT_WAS:
+            with self.subTest(sentence):
+                self.assertEqual(note.count(sentence), 1)
+                self.assertNotIn(sentence, first + second)
+        # Each of them says where it was corrected, in the place of the old sentences.
+        corrected = "(corrected on 2026-11-30; the note of that day on an approval that ended"
+        self.assertEqual((first.count(corrected), second.count(corrected)), (1, 1))
 
     def test_the_plan_names_the_two_exceptions(self) -> None:
         plan = (RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8")
@@ -1299,6 +1416,126 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("Every pilot state maps to exactly one stage.", spec)
         self.assertNotIn("there is one exception", spec)
         self.assertNotIn('"In review" while its delivery has ended.', spec)
+
+
+class ApprovalRecordTest(unittest.TestCase):
+    """ADR 0013: what a final approval is bound to, and the owner's decision 5 of 2026-11-25.
+
+    supervised-agent/tests/test_pilot_package_standing.py pins the behaviour. These pin the
+    record of it, the index that lists it and the changelog entry.
+    """
+
+    def assert_in_order(self, text: str, sentences: tuple[str, ...]) -> None:
+        place = 0
+        for sentence in sentences:
+            with self.subTest(sentence):
+                self.assertIn(sentence, text)
+                self.assertGreaterEqual(text.find(sentence, place), place)
+                place = text.find(sentence, place) + len(sentence)
+
+    def test_the_record_says_what_an_approval_is_bound_to_and_what_ends_it(self) -> None:
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        self.assertTrue(
+            text.startswith(
+                "# 0013. A final approval is bound to the reviewed state, and a comment's "
+                "change of state ends it for good\n\n- Status: Accepted\n- Date: 2026-11-30\n"
+            )
+        )
+        header = _flat(text.split("\n## Context\n", 1)[0])
+        self.assertIn(
+            "Records owner decision 5 of 2026-11-25: once the state of a comment changed after "
+            "an approval, that approval and any package prepared from it stay ended. Built on "
+            "2026-11-30.",
+            header,
+        )
+        self.assertEqual(
+            re.findall(r"^## (.+)$", text, re.M),
+            ["Context", "Decision", "Consequences", "Alternatives rejected"],
+        )
+        decision = _section(text, "Decision")
+        self.assertEqual(re.findall(r"^(\d+)\. ", decision, re.M), ["1", "2", "3", "4", "5", "6"])
+        self.assert_in_order(_flat(decision), APPROVAL_DECISION)
+        self.assert_in_order(_flat(_section(text, "Consequences")), APPROVAL_CONSEQUENCES)
+        # The way back is recorded as what was decided against, and not as a rule in force.
+        rejected = _flat(text.split("\n## Alternatives rejected\n", 1)[1])
+        self.assertIn("**Leave the way back.**", rejected)
+        self.assertIn("**Count the reopenings of every comment, zero included.**", rejected)
+
+    def test_the_index_lists_every_record_and_no_other(self) -> None:
+        adr = ROOT / "docs" / "adr"
+        files = sorted(path.name for path in adr.glob("[0-9][0-9][0-9][0-9]-*.md"))
+        index = (adr / "README.md").read_text(encoding="utf-8")
+        rows = re.findall(r"^\| \[(\d{4})\]\(([^)]+)\) \| (.+) \| (\w+) \|$", index, re.M)
+        self.assertEqual([name for _, name, _, _ in rows], files)
+        for number, name, _, _ in rows:
+            with self.subTest(name):
+                self.assertTrue(name.startswith(f"{number}-"))
+                title = (adr / name).read_text(encoding="utf-8").splitlines()[0]
+                self.assertTrue(title.startswith(f"# {number}. "), title)
+        self.assertEqual(
+            rows[-1],
+            (
+                "0013",
+                APPROVAL_RECORD,
+                "A final approval is bound to the reviewed state, and a comment's change of "
+                "state ends it for good",
+                "Accepted",
+            ),
+        )
+
+    def test_the_changelog_says_what_changed_and_what_a_store_written_before_it_needs(
+        self,
+    ) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        opening = (
+            "- Pilot: a comment whose state changed after a final approval ends that approval "
+            "for good. "
+        )
+        [entry] = [line for line in changed.splitlines() if line.startswith(opening)]
+        self.assert_in_order(
+            entry,
+            (
+                "The owner decided it on 2026-11-25 and it was built on 2026-11-30.",
+                "Of a comment that was reopened, the reviewed state now also covers how often "
+                "that happened (`reopen_count`).",
+                "Resolved after an approval, a comment gets back to open only by being "
+                "reopened, and reopened after an approval it is counted at once, so in both "
+                "orders the approval and a package prepared from it stay ended.",
+                "A new final approval is needed, and a new `prepare_delivery` after it:",
+                "The earlier approver assigned again still brings back an approval that "
+                "stopped counting because another final approver was assigned, since that "
+                "changes nothing in the review record, and an answer to a comment still ends "
+                "nothing.",
+                "The count is left out while it is zero, so the reviewed state of a matter in "
+                "which no comment was ever reopened is the same hash as before, byte for byte:",
+                "The second script reopens a comment at B34, before its final approval, so a "
+                "fresh run binds that approval and its package to another hash than a run "
+                "before this change.",
+                "No committed file changes with it:",
+                "A store written before this change: a final approval given on a matter in "
+                "which a comment had been reopened no longer counts and has to be given again, "
+                "and a package prepared from it is no longer offered.",
+                "A package whose delivery was accepted stays open, and a matter in which no "
+                "comment was ever reopened is not affected.",
+                "[ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) records "
+                "the binding and the rule, which no record owned before.",
+            ),
+        )
+        # The two entries that described the way back name this one where they did.
+        pointer = (
+            'since then it does not (the entry "Pilot: a comment whose state changed after a '
+            'final approval ends that approval for good").'
+        )
+        for name in (
+            "- Pilot: the requester is no longer told that a package is being prepared when "
+            "none can be. ",
+            "- Pilot: the requester is no longer told to accept a delivery that has ended. ",
+        ):
+            with self.subTest(name):
+                [entry] = [line for line in unreleased.splitlines() if line.startswith(name)]
+                self.assertEqual(entry.count(pointer), 1)
 
 
 if __name__ == "__main__":

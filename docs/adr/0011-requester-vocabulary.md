@@ -153,13 +153,12 @@ note of 2026-11-24 below adds.
   place whether a delivery stands (`PilotService._standing_package`). The package route,
   the package line in the room, the "Accept delivery" button and now this status all use
   that answer; `requester_status` receives it as `delivery_stands` and does not work it
-  out again. If legal restores the reviewed state the approval was given on, the delivery
-  stands again and the stage is `ready` again. A comment has two ways back, and each puts
-  it into the state it had when the package was prepared: a comment that was reopened is
-  resolved again, or a comment that was resolved is reopened. The approver has one: the
-  earlier approver is assigned again. A new comment cannot be taken back, so after one a
-  package is offered only after a revision request or a new version, a review and a new
-  approval.
+  out again. If the earlier approver is assigned again, the delivery that ended with the
+  other approver stands again and the stage is `ready` again. A change to a comment has
+  no way back (corrected on 2026-11-30; the note of that day on an approval that ended
+  says what stood here). A comment written, resolved or reopened after the package was
+  prepared cannot be taken back, so after one a package is offered only after a revision
+  request or a new version, a review and a new approval.
 - **The matter list says the same.** The list in the room showed every reader the pilot
   state, so a requester read `ready for delivery` in the list beside "Status: In review".
   For a requester, each entry of `GET /pilot/api/matters` now also carries
@@ -218,15 +217,14 @@ with such a case, and every other state shows the stage Decision 5 lists.
 - **Why `in_review`, and why the next step stands.** In each of the four ways a package
   can be prepared only after someone in legal acts, and people in legal can run every
   command that leads to one, so the matter does not wait for its requester.
-  - A comment that was resolved or reopened after the approval can be put back into the
-    state it had at the approval: a reviewer reopens it, or it is resolved again. In place
-    of another approver, the matter owner can assign the earlier approver again. The
-    stage is then `approved` again.
-  - A comment written after the approval cannot be taken back, and a new approver cannot
-    approve from `approved`, because `approve` is not open from that state. A reviewer
-    then requests a revision that names an open comment, the matter owner answers it and
-    submits the revision, a reviewer resumes the review, the final approver approves and
-    the matter owner prepares the package.
+  - In place of another approver, the matter owner can assign the earlier approver again.
+    The stage is then `approved` again.
+  - A comment written, resolved or reopened after the approval cannot be taken back
+    (corrected on 2026-11-30; the note of that day on an approval that ended says what
+    stood here), and a new approver cannot approve from `approved`, because `approve` is
+    not open from that state. A reviewer then requests a revision that names an open
+    comment, the matter owner answers it and submits the revision, a reviewer resumes the
+    review, the final approver approves and the matter owner prepares the package.
   - Under a scope hold, or with an unchecked listed document, a review and a new approval
     change nothing. `amend_matter` has to make a version without the excluded input or
     without the listed document, and the matter owner may run it as well as the
@@ -292,6 +290,47 @@ repeats nothing of the stored text.
   `supervised-agent/tests/test_pilot_stored_rows.py` holds the list and the view together
   for every table of the store. `supervised-agent/tests/test_review_room_browser.py` reads
   the pill and opens both matters in Chromium.
+
+Note (2026-11-30): an approval that ended because a comment changed stays ended. The owner
+decided it on 2026-11-25, and [ADR 0013](0013-approval-bound-to-the-reviewed-state.md)
+records the rule and how it is built. The notes of 2026-11-23 and 2026-11-24 described a
+way back: a comment put back into the state it had when the approval was given brought
+the approval and the delivery back, and the requester read "Approved" or "Ready for you"
+again. The earlier package was then offered again although the thread had been reopened
+and could hold an answer and a resolution written after the approval.
+
+- **What the requester is shown now.** Once a comment was resolved or reopened after the
+  final approval, an `approved` matter and a `ready_for_delivery` matter are shown as
+  `in_review`, whatever state the comment is put into afterwards. The explanations and
+  the next steps are the ones of the two earlier notes. The stage is `approved` again
+  after a new final approval, and `ready` again after a new `prepare_delivery`.
+- **The one way back that stays.** The earlier approver assigned again, where the approval
+  stopped counting because another final approver was assigned. That changes nothing in
+  the review record.
+- **A reopened question.** A question to the requester that is reopened after the
+  approval is asked of them again. When its author resolves it again, the requester has
+  nothing to answer and reads "No action needed from you.", and the stage stays
+  `in_review` until the new approval.
+- **Corrected in place.** In the note of 2026-11-23, under "The status follows the
+  delivery, not a stored flag", four sentences said: "If legal restores the reviewed
+  state the approval was given on, the delivery stands again and the stage is `ready`
+  again. A comment has two ways back, and each puts it into the state it had when the
+  package was prepared: a comment that was reopened is resolved again, or a comment that
+  was resolved is reopened. The approver has one: the earlier approver is assigned
+  again. A new comment cannot be taken back, so after one a package is offered only
+  after a revision request or a new version, a review and a new approval." In the note
+  of 2026-11-24, under "Why `in_review`, and why the next step stands", the first item
+  began: "A comment that was resolved or reopened after the approval can be put back
+  into the state it had at the approval: a reviewer reopens it, or it is resolved
+  again." The second item began: "A comment written after the approval cannot be taken
+  back". Both notes now say that a comment written, resolved or reopened cannot be taken
+  back, and keep the earlier approver as the way back.
+- **Unchanged.** The six stages, the two explanations, the stored state, the state
+  machine, `legal-workflow-controls.v1` and every schema. An answer to a comment still
+  ends nothing.
+- **Tests.** `supervised-agent/tests/test_pilot_package_standing.py` holds the requester's
+  status, view and matter list in both orders, for an approved matter and for one that is
+  ready for delivery, and the reopened question in both states.
 
 ## Alternatives rejected
 
