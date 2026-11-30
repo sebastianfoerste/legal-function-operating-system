@@ -310,6 +310,16 @@ gate's checks under `eligibility`. An approval that ended because a comment was 
 or reopened after it stays ended whatever state the comment is put into afterwards, so
 such a matter keeps the stage `in_review` until a new final approval is given.
 
+`approve` answers 409 `transition_blocked` for a matter from whose approval no package
+could be prepared. Since 2026-11-30 its evidence includes `pilot_scope_met` and
+`listed_documents_checked`. The first fails while a pilot scope hold applies, with the
+charter exclusion as its `detail`. The second fails while the intake lists a matter
+document that was not checked against its recorded hash, and its `detail` names the
+document. A reviewer's view lists both under `allowed`, in the evidence of `approve`,
+before the command is sent. A store written before that day can hold a matter that was
+approved in such a case. It stays `approved`, with the stage `in_review` for its
+requester, until it is amended, sent back with `request_revision` or withdrawn.
+
 `package` is the answer to whether a package may be opened. The lists of manifests in the
 matter view do not say it. In a requester's view, `delivery` holds the manifest of the
 package that may be opened now and nothing else: one manifest while `package.may_open` is

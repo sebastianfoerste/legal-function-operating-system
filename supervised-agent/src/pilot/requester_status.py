@@ -18,7 +18,9 @@ A matter can also be ``approved`` while ``prepare_delivery`` would be refused, s
 package can be prepared from the approval as the matter stands. The approval may no
 longer count (a comment written, resolved or reopened after it, or another final
 approver), or it may never have allowed a package (a pilot scope hold applied when it was
-given, or a listed matter document is unchecked). The requester is then shown "In review"
+given, or a listed matter document is unchecked). Since 2026-11-30 ``approve`` refuses a
+matter in one of the last two cases, so only a store written before that day holds one
+(ADR 0010, note of 2026-11-30). The requester is then shown "In review"
 as well, and is not told that a package is being prepared. The explanation names no
 cause: the causes differ, some of them are internal to legal, and the sentence is true in
 every one (ADR 0011, note of 2026-11-24).

@@ -41,7 +41,7 @@ from src.export_gate import (
     StatefulContext,
     evaluate_export_eligibility,
 )
-from src.legal_ops import apply_review_decision, assess_matter
+from src.legal_ops import apply_review_decision, assess_matter, unverified_documents
 from src.pilot import deliverable
 from src.pilot.models import (
     DELIVERABLE_SECTIONS,
@@ -1024,8 +1024,40 @@ class PilotService:
         return (not unusable, "; ".join(unusable) or "all source references pass the boundary")
 
     def _ev_pilot_scope_met(self, ctx: _Ctx) -> tuple[bool, str]:
+        """The pilot scope hold. ``complete_triage`` asks it, and ``approve`` since 2026-11-30.
+
+        The exclusions are the ones stored with the version when it was built, which the
+        export gate holds a package on as well (``_eligibility``). An amendment after
+        triage can bring a matter under one. Such a matter is not approved: no package
+        could be prepared from the approval until the matter is amended again.
+        """
+
         exclusions = ctx.body.scope_exclusions
         return (not exclusions, "; ".join(exclusions) or "inside the pilot charter")
+
+    def _ev_listed_documents_checked(self, ctx: _Ctx) -> tuple[bool, str]:
+        """Whether a final approval of this version would allow export, as far as the
+        documents the intake lists decide it. ``approve`` asks it.
+
+        The assessment of the version holds the answer since the version was built: a
+        record for each listed document, with the result of its check. The pilot gives the
+        assessment no folder to check a listed document in, so each record reads
+        ``not_checked``. The review decision that ``approve`` applies does not allow
+        export over such a record (``unverified_documents``, the rule the decision itself
+        asks), and the export gate then fails its check of the assessment. The gate is not
+        asked here. Until 2026-11-30 such a matter was approved and could get no package.
+        """
+
+        unverified = unverified_documents(ctx.body.assessment)
+        if not unverified:
+            return True, "no listed matter document is unchecked"
+        named = ", ".join(f"{record.document_id} ({record.status})" for record in unverified)
+        return (
+            False,
+            f"{named}: a final approval would allow no delivery package over a listed matter "
+            "document that was not verified against its recorded hash; amend the matter so "
+            "that it lists no such document, or withdraw it",
+        )
 
     def _ev_decision_authority_agreed(self, ctx: _Ctx) -> tuple[bool, str]:
         held, required = ctx.body.intake.decision_authority, ctx.body.required_final_tier

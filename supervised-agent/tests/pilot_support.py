@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from src.pilot import state_machine
 from src.pilot.scenario_runner import (
     ScenarioRunner,
     all_task_ids,
@@ -77,3 +81,36 @@ def event_types(service: PilotService, matter_id: str) -> list[str]:
             "SELECT event_type FROM events WHERE matter_id = ? ORDER BY seq", (matter_id,)
         ).fetchall()
     return [row["event_type"] for row in rows]
+
+
+# What `approve` asked until 2026-11-30. Since that day it also asks the pilot scope and the
+# listed matter documents, so that no matter is approved that could get no package.
+APPROVE_EVIDENCE_UNTIL_2026_11_30 = (
+    "assessment_current",
+    "sources_usable",
+    "changes_decided",
+    "no_open_blockers",
+    "specialist_signoffs_current",
+    "approver_authorised",
+)
+
+
+@contextmanager
+def approving_as_until_2026_11_30() -> Iterator[None]:
+    """Inside, `approve` asks only what it asked until 2026-11-30.
+
+    For the rows of a store written before that day: a matter approved under a pilot scope
+    hold or with an unchecked listed matter document. The handler of `approve` writes what
+    it wrote then; only the evidence the transition names differs, so the transition table
+    is put back as it was for the time of the call and restored afterwards.
+    """
+
+    table = state_machine.TRANSITIONS
+    state_machine.TRANSITIONS = tuple(
+        replace(t, evidence=APPROVE_EVIDENCE_UNTIL_2026_11_30) if t.command == "approve" else t
+        for t in table
+    )
+    try:
+        yield
+    finally:
+        state_machine.TRANSITIONS = table

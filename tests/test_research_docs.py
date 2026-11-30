@@ -646,8 +646,11 @@ NO_PACKAGE_NOTE = (
     "A comment was written, resolved or reopened after the approval, in other words any "
     "change to the state of a comment.",
     "Another final approver was assigned in place of the one who approved.",
+    # Corrected on 2026-11-30: until then `approve` did not ask the scope.
     "A pilot scope hold applied when the matter was approved: an amendment after triage can "
-    "bring a matter under a charter exclusion, and `approve` does not ask `pilot_scope_met`.",
+    "bring a matter under a charter exclusion, and until 2026-11-30 `approve` did not ask "
+    "`pilot_scope_met` (corrected on 2026-11-30; the note of that day on the limit that is "
+    "closed says what stood here).",
     "A listed matter document is unchecked: the pilot gives the assessment no folder to check "
     "it in, so the approval does not allow export.",
     "In the first two the approval no longer counts.",
@@ -670,8 +673,9 @@ NO_PACKAGE_NOTE = (
     "A reviewer then requests a revision that names an open comment, the matter owner answers "
     "it and submits the revision, a reviewer resumes the review, the final approver approves "
     "and the matter owner prepares the package.",
-    "Under a scope hold, or with an unchecked listed document, a review and a new approval "
-    "change nothing.",
+    "Under a scope hold, or with an unchecked listed document, a review changes nothing, and "
+    "since 2026-11-30 the new approval is refused (corrected on 2026-11-30; the note of that "
+    "day on the limit that is closed says what stood here).",
     "`amend_matter` has to make a version without the excluded input or without the listed "
     "document, and the matter owner may run it as well as the requester.",
     "`resume_review`, `approve` and `prepare_delivery` follow.",
@@ -689,11 +693,13 @@ NO_PACKAGE_NOTE = (
     "It reads that answer only for `approved`, as it reads `delivery_stands` only for "
     "`ready_for_delivery`.",
     "As soon as a package can be prepared again, the stage is `approved` again.",
-    # The limit, and what did not change.
-    "A matter can be approved while a pilot scope hold applies or a listed matter document is "
-    "unchecked, and can then get no package until it is amended or withdrawn.",
-    "Whether `approve` should refuse such a matter is a change to the state machine that the "
-    "owner decides separately.",
+    # The limit, which was closed on 2026-11-30, and what did not change.
+    "**A known limit, recorded here and closed on 2026-11-30.** Until that day a matter could "
+    "be approved while a pilot scope hold applied or a listed matter document was unchecked, "
+    "and could then get no package until it was amended or withdrawn (corrected on "
+    "2026-11-30; the note of that day on the limit that is closed says what stood here).",
+    "Whether `approve` should refuse such a matter was a change to the state machine that the "
+    "owner decided separately, on 2026-11-25.",
     "This note changes only what the requester is told.",
     "**Unchanged.** The stored state, the state machine, the export gate, "
     "`legal-workflow-controls.v1` and every schema.",
@@ -749,6 +755,115 @@ THE_WAY_BACK_AS_IT_WAS = (
     "A comment that was resolved or reopened after the approval can be put back into the "
     "state it had at the approval: a reviewer reopens it, or it is resolved again.",
     "A comment written after the approval cannot be taken back",
+)
+# The third note of 2026-11-30 in the same record: the limit that the note of 2026-11-24
+# recorded is closed, in both of its cases. The owner decided it on 2026-11-25. Which part is
+# closed, what the requester is shown, what is left to an older store and what is unchanged.
+# In the order of the note. supervised-agent/tests/test_pilot_approval_scope.py and
+# test_pilot_package_standing.py pin the behaviour.
+CLOSED_LIMIT_NOTE = (
+    "Note (2026-11-30): the limit that the note of 2026-11-24 recorded is closed, in both of "
+    "its cases.",
+    "The owner decided it on 2026-11-25, and the note of 2026-11-30 in [ADR "
+    "0010](0010-triage-verbs.md) records the rule.",
+    "`approve` now asks `pilot_scope_met` and `listed_documents_checked`.",
+    "A matter under a pilot scope hold, and a matter with a listed matter document that was "
+    "not checked, is no longer approved, so it no longer becomes an `approved` matter that "
+    "can get no package.",
+    # Which part.
+    "**Which part is closed.** Both cases of the limit: the scope hold and the unchecked "
+    "listed document.",
+    "For the second it had to be known before the approval is given, and it is: the "
+    "assessment of the version holds a record of each listed document from the moment the "
+    "version is built.",
+    # What the requester is shown.
+    "Such a matter stays in `review` and is shown as `in_review` with the ordinary "
+    'explanation of that stage, "Reviewers are working on the customer\'s draft.", until an '
+    "amendment removes the excluded input or the listed document and the matter is approved, "
+    "or until it is withdrawn.",
+    # An older store.
+    "**Two of the four ways are left to an older store.** A store written before 2026-11-30 "
+    "can hold a matter that was approved in one of the two cases.",
+    "Nothing in it is rewritten.",
+    "The matter is shown as the note of 2026-11-24 says, `in_review` with that note's "
+    "explanation, `prepare_delivery` stays refused, and a revision request, an amendment or a "
+    "withdrawal moves it on.",
+    "The other two ways, a change to a comment after the approval and another final approver, "
+    "happen as before.",
+    # What did not change.
+    "**Unchanged.** The six stages, the two explanations, `requester_status`, the stored "
+    "state of every matter, the export gate, `legal-workflow-controls.v1` and every schema.",
+)
+# What the note of 2026-11-24 said of the limit until 2026-11-30. The note above quotes each
+# of them once, as what stood there, and the earlier note no longer says them.
+THE_LIMIT_AS_IT_WAS = (
+    "and `approve` does not ask `pilot_scope_met`.",
+    "Under a scope hold, or with an unchecked listed document, a review and a new approval "
+    "change nothing.",
+    "A known limit, recorded and not closed.",
+    "A matter can be approved while a pilot scope hold applies or a listed matter document is "
+    "unchecked, and can then get no package until it is amended or withdrawn.",
+    "Whether `approve` should refuse such a matter is a change to the state machine that the "
+    "owner decides separately.",
+)
+# The note of 2026-11-30 in ADR 0010, which owns the pilot scope hold: `approve` asks the
+# scope and the listed matter documents (the owner's decision 1 of 2026-11-25). In the order
+# of the note.
+SCOPE_AT_APPROVAL_NOTE = (
+    "Note (2026-11-30): a final approval is refused where no delivery package could follow "
+    "it.",
+    "The owner decided it on 2026-11-25.",
+    "The pilot scope hold of this record was asked in one place, `complete_triage`.",
+    "An amendment after triage can bring a matter under a charter exclusion all the same: a "
+    "routing input changes (a request for uncapped liability, a value band above EUR 1m, a "
+    "transfer of personal data outside the EEA), and the new version is outside the charter.",
+    "Such a matter was reviewed and approved, because `approve` did not ask "
+    "`pilot_scope_met`.",
+    "The export gate holds a package on the exclusion, so `prepare_delivery` was then refused "
+    "until the matter was amended again or withdrawn.",
+    # The rule.
+    "**The rule.** `approve` asks `pilot_scope_met` too.",
+    "A matter under a scope hold is not approved.",
+    "The approver reads the hold as the failing evidence, in the evidence the room lists for "
+    "`approve` and in the answer to the command (409 `transition_blocked`).",
+    # The listed document.
+    "**A listed matter document.** The second case of the same limit.",
+    "The pilot gives the assessment no folder to check a listed matter document in, so the "
+    "record of such a document reads `not_checked`, and a final approval over it does not "
+    "allow export.",
+    "The assessment of the version holds that record from the moment the version is built, "
+    "so the fact is known before the approval is given.",
+    "`approve` asks it as `listed_documents_checked`.",
+    "It reads the records through the one rule the review decision itself applies "
+    "(`unverified_documents` in `supervised-agent/src/legal_ops.py`) and does not ask the "
+    "export gate.",
+    # The ways out, and what stays as it was.
+    "**The ways out are the ones that existed.** `amend_matter` makes a version without the "
+    "excluded input or the listed document, and the matter owner may run it as well as the "
+    "requester.",
+    "The other way out is a withdrawal.",
+    "**Nothing else in the state machine changes.** No state and no transition is added, and "
+    "`complete_triage` asks what it asked.",
+    "Change decisions, specialist sign-offs, comments, `request_revision` and `resume_review` "
+    "stay open on such a matter.",
+    "**The shared contract is unchanged.** A matter under a scope hold is reported `blocked` "
+    "in `legal-workflow-controls.v1` until a new version removes the exclusion or the matter "
+    "is withdrawn (Decision 9).",
+    "No schema changes and no value is added.",
+    "**A matter inside the scope is approved as before.** `approve` writes the same rows for "
+    "it.",
+    # An older store, and what `approve` still does not ask.
+    "**A store written before 2026-11-30** can hold a matter that was approved in one of the "
+    "two cases.",
+    "It stays `approved`.",
+    'Its requester reads "In review" ([ADR 0011](0011-requester-vocabulary.md), note of '
+    "2026-11-24), `prepare_delivery` stays refused, and a revision request, an amendment or a "
+    "withdrawal moves it on.",
+    "After a revision request the approval is not given again while the hold or the document "
+    "is there.",
+    "**What `approve` still does not ask.** The export gate.",
+    "A matter whose records name a comment that the store lost can therefore still be "
+    "approved, and gets no package (runbook, section 9).",
 )
 # ADR 0013, which records what a final approval is bound to and the owner's decision 5 of
 # 2026-11-25: each sentence that carries the decision, in the order of the record.
@@ -1308,8 +1423,8 @@ class OwnerChoicesTest(unittest.TestCase):
             )
 
 
-def _dated_notes() -> tuple[str, str, str, str, str]:
-    """ADR 0011 up to its four dated notes, and each note, flattened.
+def _dated_notes() -> tuple[str, str, str, str, str, str]:
+    """ADR 0011 up to its five dated notes, and each note, flattened.
 
     The notes stand after the decision and its confirmation and before the alternatives,
     the oldest one first, and a later note of the same day below the earlier one. Each runs
@@ -1318,20 +1433,21 @@ def _dated_notes() -> tuple[str, str, str, str, str]:
 
     text = (ROOT / "docs" / "adr" / "0011-requester-vocabulary.md").read_text(encoding="utf-8")
     days = re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M)
-    assert days == ["2026-11-23", "2026-11-24", "2026-11-30", "2026-11-30"], days
+    assert days == ["2026-11-23", "2026-11-24", "2026-11-30", "2026-11-30", "2026-11-30"], days
     before, after = text.split("\nNote (2026-11-23):", 1)
     assert "\nConfirmed: 2026-11-20," in before
     first, after = after.split("\nNote (2026-11-24):", 1)
-    second, third, after = after.split("\nNote (2026-11-30):")
-    fourth, rest = after.split("\n## ", 1)
+    second, third, fourth, after = after.split("\nNote (2026-11-30):")
+    fifth, rest = after.split("\n## ", 1)
     assert rest.startswith("Alternatives rejected\n"), rest[:40]
-    assert "\n## " not in first + second + third
+    assert "\n## " not in first + second + third + fourth
     return (
         _flat(before),
         _flat("Note (2026-11-23):" + first),
         _flat("Note (2026-11-24):" + second),
         _flat("Note (2026-11-30):" + third),
         _flat("Note (2026-11-30):" + fourth),
+        _flat("Note (2026-11-30):" + fifth),
     )
 
 
@@ -1355,7 +1471,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertTrue(note.startswith(sentences[0]))
 
     def test_the_vocabulary_record_says_what_the_requester_is_shown(self) -> None:
-        before, note, _, _, _ = _dated_notes()
+        before, note, _, _, _, _ = _dated_notes()
         self.assert_in_order(note, ENDED_DELIVERY_NOTE)
         # The note changes what one state shows. It adds no stage: Decision 1 stands.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1363,7 +1479,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("every other state shows the stage Decision 5 lists.", note)
 
     def test_the_vocabulary_record_says_what_an_approval_without_a_package_shows(self) -> None:
-        before, earlier, note, _, _ = _dated_notes()
+        before, earlier, note, _, _, _ = _dated_notes()
         self.assert_in_order(note, NO_PACKAGE_NOTE)
         # No stage is added for it either, and the earlier note keeps its own subject.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1375,7 +1491,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
     def test_the_vocabulary_record_says_what_the_list_shows_for_an_unreadable_matter(
         self,
     ) -> None:
-        before, first, second, note, _ = _dated_notes()
+        before, first, second, note, _, _ = _dated_notes()
         self.assert_in_order(note, UNREADABLE_MATTER_NOTE)
         # No stage is added for it: the six stand, and the two earlier notes keep their
         # subjects. Each of them is older than the key this note names.
@@ -1387,7 +1503,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("the whole list stops", note)
 
     def test_the_vocabulary_record_says_that_an_ended_approval_stays_ended(self) -> None:
-        before, first, second, unreadable, note = _dated_notes()
+        before, first, second, unreadable, note, _ = _dated_notes()
         self.assert_in_order(note, ENDED_APPROVAL_NOTE)
         # The note stands below the other note of its day and keeps to its own subject.
         self.assertNotIn("Cannot be read", note)
@@ -1401,6 +1517,100 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         # Each of them says where it was corrected, in the place of the old sentences.
         corrected = "(corrected on 2026-11-30; the note of that day on an approval that ended"
         self.assertEqual((first.count(corrected), second.count(corrected)), (1, 1))
+
+    def test_the_vocabulary_record_says_that_its_known_limit_is_closed(self) -> None:
+        before, first, second, unreadable, ended, note = _dated_notes()
+        self.assert_in_order(note, CLOSED_LIMIT_NOTE)
+        # The note stands below the other notes of its day and keeps to its own subject.
+        self.assertNotIn("listed_documents_checked", before + first + second + unreadable + ended)
+        self.assertNotIn("Cannot be read", note)
+        # What the note of 2026-11-24 said of the limit is quoted in this note, each
+        # sentence once, as what stood there. The earlier note no longer says it.
+        for sentence in THE_LIMIT_AS_IT_WAS:
+            with self.subTest(sentence):
+                self.assertEqual(note.count(sentence), 1)
+                self.assertNotIn(sentence, second)
+        # The earlier note says where it was corrected, in the place of each old sentence.
+        corrected = (
+            "(corrected on 2026-11-30; the note of that day on the limit that is closed says "
+            "what stood here)"
+        )
+        self.assertEqual((first.count(corrected), second.count(corrected)), (0, 3))
+        self.assertEqual(note.count("**Corrected in place.** In the note of 2026-11-24,"), 1)
+
+    def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
+        # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
+        # decision and its confirmation and before the alternatives, as the only dated note.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"])
+        before, after = text.split("\nNote (2026-11-30):", 1)
+        self.assertIn("\nConfirmed: 2026-11-20,", before)
+        note, rest = after.split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assert_in_order(_flat("Note (2026-11-30):" + note), SCOPE_AT_APPROVAL_NOTE)
+        # The decision itself is as it was: the note adds no state and no triage verb.
+        self.assertNotIn("listed_documents_checked", before)
+
+    def test_the_changelog_says_that_approve_refuses_where_no_package_could_follow(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        opening = (
+            "- Pilot: a final approval is refused where no delivery package could follow it. "
+        )
+        [entry] = [line for line in changed.splitlines() if line.startswith(opening)]
+        # New entries go on top of their subsection.
+        self.assertEqual(changed.strip().splitlines()[0], entry)
+        place = 0
+        for sentence in (
+            "The owner decided it on 2026-11-25 and it was built on 2026-11-30.",
+            "`approve` did not ask whether the matter is inside the pilot's scope; only "
+            "`complete_triage` asked `pilot_scope_met`.",
+            "`approve` now asks `pilot_scope_met` too.",
+            "A matter under a scope hold is not approved, and the approver reads the hold as "
+            "the failing evidence, in the evidence the room lists for `approve` and in the "
+            "answer to the command (409 `transition_blocked`).",
+            "The second case of the same limit is closed as well.",
+            "`approve` asks it as a new piece of evidence, `listed_documents_checked`, through "
+            "the one rule the review decision itself applies (`unverified_documents` in "
+            "`supervised-agent/src/legal_ops.py`), and does not ask the export gate.",
+            "The ways out are the ones that existed: `amend_matter` makes a version without "
+            "the excluded input or the listed document, which the matter owner or the "
+            "requester may run, or the matter is withdrawn.",
+            "Nothing else in the state machine changes: no state and no transition is added, "
+            "`complete_triage` asks what it asked, and change decisions, specialist sign-offs, "
+            "comments, `request_revision` and `resume_review` stay open on such a matter.",
+            "The shared contract still reports a matter under a scope hold as `blocked`, and "
+            "no schema changes.",
+            "A matter inside the scope with no listed document is approved exactly as before:",
+            "A store written before this change can hold a matter that was approved in one of "
+            "the two cases.",
+            'It stays `approved`: its requester still reads "In review", `prepare_delivery` '
+            "stays refused, and a revision request, an amendment or a withdrawal moves it on;",
+            "`approve` still does not ask the export gate, so a matter whose records name a "
+            "comment that the store lost can still be approved and gets no package.",
+        ):
+            with self.subTest(sentence):
+                self.assertIn(sentence, entry)
+                self.assertGreaterEqual(entry.find(sentence, place), place)
+                place = entry.find(sentence, place) + len(sentence)
+        # The entry that recorded the limit as open names this one, and no longer says that
+        # `approve` does not ask the scope.
+        name = (
+            "- Pilot: the requester is no longer told that a package is being prepared when "
+            "none can be. "
+        )
+        [earlier] = [line for line in unreleased.splitlines() if line.startswith(name)]
+        self.assertEqual(
+            earlier.count(
+                'Since 2026-11-30 `approve` refuses such a matter, so only a store written '
+                'before that day holds one in the last two of the four ways (the entry "Pilot: '
+                'a final approval is refused where no delivery package could follow it").'
+            ),
+            1,
+        )
+        self.assertNotIn("`approve` does not ask `pilot_scope_met`", earlier)
+        self.assertNotIn("One limit is recorded and not closed", earlier)
 
     def test_the_plan_names_the_two_exceptions(self) -> None:
         plan = (RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8")

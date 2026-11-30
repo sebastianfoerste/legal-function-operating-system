@@ -386,6 +386,17 @@ def assess_matter(
     )
 
 
+def unverified_documents(assessment: LegalOpsAssessment) -> list[DocumentVerificationRecord]:
+    """The matter documents over which an approval of ``assessment`` does not allow export.
+
+    Documents an intake pins by hash must have been checked, not merely listed. The one
+    statement of that rule: ``apply_review_decision`` asks it when a decision is applied,
+    and the pilot asks it before a final approval is given, so the two cannot differ.
+    """
+
+    return [record for record in assessment.document_verifications if record.status != "verified"]
+
+
 def apply_review_decision(
     assessment: LegalOpsAssessment,
     decision: ReviewDecision,
@@ -393,10 +404,7 @@ def apply_review_decision(
     decided_at: str | None = None,
 ) -> LegalOpsAssessment:
     blocker_present = any(finding.severity == "blocker" for finding in assessment.findings)
-    # Documents an intake pins by hash must have been checked, not merely listed.
-    documents_verified = all(
-        record.status == "verified" for record in assessment.document_verifications
-    )
+    documents_verified = not unverified_documents(assessment)
     export_allowed = decision.state == "approved" and not blocker_present and documents_verified
     audit_events = append_audit_event(
         assessment.audit_events,

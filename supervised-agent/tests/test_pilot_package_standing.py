@@ -49,6 +49,7 @@ from tests.pilot_support import (
     OWNER,
     REQUESTER,
     SPECIALIST,
+    approving_as_until_2026_11_30,
     change_id,
     event_types,
     make_service,
@@ -2051,8 +2052,10 @@ def _another_final_approver(tmp_path: Path) -> tuple[PilotApi, str, str]:
 
 
 def _a_scope_hold_when_the_matter_was_approved(tmp_path: Path) -> tuple[PilotApi, str, str]:
-    # After triage the requester changes a routing input, and the new version is outside the
-    # pilot charter. `approve` does not ask `pilot_scope_met`, so the matter is approved.
+    # A store written before 2026-11-30. After triage the requester changed a routing input,
+    # and the new version is outside the pilot charter. Until that day `approve` did not ask
+    # `pilot_scope_met`, so the matter was approved. Since then it is refused
+    # (test_pilot_approval_scope.py), and the approval is given here as it was asked then.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
     _do(
@@ -2065,11 +2068,14 @@ def _a_scope_hold_when_the_matter_was_approved(tmp_path: Path) -> tuple[PilotApi
     )
     _do(api, OWNER, matter, "resume_review")
     _do(api, OWNER, matter, "assign", role="final_approver", assignee_id=APPROVER_GC)
-    _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
+    with approving_as_until_2026_11_30():
+        _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
     return api, matter, APPROVER_GC
 
 
 def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
+    # A store written before 2026-11-30 as well: until that day `approve` did not ask whether
+    # a listed matter document was checked, and the approval it gave did not allow export.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
     _do(
@@ -2081,7 +2087,8 @@ def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
         matter_fields={"documents": [ORDER_FORM]},
     )
     _do(api, OWNER, matter, "resume_review")
-    _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
+    with approving_as_until_2026_11_30():
+        _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
     return api, matter, APPROVER_LEAD
 
 
@@ -2645,10 +2652,11 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
 
 
 @pytest.mark.parametrize(
-    ("case", "amendment"),
+    ("case", "evidence", "amendment"),
     [
         pytest.param(
             _a_scope_hold_when_the_matter_was_approved,
+            "pilot_scope_met: a request for uncapped liability is outside the pilot",
             {
                 "reason": "The customer dropped the request for uncapped liability.",
                 "routing_fields": {"uncapped_liability": False},
@@ -2657,6 +2665,10 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
         ),
         pytest.param(
             _an_unchecked_listed_document,
+            "listed_documents_checked: order_form (not_checked): a final approval would allow "
+            "no delivery package over a listed matter document that was not verified against "
+            "its recorded hash; amend the matter so that it lists no such document, or "
+            "withdraw it",
             {
                 "reason": "The order form is not part of this review.",
                 "matter_fields": {"documents": []},
@@ -2665,21 +2677,27 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
         ),
     ],
 )
-def test_an_approval_that_never_allowed_a_package_gets_one_only_after_an_amendment(
-    tmp_path, case, amendment: dict[str, Any]
+def test_a_matter_approved_before_the_change_where_no_package_could_follow_keeps_its_state(
+    tmp_path, case, evidence: str, amendment: dict[str, Any]
 ) -> None:
-    # The known limit, pinned as it is. `approve` accepted the matter, the approval is the
-    # one that counts, and nothing changed after it. Still no package can be prepared.
+    # A store written before 2026-11-30 can hold such a matter: `approve` accepted it, the
+    # approval is the one that counts, and nothing changed after it. The store keeps it as
+    # it is. Its requester reads "In review", and no package can be prepared.
     api, matter, approver = case(tmp_path)
+    assert state(api.service, matter) == "approved"
     assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _listed_and_told(api, matter) == ("approved", "In review")
     owner = _view(api, OWNER, matter)
     assert owner["matter"]["current_version"] == 2
     assert event_types(api.service, matter)[-1] == "approved"
     approvals = [d for d in owner["decisions"] if d["kind"] == "final_approval"]
     assert (approvals[-1]["version"], approvals[-1]["invalidated_at"]) == (2, None)
     assert owner["assessment"]["review_state"] == "approved"
+    _why_no_package_can_be_prepared(api, matter)
 
-    # A review and a new approval do not help: the hold, or the document, is still there.
+    # A revision request moves it on, as from every approved matter. The review does not
+    # help, and since 2026-11-30 the approval is not given a second time: `approve` names
+    # the hold, or the document, as the evidence that fails.
     _do(api, approver, matter, "comment", body=LATE_NOTE, **SECTION)
     late = _comment_id(api, matter, LATE_NOTE)
     _do(
@@ -2690,14 +2708,17 @@ def test_an_approval_that_never_allowed_a_package_gets_one_only_after_an_amendme
         comment_ids=[late],
         note="The matter has to be reviewed again before delivery.",
     )
+    assert state(api.service, matter) == "revision_requested"
     _do(api, OWNER, matter, "respond_comment", comment_id=late, body="Reviewed; no change.")
     _do(api, OWNER, matter, "submit_revision", note="Reviewed again; nothing changed.")
     _do(api, approver, matter, "resume_review")
     assert _told(api, matter) == TOLD_IN_REVIEW
-    _do(api, approver, matter, "approve", note=APPROVAL)
-    assert state(api.service, matter) == "approved"
-    assert _told(api, matter) == TOLD_NO_PACKAGE
-    assert _listed_and_told(api, matter) == ("approved", "In review")
+    status, answer = _post(api, approver, matter, "approve", note=APPROVAL)
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    assert answer["message"] == f"approve refused; missing evidence: {evidence}"
+    assert state(api.service, matter) == "review"
+    assert _told(api, matter) == TOLD_IN_REVIEW
+    assert _listed_and_told(api, matter) == ("review", "In review")
 
     # The way out is an amendment that makes a version without the hold or the document.
     # The matter owner can make it, so nobody has to wait for the requester.
@@ -2734,7 +2755,8 @@ def test_the_requester_may_amend_or_withdraw_such_a_matter_as_well(
     tmp_path, case, amendment: dict[str, Any]
 ) -> None:
     # Nothing is needed from the requester, and nothing is closed to them either: as in
-    # every open state they may amend the matter, and they or the matter owner may withdraw it.
+    # every open state they may amend the matter, and they or the matter owner may withdraw
+    # it. Each moves the matter of the older store on from `approved`.
     api, matter, _ = case(tmp_path / "amended")
     assert _told(api, matter) == TOLD_NO_PACKAGE
     _do(api, REQUESTER, matter, "amend_matter", reason="Changed by the requester.", **amendment)
@@ -3077,15 +3099,17 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
     stage, label, explanation, action, _ = TOLD_NO_PACKAGE
     assert (stage, label, TOLD_APPROVED[1]) == ("in_review", "In review", "Approved")
     for sentence in (
-        # The four ways.
+        # The two ways, and the two more that only a store written before 2026-11-30 holds.
         "A matter can be `approved` while `prepare_delivery` would be refused: a comment was "
         "written, resolved or reopened after the approval (any change to the state of a "
-        "comment), another final approver was assigned in place of the one who approved, a "
-        "pilot scope hold applied when the matter was approved, or a listed matter document is "
-        "unchecked.",
+        "comment), or another final approver was assigned in place of the one who approved.",
+        "A store written before 2026-11-30 can also hold a matter that was approved under a "
+        "pilot scope hold or with an unchecked listed matter document; since that day "
+        "`approve` refuses such a matter (section 4), and the store keeps the one it holds as "
+        "it is.",
         # The stage, the explanation and the next step.
-        f'Such a matter is shown to its requester as "{label}", not as "{TOLD_APPROVED[1]}", '
-        "in the status and in their matter list.",
+        f'In each of these cases the matter is shown to its requester as "{label}", not as '
+        f'"{TOLD_APPROVED[1]}", in the status and in their matter list.',
         f'The explanation reads "{explanation}", and the next step is "{action}" unless a '
         "question to the requester is open.",
         "The explanation names no cause, and no reviewer, check, hold reason or comment text "
@@ -3101,7 +3125,8 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
     ):
         assert sentence in section_7, sentence
 
-    # The troubleshooting row: one row, in full. It records the known limit as well.
+    # The troubleshooting row: one row, in full. The limit it recorded until 2026-11-30 is
+    # closed, and it says what a store written before that day can still hold.
     [row] = [line for line in runbook.splitlines() if line.startswith("| `prepare_delivery` ")]
     assert row == (
         '| `prepare_delivery` refused | Open "Export eligibility" in the review room; each '
@@ -3116,14 +3141,18 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
         "runs `request_revision` on an open comment, the matter owner answers it and runs "
         "`submit_revision`, and after `resume_review` and a new final approval "
         "`prepare_delivery` passes. Where no comment is open, a reviewer reopens one or writes "
-        "one first. Known limit: `approve` does not refuse a matter under a "
-        "pilot scope hold (`no_unresolved_blockers` names the hold) or with an unchecked listed "
-        "matter document (`assessment_approved` fails although the matter is approved), and a "
-        "review and a new approval do not help. Such a matter gets a package only after "
+        "one first. Since 2026-11-30 `approve` refuses a matter under a pilot scope hold or "
+        "with an unchecked listed matter document (the row above). A store written before "
+        "that day can hold a matter that was approved all the same: `no_unresolved_blockers` "
+        "then names the hold, or `assessment_approved` fails although the matter is approved. "
+        "A review does not help, because the new approval is refused. Such a matter gets a "
+        "package only after "
         "`amend_matter` makes a version without the excluded input or the listed document, "
         "which the matter owner or the requester may run, followed by `resume_review`, a new "
         "final approval and `prepare_delivery`. The only other way out is to withdraw it. |"
     )
+    # What the row said until 2026-11-30 is nowhere stated as in force.
+    assert "Known limit: `approve` does not refuse" not in runbook
 
 
 def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
