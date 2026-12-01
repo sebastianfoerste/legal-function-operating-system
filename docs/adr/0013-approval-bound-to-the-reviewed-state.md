@@ -148,6 +148,23 @@ approval had been given a package for could no longer be checked.
   a store with two manifests for one folder, each kind of folder that is refused, and
   internal review exports.
 
+Note (2026-11-30): the id of a matter is asked as text before an export is written. The
+note above says that an export for a matter whose id is not one folder name is refused.
+As first built on that day, the guard asked the path that the id resolves to. `PM-A/`,
+`./PM-A`, `PM-A/.`, `PM-A//` and `x/../PM-A` all resolve to the folder of matter `PM-A`,
+which lies directly under the export root, so the guard let them pass. An export for a
+matter with such an id was written into the folder of matter `PM-A`, over the files that a
+stored manifest of that matter names, and both matters then had a manifest that names
+that folder. A review on the same day found it.
+
+- **The guard.** The id itself is asked first: it has to be one folder name, and `.` and
+  `..` are none. The export of a matter with another id is refused, and nothing is
+  written.
+- **Reach.** The API opens a matter under such an id, as before. No route of the API
+  reaches a matter with a slash in its id afterwards, so such an export is asked on the
+  service and not over the API.
+- **Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds the five ids.
+
 ## Alternatives rejected
 
 - **Mark the approval as invalidated when a comment is resolved or reopened.** The comment

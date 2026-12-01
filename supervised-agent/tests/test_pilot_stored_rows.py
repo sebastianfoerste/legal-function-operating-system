@@ -112,6 +112,13 @@ JSON_COLUMNS = {
     "events": ("payload", "version"),
     "deliverable_manifests": ("body", "folder"),
 }
+# A second field that is damaged together with the one above. Every event payload holds
+# `version`, which no request reads. `comment_id` is the field a request reads for more
+# than the audit: the export gate asks the events which comments were written
+# (``_comments_not_in_store``), on every reviewer's view and on a requester's status and
+# list. Until 2026-11-30 only `version` was damaged here, and a `comment_id` that was no
+# text raised a TypeError that nothing caught.
+ALSO_DAMAGED = {"events": "comment_id"}
 NO_JSON_COLUMN = {
     "meta": "one key and its value, the schema version",
     "matters": "plain columns: identifiers, the state, counters and times",
@@ -260,11 +267,14 @@ def test_every_table_of_the_store_is_one_this_file_knows(base: Path, tmp_path) -
                     assert table not in found, (table, column)
                     found[table] = column
     assert found == {table: column for table, (column, _) in JSON_COLUMNS.items()}
-    # The field named for each table is one the application wrote into a row of it.
+    # The field named for each table is one the application wrote into a row of it, and
+    # so is the second field of a table that has one.
+    assert set(ALSO_DAMAGED) <= set(JSON_COLUMNS)
     with service.store.reading() as connection:
         for table, (column, field) in JSON_COLUMNS.items():
             rows = connection.execute(f"SELECT {column} FROM {table}").fetchall()
-            assert any(field in json.loads(row[0]) for row in rows), (table, field)
+            for name in filter(None, (field, ALSO_DAMAGED.get(table))):
+                assert any(name in json.loads(row[0]) for row in rows), (table, name)
 
 
 # -- the ways a row is damaged --------------------------------------------------------
@@ -326,6 +336,8 @@ def _damage(service: PilotService, table: str, how: str, only: str | None = None
         assert rows
         for rowid, stored in rows:
             damaged = DAMAGES[how][0](stored, field)
+            if table in ALSO_DAMAGED:
+                damaged = DAMAGES[how][0](damaged, ALSO_DAMAGED[table])
             if damaged != stored:  # a row without the field loses nothing with it
                 connection.execute(
                     f"UPDATE {table} SET {column} = ? WHERE rowid = ?", (damaged, rowid)
@@ -431,7 +443,16 @@ def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
         MALFORMED,
         {**command, "command": 7},
         {**command, "expected_revision": str(current)},
+        # True and false are no revision, although Python counts them as 1 and 0.
+        {**command, "expected_revision": True},
+        {**command, "expected_revision": False},
         {**command, "args": ["note"]},
+        # Nor is an empty list, a number, a text or false an object. Each was read as a
+        # command without arguments and dispatched until 2026-11-30.
+        {**command, "args": []},
+        {**command, "args": 0},
+        {**command, "args": ""},
+        {**command, "args": False},
         {},
     ):
         assert _body_refused(api, commands, APPROVER_GC, body) == needs, body
@@ -463,13 +484,21 @@ def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
     # Nothing was written: no matter was opened and no refusal was logged on the matter.
     with api.service.store.reading() as connection:
         assert list(connection.iterdump()) == stored
+    # A command without arguments may leave `args` out or send null. It is dispatched, and
+    # here the command itself says which argument it misses.
+    for body in ({**command, "args": None}, {k: v for k, v in command.items() if k != "args"}):
+        status, answer, _ = api.handle("POST", commands, {"X-Pilot-Actor": APPROVER_GC}, body)
+        assert (status, answer["error"]) == (422, "invalid_command"), body
+        assert answer["message"].startswith("invalid arguments for approve: "), body
 
     guide = (DOCS / "API.md").read_text(encoding="utf-8")
     [row] = [line for line in guide.splitlines() if line.startswith("| 400 | `pilot_error` |")]
     assert row == (
         "| 400 | `pilot_error` | A request body the route cannot take as it is: a command "
-        "whose `command` is not text, whose `expected_revision` is not an integer or whose "
-        "`args` is not an object; a matter opened with an unknown `scenario_id`, with `facts` "
+        "whose `command` is not text, whose `expected_revision` is not an integer (`true` and "
+        "`false` are not integers here) or whose `args` is not an object (a command without "
+        "arguments may leave `args` out or send `null`); a matter opened with an unknown "
+        "`scenario_id`, with `facts` "
         "that do not map required fact names to text, or with a `document_base64` that is not "
         "base64; or a presence check-in whose `revision` is not an integer from 0 to the "
         "matter's current revision. A command is answered so before the actor is looked up, "
@@ -653,8 +682,9 @@ def test_a_damaged_row_of_any_table_is_answered_in_words(
         and table in {"matter_versions", "changes", "comments", "deliverable_manifests"}
     ), (table, how, kept)
     if table == "events":
-        # An event payload is read for the audit and never stops a request. The chain
-        # check reports it, in its own words, to the reviewers.
+        # An event payload is read for the audit, and for the comments the events name.
+        # It never stops a request. The chain check reports it, in its own words, to the
+        # reviewers.
         assert worded == []
         chains = [
             payload["audit_chain"]["verified"]
@@ -733,6 +763,69 @@ def _rewrite(service: PilotService, table: str, column: str, where: str, change:
 
 def _retype(field: str, value: Any) -> Callable[[str], str]:
     return lambda stored: json.dumps({**json.loads(stored), field: value})
+
+
+NO_TEXT = [
+    pytest.param("comment_added", ["c-009"], id="written, a list"),
+    pytest.param("comment_added", {MARKER: 1}, id="written, an object"),
+    pytest.param("comment_added", 7, id="written, a number"),
+    pytest.param("change_decided", [], id="decided, an empty list"),
+]
+
+
+@pytest.mark.parametrize(("event_type", "comment_id"), NO_TEXT)
+def test_an_event_whose_comment_id_is_no_text_stops_no_request(
+    base: Path, tmp_path, capsys, monkeypatch, event_type: str, comment_id: Any
+) -> None:
+    # The export gate asks the events which comments were written, to find one the store
+    # lost. It counted what every such payload held under `comment_id`, so a list or an
+    # object there, in an edited store, raised a TypeError that nothing caught: on every
+    # view of the matter, on the package route and on the requester's whole matter list.
+    # Such a payload names no comment. It stays what it was before: a payload that no
+    # longer matches, which the chain check reports to the reviewers.
+    api = _copy(base, tmp_path, "B44")
+    matter = SPECIALIST_MATTER
+    view, package = f"/pilot/api/matters/{matter}", f"/pilot/api/matters/{matter}/package"
+    assert _get(api, REQUESTER, package)[0] == 200
+    with api.service.store.transaction() as connection:
+        rowid, stored = connection.execute(
+            "SELECT rowid, payload FROM events WHERE matter_id = ? AND event_type = ? "
+            "ORDER BY seq LIMIT 1",
+            (matter, event_type),
+        ).fetchone()
+        connection.execute(
+            "UPDATE events SET payload = ? WHERE rowid = ?",
+            (json.dumps({**json.loads(stored), "comment_id": comment_id}), rowid),
+        )
+    # The requester's list keeps the matter, and their view answers. The delivery no
+    # longer stands, because the gate fails on the chain, so no package is opened.
+    status, listed = _get(api, REQUESTER, "/pilot/api/matters")
+    assert status == 200 and [entry["requester_status_label"] for entry in listed["matters"]] == [
+        "In review"
+    ]
+    status, told = _get(api, REQUESTER, view)
+    assert status == 200 and told["package"]["may_open"] is False
+    for actor in (REQUESTER, OWNER, SPECIALIST, APPROVER_GC):
+        status, answer = _get(api, actor, package)
+        assert (status, answer["error"]) == (403, "permission_denied"), actor
+    for actor in (OWNER, SPECIALIST, APPROVER_GC):
+        status, seen = _get(api, actor, view)
+        assert status == 200 and seen["audit_chain"]["verified"] is False, actor
+        failing = [c["check_id"] for c in seen["eligibility"]["checks"] if c["status"] == "fail"]
+        assert failing == ["audit_chain_verified"], actor
+        # No comment is reported as lost: the payload names none, and none was lost.
+        assert not any("is not in the store" in c["detail"] for c in seen["eligibility"]["checks"])
+    with api.service.store.reading() as connection:
+        assert api.service._comments_not_in_store(connection, matter) == []
+    # `pilot verify` asks the same of every matter of the store. In this store, which has
+    # no matter of the first script, it stops in words as it did, and not on the payload.
+    monkeypatch.delenv("PILOT_EXPORT_ROOT", raising=False)
+    out_folder = tmp_path / "reports"
+    out_folder.mkdir()
+    (out_folder / "rehearsal-steps.json").write_text("[]", encoding="utf-8")
+    db = str(api.service.store.path)
+    assert pilot_cli(["verify", "--db", db, "--out", str(out_folder)]) == 2
+    assert capsys.readouterr() == ("", f"verify stopped on {db}: unknown matter PM-ROUTINE-001\n")
 
 
 IN_THE_TEXT = "1 problem(s) in the stored {noun}, the first in the text as a whole ({kind})"

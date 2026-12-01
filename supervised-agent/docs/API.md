@@ -399,7 +399,7 @@ Answers to a refused request or command:
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
-| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer or whose `args` is not an object; a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, or with a `document_base64` that is not base64; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
+| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer (`true` and `false` are not integers here) or whose `args` is not an object (a command without arguments may leave `args` out or send `null`); a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, or with a `document_base64` that is not base64; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
 | 401 | `actor_required` | No actor header |
 | 403 | `host_not_allowed` | The `Host` header is not this server |
 | 403 | `origin_not_allowed` | The `Origin` header names another origin |

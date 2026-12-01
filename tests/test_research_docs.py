@@ -965,6 +965,28 @@ EXPORT_FOLDERS_NOTE = (
     "state machine, when a delivery stands, and every schema.",
     "The dated rehearsal keeps its files.",
 )
+# The second note of 2026-11-30 in ADR 0013: the id of a matter is asked as text before an
+# export is written. In the order of the note.
+# supervised-agent/tests/test_pilot_export_folders.py pins the behaviour.
+MATTER_ID_NOTE = (
+    "Note (2026-11-30): the id of a matter is asked as text before an export is written.",
+    "The note above says that an export for a matter whose id is not one folder name is "
+    "refused.",
+    "As first built on that day, the guard asked the path that the id resolves to.",
+    "`PM-A/`, `./PM-A`, `PM-A/.`, `PM-A//` and `x/../PM-A` all resolve to the folder of matter "
+    "`PM-A`, which lies directly under the export root, so the guard let them pass.",
+    "An export for a matter with such an id was written into the folder of matter `PM-A`, "
+    "over the files that a stored manifest of that matter names, and both matters then had a "
+    "manifest that names that folder.",
+    "A review on the same day found it.",
+    "**The guard.** The id itself is asked first: it has to be one folder name, and `.` and "
+    "`..` are none.",
+    "The export of a matter with another id is refused, and nothing is written.",
+    "**Reach.** The API opens a matter under such an id, as before.",
+    "No route of the API reaches a matter with a slash in its id afterwards, so such an "
+    "export is asked on the service and not over the API.",
+    "**Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds the five ids.",
+)
 # F3 of the plan: the two states that show "In review" in one case each, where the spec says
 # it and where its acceptance says it.
 F3_EXCEPTION = (
@@ -1731,16 +1753,25 @@ class ApprovalRecordTest(unittest.TestCase):
         self.assertIn("**Count the reopenings of every comment, zero included.**", rejected)
 
     def test_the_record_says_that_a_folder_a_manifest_names_is_never_written_again(self) -> None:
-        # The note stands after the consequences and before the alternatives, as the only
+        # The note stands after the consequences and before the alternatives, as the first
         # dated note of the record, and the decision above it is as it was.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"])
-        before, after = text.split("\nNote (2026-11-30):", 1)
+        self.assertEqual(
+            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"] * 2
+        )
+        before, note, later = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
-        note, rest = after.split("\n## ", 1)
-        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assertNotIn("\n## ", note)
         self.assert_in_order(_flat("Note (2026-11-30):" + note), EXPORT_FOLDERS_NOTE)
         self.assertNotIn("delivery-2", before)
+        # The note below it says how the id of a matter is asked, in full: every sentence
+        # of it is held, so none can be changed unseen.
+        second, rest = later.split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assert_in_order(_flat("Note (2026-11-30):" + second), MATTER_ID_NOTE)
+        self.assertEqual(
+            _flat("Note (2026-11-30):" + second).replace("- **", "**"), " ".join(MATTER_ID_NOTE)
+        )
 
     def test_the_changelog_says_where_a_later_export_of_one_version_is_written(self) -> None:
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -1785,6 +1816,10 @@ class ApprovalRecordTest(unittest.TestCase):
                 "The same place refuses an export for a matter whose id is not one folder name, "
                 "such as `..` or an id with a slash; for the id `..` the export was written "
                 "beside the export root before.",
+                "The id is asked as text, before a path is resolved: `PM-A/`, `./PM-A` and "
+                "`x/../PM-A` resolve to the folder of matter `PM-A`, and the export of a matter "
+                "with such an id was written into that folder before, over the files a stored "
+                "manifest of matter `PM-A` names.",
                 "`prepare_delivery` and `export_internal_review` read the stored manifests of "
                 "the matter first, for the folders that are taken, and write nothing where one "
                 "cannot be read;",
@@ -1806,6 +1841,61 @@ class ApprovalRecordTest(unittest.TestCase):
             )
         ]
         self.assertEqual(len(listed), 1)
+        # The route was made as strict as the row, and the entry says what it took before.
+        self.assert_in_order(
+            listed[0],
+            (
+                "A command is answered so before the actor is looked up, and nothing is written.",
+                "The route refuses what the row says.",
+                "Until 2026-11-30 it read `args` that was an empty list, `0`, an empty text or "
+                "`false` as a command without arguments and dispatched it, and it took `true` "
+                "as the revision for revision 1, so such a command ran on a matter at revision "
+                "1.",
+                "Each is now answered 400 `pilot_error`.",
+                "A command without arguments may leave `args` out or send `null`, as before, "
+                "and the row says so.",
+            ),
+        )
+
+    def test_the_changelog_says_what_an_event_that_names_no_comment_does(self) -> None:
+        # The entry on top of the fixes: a payload whose `comment_id` is no text stops no
+        # request. supervised-agent/tests/test_pilot_stored_rows.py pins the behaviour.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+        entry = fixed.strip().splitlines()[0]
+        self.assertEqual(
+            entry,
+            "- Pilot: an event payload that holds a list or an object under `comment_id` no "
+            "longer stops a request. "
+            'Since the entry "Pilot: a comment belongs to its matter" the export gate asks the '
+            "events of a matter which comments were written, to recognise a comment the store "
+            "lost. "
+            "It counted what each `comment_added` and `change_decided` payload held under "
+            "`comment_id`. "
+            "A list or an object there, in a store edited by hand, raised a TypeError that "
+            "nothing caught: on every reviewer's view of the matter in every state; on its "
+            "requester's view and on that requester's whole matter list while the matter was "
+            "approved or ready for delivery; and on the package route while it was ready for "
+            "delivery. "
+            'That contradicted the entry "Pilot: every stored row the pilot reads answers a '
+            'worded error when it cannot be read", whose test requires that no request raises, '
+            'and the entry "Pilot: a requester\'s matter list keeps the matters it can read". '
+            "An event now names a comment only where its `comment_id` is text, as the "
+            "application writes it. "
+            "A payload that holds anything else there names no comment and stops no request. "
+            "It stays what it was before the gate read it: a payload that no longer matches, "
+            "which the chain check reports to the reviewers. "
+            "Every view and the requester's list answer, the gate fails on the chain, and the "
+            "package of a matter that is ready for delivery is refused (403 "
+            "`permission_denied`). "
+            "The table-driven test of `supervised-agent/tests/test_pilot_stored_rows.py` "
+            "damaged `version` alone in an event payload, a field no request reads, so it "
+            "passed. "
+            "It now damages `comment_id` with it, and a second test puts a list, an object, a "
+            "number and an empty list under `comment_id` of one event each and asks the list, "
+            "the views, the package route and `pilot verify`.",
+        )
 
     def test_the_index_lists_every_record_and_no_other(self) -> None:
         adr = ROOT / "docs" / "adr"

@@ -558,13 +558,18 @@ def test_a_matter_whose_id_is_no_folder_name_gets_no_export_outside_the_export_r
     assert _manifests(service, "..", "internal_review") == []
 
 
-@pytest.mark.parametrize("matter", ["PM-A/B", ".", "PM-A/../.."])
+@pytest.mark.parametrize(
+    "matter",
+    ["PM-A/B", ".", "PM-A/../..", "PM-A/", "./PM-A", "PM-A/.", "PM-A//", "x/../PM-A"],
+)
 def test_a_matter_whose_id_is_no_single_folder_name_gets_no_export_at_all(
     tmp_path, matter: str
 ) -> None:
     # No route of the API reaches a matter with a slash in its id, so these are run on the
     # service. A manifest names its folder by the last three parts of the path. For an id
-    # with a slash that is not where the files would be, so nothing is written.
+    # with a slash that is not where the files would be, so nothing is written. The last
+    # five ids lead to the folder of matter PM-A. They are refused as text: the path each
+    # resolves to is a folder directly under the export root.
     service = make_service(tmp_path)
     script = scenario("routine")
     service.create_matter(

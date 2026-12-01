@@ -624,9 +624,13 @@ class PilotService:
         that it does not. A matter whose id is no single folder name (``..``, or an id
         with a slash) has no such folder, so nothing is written or opened for it: a
         manifest names its folder by the last three parts of the path, which for such an
-        id is not where the files are.
+        id is not where the files are, or is the folder of another matter. The id is
+        asked as text, before any path is resolved: ``PM-A/``, ``./PM-A`` and
+        ``x/../PM-A`` all resolve to the folder of matter ``PM-A``.
         """
 
+        if matter_id in {".", ".."} or Path(matter_id).name != matter_id:
+            return None
         try:
             root = self.export_root.resolve()
             own, path = (root / matter_id).resolve(), (root / folder).resolve()
@@ -790,16 +794,22 @@ class PilotService:
         only to a matter whose earlier comment was not in its rows when the later one was
         written, and the earlier one is the one that is gone. Reads only; empty for a
         store that was never damaged.
+
+        An event names a comment only where its ``comment_id`` is text, as the
+        application writes it. A payload that holds anything else there, a list or an
+        object in an edited store, names none and stops no request: it is a payload that
+        no longer matches, which the chain check reports to the reviewers.
         """
 
         held = {
             c.comment_id for c in self._comments(connection, matter_id) if c.matter_id == matter_id
         }
-        written = Counter(
+        ids = (
             event["payload"].get("comment_id")
             for event in self._event_rows(connection, matter_id)[1]
             if event["event_type"] in {"comment_added", "change_decided"}
         )
+        written = Counter(comment_id for comment_id in ids if isinstance(comment_id, str))
         if versions is None:
             versions = [
                 self._version_body(row)
@@ -813,7 +823,7 @@ class PilotService:
             for version in versions
             for problem in version.coverage_problems
         }
-        return sorted(c for c in named if isinstance(c, str) and (c not in held or written[c] > 1))
+        return sorted(c for c in named if c not in held or written[c] > 1)
 
     @staticmethod
     def _save_change(
