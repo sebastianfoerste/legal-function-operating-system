@@ -421,7 +421,10 @@ alone: 415 `unsupported_media_type` unless the content type is `application/json
 `invalid_content_length`, 413 `payload_too_large` for a body above 1 MiB, and 400
 `invalid_json` for a body that is not a JSON object.
 
-Scripted fixture timestamps cannot be set through this API.
+`effort_minutes` is recorded with the event of a command, and with the event of a matter
+that is opened, where it is an integer from 0 to 1440. Any other value is left out and the
+request is served without it, `true` and `false` among them, which are not integers here
+either. Scripted fixture timestamps cannot be set through this API.
 
 ## `document.change-set.v2`
 

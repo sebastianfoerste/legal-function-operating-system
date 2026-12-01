@@ -384,6 +384,15 @@ class ChangelogPointersTest(unittest.TestCase):
                 )
 
 
+def _fixed_entries(opening: str) -> list[str]:
+    """The unreleased entries under Fixed that begin with ``opening``, in their order."""
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+    return [line for line in fixed.strip().splitlines() if line.startswith(opening)]
+
+
 FOLLOW_UPS = "Follow-ups after the owner decisions (2026-11-19)"
 OWNER_CHOICES = "Owner choices after the plan was finished (2026-11-20)"
 
@@ -2154,14 +2163,12 @@ class ApprovalRecordTest(unittest.TestCase):
         )
 
     def test_the_changelog_says_when_an_ended_delivery_names_no_cause(self) -> None:
-        # The entry on top of the fixes, in full: where a delivery ended and nothing has to
-        # have changed in the matter, nobody is told that it changed.
+        # The entry in full: where a delivery ended and nothing has to have changed in the
+        # matter, nobody is told that it changed. It is found by its opening words, because
+        # entries built later stand on top of it.
         # supervised-agent/tests/test_pilot_package_standing.py and test_pilot_comment_keys.py
         # pin the behaviour.
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
-        entry = fixed.strip().splitlines()[0]
+        [entry] = _fixed_entries("- Pilot: where a delivery ended and nothing has to have ")
         self.assertEqual(
             entry,
             "- Pilot: where a delivery ended and nothing has to have changed in the matter, "
@@ -2213,13 +2220,12 @@ class ApprovalRecordTest(unittest.TestCase):
         )
 
     def test_the_changelog_says_what_an_event_that_names_no_comment_does(self) -> None:
-        # The second entry of the fixes, below the one that was built after it: a payload
-        # whose `comment_id` is no text stops no request.
+        # The entry directly below the one that was built after it: a payload whose
+        # `comment_id` is no text stops no request.
         # supervised-agent/tests/test_pilot_stored_rows.py pins the behaviour.
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
-        entry = fixed.strip().splitlines()[1]
+        fixed = _fixed_entries("- ")
+        [later] = _fixed_entries("- Pilot: where a delivery ended and nothing has to have ")
+        entry = fixed[fixed.index(later) + 1]
         self.assertEqual(
             entry,
             "- Pilot: an event payload that holds a list or an object under `comment_id` no "
@@ -2328,6 +2334,97 @@ class ApprovalRecordTest(unittest.TestCase):
             with self.subTest(name):
                 [entry] = [line for line in unreleased.splitlines() if line.startswith(name)]
                 self.assertEqual(entry.count(pointer), 1)
+
+
+# The entries of 2026-12-01 on what a second reading of the review fixes found, each in
+# full. supervised-agent/tests pin the behaviour: test_pilot_stored_rows.py the effort,
+# test_export_gate.py the gate's wording, and the three tests the last entry names.
+EFFORT_ENTRY = (
+    "- Pilot: "
+    "`true` or `false` as `effort_minutes` no longer breaks the event chain of a matter. "
+    "The pilot API records the minutes of effort a request declares with the event it writes, "
+    "for `POST /pilot/api/matters` and for a command, where they are an integer from 0 to 1440, "
+    "and leaves any other value out. "
+    "It took `true` and `false` for such integers, because Python counts them as 1 and 0. "
+    "The event was then hashed over the JSON value `true` or `false` while the store kept the "
+    "integer 1 or 0, and the chain check, which reads the stored row, failed at that event from "
+    "then on. "
+    "The request was answered 201 or 200, the chain of the matter failed verification with "
+    '"event_hash mismatch", the export gate failed on `audit_chain_verified` so that no export '
+    "could follow, and nothing repairs an event. "
+    'The entry "`supervised-agent/docs/API.md` lists the answer 400 `pilot_error`" closed this '
+    "for `expected_revision` and left it open for `effort_minutes` in the same body. "
+    "Both values are now left out like every other value that is no such integer: the request is "
+    "served, its event records no effort and the chain verifies. "
+    "The review room never sent either. "
+    "`supervised-agent/docs/API.md` says which values are recorded. "
+    "Test: "
+    "`supervised-agent/tests/test_pilot_stored_rows.py` opens a matter and sends a command with "
+    "`true`, `false`, a text, a fraction and a number on either side of the range, and reads the "
+    "stored events, the chain and the gate."
+)
+GATE_WITHOUT_A_HASH_ENTRY = (
+    "- Pilot: the export gate no longer says of a final approval without a reviewed state that "
+    "it was given under the earlier recipe. "
+    'Since the entry "Pilot: where a delivery ended and nothing has to have changed in the '
+    'matter" the gate has two wordings for a final approval that is not bound to the reviewed '
+    "state as it is. "
+    'It says that the approval "is bound to the reviewed state as it was computed until '
+    "2026-11-30, without the count of how often a comment was reopened; it has to be given "
+    'again" where the hash of the approval is the one the service gives it as the earlier '
+    "recipe's, and that it \"predates a later change decision or comment resolution\" in every "
+    "other case. "
+    "The gate compared the two hashes as they were. "
+    "The application writes a reviewed state with every final approval, so only a store edited "
+    "by hand holds one without, and the service never gives the gate an earlier hash for it. "
+    "The gate then compared nothing with nothing and said the first sentence of an approval that "
+    "is bound to no reviewed state at all. "
+    "It now says that sentence only where the service gave a hash, and such an approval reads "
+    '"predates a later change decision or comment resolution", as it did until 2026-11-30. '
+    "The approval did not count before and does not count now. "
+    "`supervised-agent/tests/test_export_gate.py` holds the case."
+)
+THREE_TESTS_ENTRY = (
+    "- Three tests of 2026-11-30 said more than they held, or held more than they said. "
+    'The test of the entry "Pilot: an event payload that holds a list or an object under '
+    '`comment_id` no longer stops a request" ran `pilot verify` on a store without the matter of '
+    "the first script. "
+    'There `verify` stops on "unknown matter PM-ROUTINE-001" before it reads a payload, so the '
+    "assertions on it could not fail for the payload. "
+    "The test now runs `verify` on a store that holds the three scripted matters, each at the "
+    "end of its script, and requires the report, no traceback and the event chain of the matter "
+    "as the failing check. "
+    "No test held from which event the sentence for a package of an older store is asked: the "
+    "test of a later reopening reopens the comment after the approval and after the package, so "
+    "it cannot tell the two events apart. "
+    "`supervised-agent/tests/test_pilot_package_standing.py` now holds a package that was "
+    "prepared after a comment had been reopened and resolved again since the approval, as a "
+    "store written before 2026-11-30 can hold it. "
+    'The room, the route and the requester are told "The package prepared earlier is no longer '
+    'approved as the matter stands now.", because nothing changed after the package was '
+    'prepared, and the gate says that the approval "predates a later change decision or comment '
+    'resolution", because a comment was reopened after it. '
+    "The runbook's paragraph on the rehearsal's check for lost comments was held as the end of "
+    "section 2, so a paragraph added after it failed the test although the held paragraph was "
+    "unchanged. "
+    "It is now held as one paragraph of that section, in full. "
+    "No behaviour changes with these three."
+)
+
+
+class SecondReadingTest(unittest.TestCase):
+    """The owner's "go, everything included" of 2026-12-01, item 1: the second reading."""
+
+    def test_the_changelog_says_what_the_second_reading_found(self) -> None:
+        fixed = _fixed_entries("- ")
+        for entry in (EFFORT_ENTRY, GATE_WITHOUT_A_HASH_ENTRY, THREE_TESTS_ENTRY):
+            with self.subTest(entry[:60]):
+                self.assertEqual(fixed.count(entry), 1)
+        # New entries go on top of their subsection: the three stand above the entry of
+        # 2026-11-30 that was the first one until then.
+        [earlier] = _fixed_entries("- Pilot: where a delivery ended and nothing has to have ")
+        for entry in (EFFORT_ENTRY, GATE_WITHOUT_A_HASH_ENTRY, THREE_TESTS_ENTRY):
+            self.assertLess(fixed.index(entry), fixed.index(earlier))
 
 
 if __name__ == "__main__":

@@ -2666,6 +2666,75 @@ def test_a_package_prepared_before_the_change_on_a_reopened_comment_is_no_longer
     assert _final_approval_in_the_gate(api, matter) == f"fail: {PREDATES}"
 
 
+def test_the_sentence_for_such_a_package_is_asked_from_the_package_and_not_the_approval(
+    tmp_path,
+) -> None:
+    # A store written before 2026-11-30 can hold a package that was prepared after a
+    # comment had been reopened and resolved again since the approval: putting the comment
+    # back brought the approval back then, and `prepare_delivery` passed. Whether a comment
+    # was reopened is asked after the event of the package for the package and after the
+    # event of the approval for the approval, and here the two answers differ. The test
+    # above reopens the comment after both events and cannot tell them apart.
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", "B42")
+    readers = READERS["specialist-revision"]
+    [earlier] = [c for c in _view(api, OWNER, matter)["comments"] if c["reopen_count"]]
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "reopen_comment",
+        comment_id=earlier["comment_id"],
+        reason="One more look at the Finance note before delivery.",
+    )
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "resolve_comment",
+        comment_id=earlier["comment_id"],
+        resolution="The Finance note for ninety days stands as filed.",
+        evidence_refs=["synthetic:finance-confirmation-note-90-days"],
+    )
+    # The package is prepared as the code of that time prepared it. Today's recipe counts
+    # the reopening and would refuse, so for the time of the command the approval is bound
+    # to the reviewed state as it is. Then the approval and the package are bound as such a
+    # store holds them. The events are the ones that store has, in its order.
+    allowed = {item["command"]: item for item in _view(api, OWNER, matter)["allowed"]}
+    [evidence] = allowed["prepare_delivery"]["evidence"]
+    assert (evidence["ok"], evidence["detail"]) == (
+        False,
+        f"required_reviewer_decisions: {PREDATES}",
+    )
+    with service.store.transaction() as connection:
+        connection.execute(
+            "UPDATE decisions SET review_hash = ? WHERE matter_id = ? AND kind = "
+            "'final_approval' AND invalidated_at IS NULL",
+            (_reviewed(api, matter), matter),
+        )
+    _do(api, OWNER, matter, "prepare_delivery")
+    _offered(api, matter, readers)
+    stored = _as_stored_before_the_change(service, matter)
+    assert event_types(service, matter)[-4:] == [
+        "approved",
+        "comment_reopened",
+        "comment_resolved",
+        "delivery_package_prepared",
+    ]
+    assert _stored_review_hashes(service, matter) == [stored] * 2
+    assert _reviewed(api, matter) != stored
+
+    # Nothing changed after the package was prepared: it is the last event of the matter.
+    # So the room, the route and the requester are not told that the matter changed.
+    assert state(service, matter) == "ready_for_delivery"
+    _refused(api, matter, readers, NOT_APPROVED_NOW)
+    assert _told(api, matter) == TOLD_ENDED_AS_IT_STANDS
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
+    # A comment was reopened and resolved after the approval, and the gate says so.
+    assert _final_approval_in_the_gate(api, matter) == f"fail: {PREDATES}"
+
+
 def test_a_package_accepted_before_the_change_stays_open(tmp_path) -> None:
     # A closed matter accepts no command, and its package is the one whose delivery was
     # accepted: the version and the content, not the reviewed state, are asked for it.

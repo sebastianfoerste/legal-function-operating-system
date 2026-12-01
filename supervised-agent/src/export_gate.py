@@ -175,9 +175,12 @@ def _check_decisions(stateful: StatefulContext) -> tuple[CheckStatus, str]:
                 f"not the current version {stateful.current_version}"
             )
         elif decision.binds_review_hash and decision.review_hash != stateful.current_review_hash:
+            # Only a hash the caller gave is compared: a decision without a reviewed
+            # state is not bound to the earlier recipe because the caller gave none.
+            earlier = stateful.earlier_review_hash
             problems.append(
                 f"{decision.requirement} {BOUND_BY_THE_EARLIER_RECIPE}"
-                if decision.review_hash == stateful.earlier_review_hash
+                if earlier is not None and decision.review_hash == earlier
                 else f"{decision.requirement} predates a later change decision or comment "
                 "resolution"
             )
