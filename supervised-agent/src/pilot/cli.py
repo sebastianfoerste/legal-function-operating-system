@@ -169,7 +169,10 @@ def _verify(
                 bound and delivery["version"] == matter["current_version"],
                 f"package v{delivery['version']}, current v{matter['current_version']}",
             )
-            folder = service.export_root / body["folder"]
+            # The folder the manifest names, which is a folder of the matter under the
+            # export root or the manifest could not have been read. Each package of one
+            # version has its own, so each manifest is compared with its own files.
+            folder = service._manifest_folder(matter_id, body)
             intact = all(
                 (folder / f["name"]).is_file()
                 and hashlib.sha256((folder / f["name"]).read_bytes()).hexdigest() == f["sha256"]

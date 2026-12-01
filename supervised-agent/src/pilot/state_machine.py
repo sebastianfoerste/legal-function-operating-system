@@ -29,6 +29,7 @@ EVIDENCE: dict[str, str] = {
     "assessment_current": "The assessment was made over the current matter version.",
     "sources_usable": "Every source reference passes the source boundary without a blocker or warning.",
     "pilot_scope_met": "The parent routing decision places the matter inside the pilot charter.",
+    "listed_documents_checked": "Every matter document the intake lists was checked against its recorded hash.",
     "decision_authority_agreed": "The recorded decision authority covers the approval tier the parent approval matrix requires.",
     "reviewers_available": "An onboarded, available matter owner, final approver and every required specialist are assigned, with duties separated.",
     "revision_reason_recorded": "The request names at least one open comment and gives a reason.",
@@ -82,6 +83,11 @@ TRANSITIONS: tuple[Transition, ...] = (
         _REVIEWERS,
         ("revision_reason_recorded",),
     ),
+    # A final approval is refused where no delivery package could follow it: under a pilot
+    # scope hold, which the export gate holds too, and over a listed matter document that
+    # was not checked, for which the approval would not allow export (the owner's decision
+    # of 2026-11-25; ADR 0010, note of 2026-11-30). The ways out are an amendment that
+    # removes the excluded input or the listed document, and a withdrawal.
     Transition(
         "review",
         "approved",
@@ -90,6 +96,8 @@ TRANSITIONS: tuple[Transition, ...] = (
         (
             "assessment_current",
             "sources_usable",
+            "pilot_scope_met",
+            "listed_documents_checked",
             "changes_decided",
             "no_open_blockers",
             "specialist_signoffs_current",

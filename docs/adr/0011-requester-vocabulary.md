@@ -205,10 +205,11 @@ with such a case, and every other state shows the stage Decision 5 lists.
   approval, in other words any change to the state of a comment. Another final approver
   was assigned in place of the one who approved. A pilot scope hold applied when the
   matter was approved: an amendment after triage can bring a matter under a charter
-  exclusion, and `approve` does not ask `pilot_scope_met`. A listed matter document is
-  unchecked: the pilot gives the assessment no folder to check it in, so the approval does
-  not allow export. In the first two the approval no longer counts. In the last two it
-  never allowed a package, and nothing changed after it.
+  exclusion, and until 2026-11-30 `approve` did not ask `pilot_scope_met` (corrected on
+  2026-11-30; the note of that day on the limit that is closed says what stood here). A
+  listed matter document is unchecked: the pilot gives the assessment no folder to check
+  it in, so the approval does not allow export. In the first two the approval no longer
+  counts. In the last two it never allowed a package, and nothing changed after it.
 - **Why the explanation names no cause.** "The approval no longer counts because the
   matter changed after it was given" would be true in the first two ways and false in the
   last two. The sentence that is shown is true in every case in which `prepare_delivery`
@@ -225,8 +226,10 @@ with such a case, and every other state shows the stage Decision 5 lists.
     not open from that state. A reviewer then requests a revision that names an open
     comment, the matter owner answers it and submits the revision, a reviewer resumes the
     review, the final approver approves and the matter owner prepares the package.
-  - Under a scope hold, or with an unchecked listed document, a review and a new approval
-    change nothing. `amend_matter` has to make a version without the excluded input or
+  - Under a scope hold, or with an unchecked listed document, a review changes nothing,
+    and since 2026-11-30 the new approval is refused (corrected on 2026-11-30; the note of
+    that day on the limit that is closed says what stood here). `amend_matter` has to make
+    a version without the excluded input or
     without the listed document, and the matter owner may run it as well as the
     requester. `resume_review`, `approve` and `prepare_delivery` follow. The only other
     way out is to withdraw the matter.
@@ -240,11 +243,13 @@ with such a case, and every other state shows the stage Decision 5 lists.
   `package_can_be_prepared` and does not work it out again. It reads that answer only for
   `approved`, as it reads `delivery_stands` only for `ready_for_delivery`. As soon as a
   package can be prepared again, the stage is `approved` again.
-- **A known limit, recorded and not closed.** A matter can be approved while a pilot scope
-  hold applies or a listed matter document is unchecked, and can then get no package
-  until it is amended or withdrawn. Whether `approve` should refuse such a matter is a
-  change to the state machine that the owner decides separately. This note changes only
-  what the requester is told.
+- **A known limit, recorded here and closed on 2026-11-30.** Until that day a matter could
+  be approved while a pilot scope hold applied or a listed matter document was unchecked,
+  and could then get no package until it was amended or withdrawn (corrected on
+  2026-11-30; the note of that day on the limit that is closed says what stood here).
+  Whether `approve` should refuse such a matter was a change to the state machine that the
+  owner decided separately, on 2026-11-25. This note changes only what the requester is
+  told.
 - **Unchanged.** The stored state, the state machine, the export gate,
   `legal-workflow-controls.v1` and every schema. A reviewer's view and matter list are
   unchanged, and their list shows the pilot state, `approved`.
@@ -331,6 +336,86 @@ and could hold an answer and a resolution written after the approval.
 - **Tests.** `supervised-agent/tests/test_pilot_package_standing.py` holds the requester's
   status, view and matter list in both orders, for an approved matter and for one that is
   ready for delivery, and the reopened question in both states.
+
+Note (2026-11-30): the limit that the note of 2026-11-24 recorded is closed, in both of
+its cases. The owner decided it on 2026-11-25, and the note of 2026-11-30 in
+[ADR 0010](0010-triage-verbs.md) records the rule. `approve` now asks `pilot_scope_met`
+and `listed_documents_checked`. A matter under a pilot scope hold, and a matter with a
+listed matter document that was not checked, is no longer approved, so it no longer
+becomes an `approved` matter that can get no package.
+
+- **Which part is closed.** Both cases of the limit: the scope hold and the unchecked
+  listed document. For the second it had to be known before the approval is given, and it
+  is: the assessment of the version holds a record of each listed document from the
+  moment the version is built.
+- **What the requester is shown.** Such a matter stays in `review` and is shown as
+  `in_review` with the ordinary explanation of that stage, "Reviewers are working on the
+  customer's draft.", until an amendment removes the excluded input or the listed document
+  and the matter is approved, or until it is withdrawn.
+- **Two of the four ways are left to an older store.** A store written before 2026-11-30
+  can hold a matter that was approved in one of the two cases. Nothing in it is rewritten.
+  The matter is shown as the note of 2026-11-24 says, `in_review` with that note's
+  explanation, `prepare_delivery` stays refused, and a revision request, an amendment or
+  a withdrawal moves it on. The other two ways, a change to a comment after the approval
+  and another final approver, happen as before.
+- **Corrected in place.** In the note of 2026-11-24, under "Four ways it happens", the
+  sentence on the scope hold ended: "and `approve` does not ask `pilot_scope_met`." Under
+  "Why `in_review`, and why the next step stands", the third item began: "Under a scope
+  hold, or with an unchecked listed document, a review and a new approval change
+  nothing." The item on the limit was headed "A known limit, recorded and not closed."
+  and said: "A matter can be approved while a pilot scope hold applies or a listed matter
+  document is unchecked, and can then get no package until it is amended or withdrawn.
+  Whether `approve` should refuse such a matter is a change to the state machine that the
+  owner decides separately."
+- **Unchanged.** The six stages, the two explanations, `requester_status`, the stored
+  state of every matter, the export gate, `legal-workflow-controls.v1` and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds what the
+  requester reads while the approval is refused, and
+  `supervised-agent/tests/test_pilot_package_standing.py` holds the requester's status,
+  view and matter list for the matter of an older store.
+
+Note (2026-11-30): where a delivery ended and nothing has to have changed in the matter,
+nobody is told that it changed. The note of 2026-11-23 gave a `ready_for_delivery` matter
+whose delivery ended one explanation, which says that the matter changed after the package
+was prepared. That is true of the causes that note names. Two changes built on 2026-11-30
+added two causes of which it need not be true, and a review on the same day found that
+the requester, the room and the package route were told of a change all the same.
+
+- **A package of a store written before 2026-11-30.** The reviewed state now counts how
+  often a comment was reopened ([ADR 0013](0013-approval-bound-to-the-reviewed-state.md)).
+  Such a store can hold a package for a matter in which a comment had been reopened before
+  the package was prepared. The package is bound to a hash without the count, so it is no
+  longer offered and its approval has to be given again, although nothing in the matter
+  has to have changed.
+- **A comment the store lost.** The export gate holds a matter whose records name a
+  comment that the store does not hold for it. Under the key the store had until
+  2026-11-30 the comment can have been lost before the package was prepared, and the
+  reviewed state is then the one the package was prepared on.
+- **What the requester is shown.** In both cases the stage is `in_review` (In review) and
+  the next step is "No action needed from you.", as the note of 2026-11-23 says. The
+  explanation names no cause: "The package prepared earlier is no longer approved as the
+  matter stands now. Legal has to work on the matter again before a package is ready for
+  you." The room and the package route give its first sentence as the reason.
+- **How the service tells.** `PilotService._why_the_delivery_ended` gives the reason in
+  one place, and `requester_status` receives the answer as `changed_after_package` and
+  does not work it out again. For a package of an older store it asks two things: the
+  recipe in use until 2026-11-30 gives the stored hash for the matter as it is, and no
+  comment was reopened after the package was prepared. Where one was, the requester is
+  told that the matter changed. For a lost comment it asks that the reviewed state is the
+  one the package was prepared on.
+- **Every other ended delivery reads as before**, with the explanation of the note of
+  2026-11-23, among them a comment written, resolved or reopened after the package was
+  prepared and another final approver.
+- **The approved matter.** An `approved` matter of such a store reads the explanation of
+  the note of 2026-11-24, which names no cause, as before.
+- **Unchanged.** Which approval counts and which package is offered, the six stages, the
+  stored state, the state machine, `legal-workflow-controls.v1` and every schema. Beside
+  the explanations of the stages there are now three: the two of the earlier notes and
+  this one.
+- **Tests.** `supervised-agent/tests/test_pilot_package_standing.py` holds the package of
+  an older store, with and without a later reopening, and
+  `supervised-agent/tests/test_pilot_comment_keys.py` holds the matter that lost a
+  comment. `tests/test_requester_vocabulary.py` holds the explanation.
 
 ## Alternatives rejected
 

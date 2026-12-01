@@ -41,7 +41,7 @@ from src.export_gate import (
     StatefulContext,
     evaluate_export_eligibility,
 )
-from src.legal_ops import apply_review_decision, assess_matter
+from src.legal_ops import apply_review_decision, assess_matter, unverified_documents
 from src.pilot import deliverable
 from src.pilot.models import (
     DELIVERABLE_SECTIONS,
@@ -107,6 +107,11 @@ PACKAGE_WITHDRAWN = (
 PACKAGE_CHANGED = (
     "The package prepared earlier is no longer approved: the matter changed after it was "
     "prepared."
+)
+# Said where the service cannot say that the matter changed after the package was prepared
+# (``PilotService._why_the_delivery_ended``). It names no cause.
+PACKAGE_NOT_APPROVED_NOW = (
+    "The package prepared earlier is no longer approved as the matter stands now."
 )
 PACKAGE_NOT_THE_ACCEPTED_ONE = (
     "The package stored for this matter cannot be opened: it is not the package whose "
@@ -277,20 +282,33 @@ def _reviewed_comment(comment: Comment) -> tuple[Any, ...]:
 
 
 def compute_review_hash(
-    content_hash: str, changes: list[StoredChange], comments: list[Comment]
+    content_hash: str,
+    changes: list[StoredChange],
+    comments: list[Comment],
+    *,
+    count_reopenings: bool = True,
 ) -> str:
     """The reviewed state a final approval and a delivery manifest are bound to.
 
     It covers the content hash of the version, the decision and final wording of every
     proposed change, and of every comment what ``_reviewed_comment`` gives. An answer to
     a comment is not part of it and ends nothing.
+
+    ``count_reopenings=False`` gives the hash of the recipe that was in use until
+    2026-11-30, which held of every comment its id, its state and its severity and no
+    count. Nothing is bound to it any more and nothing counts by it. It is computed only
+    to recognise an approval or a package of a store written before that day, so that
+    such a matter is not said to have changed (``PilotService._bound_by_the_earlier_recipe``).
     """
 
     payload = canonical(
         {
             "content_hash": content_hash,
             "changes": sorted((c.id, c.decision, c.final_text) for c in changes),
-            "comments": sorted(_reviewed_comment(c) for c in comments),
+            "comments": sorted(
+                _reviewed_comment(c) if count_reopenings else (c.comment_id, c.state, c.severity)
+                for c in comments
+            ),
         }
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -595,18 +613,112 @@ class PilotService:
             matter_id,
         )
 
-    @staticmethod
-    def _manifest_body(row: Mapping[str, Any] | sqlite3.Row) -> dict[str, Any]:
+    def _manifest_body(self, row: Mapping[str, Any] | sqlite3.Row) -> dict[str, Any]:
         """The body of a stored manifest, or an error that names the matter.
 
         The manifest of an internal review draft and that of a delivery package have the
-        same fields (``deliverable.MANIFEST_FIELDS``).
+        same fields (``deliverable.MANIFEST_FIELDS``). The folder it names is read with
+        them: a manifest whose folder is not a folder of its matter under the export root
+        cannot be read either (``_manifest_folder``), for every reader of the manifest.
         """
 
         what = f"a manifest of matter {row['matter_id']}"
-        return PilotService._stored_json(
+        body = self._stored_json(
             row["body"], what, "manifest", deliverable.MANIFEST_FIELDS, row["matter_id"]
         )
+        self._manifest_folder(row["matter_id"], body)
+        return body
+
+    def _export_folder(self, matter_id: str, folder: str) -> Path | None:
+        """``folder`` under the export root, if it is a folder of ``matter_id`` there.
+
+        The one place that joins the folder of an export to the export root. ``folder`` is
+        the path a manifest names, relative to the export root: the matter, the version and
+        the folder of the export (``<matter>/v<n>/delivery``). It is read from the store
+        when a package is opened or checked, and it is made here when an export is
+        written. Either way the joined path is resolved, so that ``..``, an absolute path
+        and a link are followed, and it has to lie inside the matter's own folder, which
+        is the folder by the matter's id directly under the export root. ``None`` says
+        that it does not. A matter whose id is no single folder name (``..``, or an id
+        with a slash) has no such folder, so nothing is written or opened for it: a
+        manifest names its folder by the last three parts of the path, which for such an
+        id is not where the files are, or is the folder of another matter. The id is
+        asked as text, before any path is resolved: ``PM-A/``, ``./PM-A`` and
+        ``x/../PM-A`` all resolve to the folder of matter ``PM-A``.
+        """
+
+        if matter_id in {".", ".."} or Path(matter_id).name != matter_id:
+            return None
+        try:
+            root = self.export_root.resolve()
+            own, path = (root / matter_id).resolve(), (root / folder).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None  # a link that leads nowhere, or text that is no path
+        return path if own.parent == root and path != own and path.is_relative_to(own) else None
+
+    def _manifest_folder(self, matter_id: str, body: Mapping[str, Any]) -> Path:
+        """The folder a stored manifest names, or the error of a manifest that cannot be read.
+
+        The stored text is not trusted. Until 2026-11-30 it was joined to the export root
+        as it was, so someone who edited the store could make the package route serve a
+        file from anywhere on the machine, or the package of another matter. A folder
+        that is not one of the matter's own under the export root is now a problem in the
+        field ``folder``, answered in the words of every other stored row that cannot be
+        read. The error names the matter and repeats nothing of the stored text, and no
+        file is opened.
+        """
+
+        path = self._export_folder(matter_id, body["folder"])
+        if path is None:
+            raise self._unreadable(
+                f"a manifest of matter {matter_id}",
+                "manifest",
+                [("folder", "not_a_folder_of_the_matter_in_the_export_folder")],
+                matter_id,
+            )
+        return path
+
+    # What the folder of an export is called. The first export of a kind for a version
+    # has the folder by this name; a later one for the same version has the name with its
+    # number after it (``delivery-2``).
+    _FOLDER_OF_KIND = {"internal_review": "internal-review", "delivery_package": "delivery"}
+
+    def _new_export_folder(self, ctx: _Ctx, kind: str) -> Path:
+        """The folder a new export of ``kind`` for the current version is written into.
+
+        A folder that a stored manifest names is never written again. The first export of
+        a kind for a version gets the folder it always had, ``<matter>/v<n>/delivery`` or
+        ``<matter>/v<n>/internal-review``, so a matter that is exported once per version
+        writes what it wrote before. A later export of that kind for the same version
+        gets a folder of its own beside it, numbered in the order of preparation:
+        ``delivery-2`` for the second package, ``delivery-3`` for the third. Until
+        2026-11-30 it wrote into the folder of the first, in place of its files, and the
+        first manifest stayed in the store with the hashes of files that were gone.
+
+        The number is one more than the stored manifests of that kind for the version. A
+        store written before 2026-11-30 can hold two manifests that name one folder, so
+        the folder is also compared with what every stored manifest of the matter names,
+        and the next free number is taken. A stored manifest that cannot be read
+        therefore stops the export before anything is written.
+        """
+
+        rows = ctx.connection.execute(
+            "SELECT * FROM deliverable_manifests WHERE matter_id = ? ORDER BY manifest_id",
+            (ctx.matter_id,),
+        ).fetchall()
+        named = {self._manifest_folder(row["matter_id"], self._manifest_body(row)) for row in rows}
+        number = 1 + sum(row["kind"] == kind and row["version"] == ctx.version for row in rows)
+        base = f"{ctx.matter_id}/v{ctx.version}/{self._FOLDER_OF_KIND[kind]}"
+        while True:
+            folder = self._export_folder(ctx.matter_id, base if number == 1 else f"{base}-{number}")
+            if folder is None:
+                raise InvalidCommandError(
+                    f"no export is written for matter {ctx.matter_id}: the folder it would "
+                    "be written into is not a folder of the matter under the export root"
+                )
+            if folder not in named:
+                return folder
+            number += 1
 
     @staticmethod
     def _assigned(connection: sqlite3.Connection, matter_id: str) -> dict[str, list[str]]:
@@ -700,16 +812,22 @@ class PilotService:
         only to a matter whose earlier comment was not in its rows when the later one was
         written, and the earlier one is the one that is gone. Reads only; empty for a
         store that was never damaged.
+
+        An event names a comment only where its ``comment_id`` is text, as the
+        application writes it. A payload that holds anything else there, a list or an
+        object in an edited store, names none and stops no request: it is a payload that
+        no longer matches, which the chain check reports to the reviewers.
         """
 
         held = {
             c.comment_id for c in self._comments(connection, matter_id) if c.matter_id == matter_id
         }
-        written = Counter(
+        ids = (
             event["payload"].get("comment_id")
             for event in self._event_rows(connection, matter_id)[1]
             if event["event_type"] in {"comment_added", "change_decided"}
         )
+        written = Counter(comment_id for comment_id in ids if isinstance(comment_id, str))
         if versions is None:
             versions = [
                 self._version_body(row)
@@ -723,7 +841,7 @@ class PilotService:
             for version in versions
             for problem in version.coverage_problems
         }
-        return sorted(c for c in named if isinstance(c, str) and (c not in held or written[c] > 1))
+        return sorted(c for c in named if c not in held or written[c] > 1)
 
     @staticmethod
     def _save_change(
@@ -746,11 +864,12 @@ class PilotService:
         document_sha256 = hashlib.sha256(row["document_blob"]).hexdigest()
         return compute_content_hash(body.intake, body.playbook.content_hash(), document_sha256)
 
-    def _review_hash(self, ctx: _Ctx) -> str:
+    def _review_hash(self, ctx: _Ctx, *, count_reopenings: bool = True) -> str:
         return compute_review_hash(
             self._current_content_hash(ctx.body, ctx.version_row),
             self._changes(ctx.connection, ctx.matter_id, ctx.version),
             self._comments(ctx.connection, ctx.matter_id),
+            count_reopenings=count_reopenings,
         )
 
     # --------------------------------------------------------- access control
@@ -1024,8 +1143,40 @@ class PilotService:
         return (not unusable, "; ".join(unusable) or "all source references pass the boundary")
 
     def _ev_pilot_scope_met(self, ctx: _Ctx) -> tuple[bool, str]:
+        """The pilot scope hold. ``complete_triage`` asks it, and ``approve`` since 2026-11-30.
+
+        The exclusions are the ones stored with the version when it was built, which the
+        export gate holds a package on as well (``_eligibility``). An amendment after
+        triage can bring a matter under one. Such a matter is not approved: no package
+        could be prepared from the approval until the matter is amended again.
+        """
+
         exclusions = ctx.body.scope_exclusions
         return (not exclusions, "; ".join(exclusions) or "inside the pilot charter")
+
+    def _ev_listed_documents_checked(self, ctx: _Ctx) -> tuple[bool, str]:
+        """Whether a final approval of this version would allow export, as far as the
+        documents the intake lists decide it. ``approve`` asks it.
+
+        The assessment of the version holds the answer since the version was built: a
+        record for each listed document, with the result of its check. The pilot gives the
+        assessment no folder to check a listed document in, so each record reads
+        ``not_checked``. The review decision that ``approve`` applies does not allow
+        export over such a record (``unverified_documents``, the rule the decision itself
+        asks), and the export gate then fails its check of the assessment. The gate is not
+        asked here. Until 2026-11-30 such a matter was approved and could get no package.
+        """
+
+        unverified = unverified_documents(ctx.body.assessment)
+        if not unverified:
+            return True, "no listed matter document is unchecked"
+        named = ", ".join(f"{record.document_id} ({record.status})" for record in unverified)
+        return (
+            False,
+            f"{named}: a final approval would allow no delivery package over a listed matter "
+            "document that was not verified against its recorded hash; amend the matter so "
+            "that it lists no such document, or withdraw it",
+        )
 
     def _ev_decision_authority_agreed(self, ctx: _Ctx) -> tuple[bool, str]:
         held, required = ctx.body.intake.decision_authority, ctx.body.required_final_tier
@@ -1287,6 +1438,22 @@ class PilotService:
             if s.status == "warning"
         ]
         current_hash = self._current_content_hash(body, row)
+        reviewed = compute_review_hash(current_hash, changes, comments)
+        required = self._required_decisions(ctx)
+        # Given to the gate only for a final approval that is not bound to the reviewed
+        # state as it is and was given under the earlier recipe, so that the gate does not
+        # say of it that it predates a later change. An approval that counts asks nothing.
+        earlier = next(
+            (
+                decision.review_hash
+                for decision in required
+                if decision.binds_review_hash
+                and decision.actor_id is not None
+                and decision.review_hash != reviewed
+                and self._bound_by_the_earlier_recipe(ctx, decision.review_hash, "approved")
+            ),
+            None,
+        )
         context = ExportContext(
             kind=kind,
             assessment=body.assessment,
@@ -1301,9 +1468,10 @@ class PilotService:
                 current_content_hash=current_hash,
                 assessment_version=body.version,
                 assessment_content_hash=body.assessed_content_hash,
-                current_review_hash=compute_review_hash(current_hash, changes, comments),
+                current_review_hash=reviewed,
+                earlier_review_hash=earlier,
                 open_blocking_items=open_items,
-                required_decisions=self._required_decisions(ctx),
+                required_decisions=required,
                 matter_chain=self.store.verify_chain(ctx.connection, ctx.matter_id),
             ),
         )
@@ -2393,7 +2561,7 @@ class PilotService:
             started = time.perf_counter()
             manifest = deliverable.write_internal_review_export(
                 self._package_data(ctx, eligibility),
-                self.export_root / ctx.matter_id / f"v{ctx.version}" / "internal-review",
+                self._new_export_folder(ctx, "internal_review"),
             )
             self._store_manifest(ctx, "internal_review", manifest)
             self._event(
@@ -2417,7 +2585,7 @@ class PilotService:
             started = time.perf_counter()
             manifest = deliverable.write_delivery_package(
                 self._package_data(ctx, eligibility),
-                self.export_root / ctx.matter_id / f"v{ctx.version}" / "delivery",
+                self._new_export_folder(ctx, "delivery_package"),
             )
             self._store_manifest(ctx, "delivery_package", manifest)
             self._event(
@@ -2556,7 +2724,7 @@ class PilotService:
         state, outcome = ctx.matter["state"], ctx.matter["closed_outcome"]
         if state == "ready_for_delivery":
             standing, _ = self._ev_delivery_manifest_current(ctx)
-            return (latest, None) if standing else (None, PACKAGE_CHANGED)
+            return (latest, None) if standing else (None, self._why_the_delivery_ended(ctx, latest))
         if state == "closed" and outcome == "delivered_locally_and_accepted":
             # A closed matter accepts no command, so the latest manifest is the one the
             # acceptance was checked against. The acceptance is recorded on a version and
@@ -2575,6 +2743,67 @@ class PilotService:
         if outcome == "withdrawn_without_delivery":
             return None, PACKAGE_WITHDRAWN
         return None, PACKAGE_CHANGED
+
+    def _why_the_delivery_ended(self, ctx: _Ctx, manifest: sqlite3.Row) -> str:
+        """The sentence for a matter that stays ready for delivery after its delivery ended.
+
+        ``PACKAGE_CHANGED`` names a cause: the matter changed after the package was
+        prepared. It is said where that is so, or where it was always said: a reviewed
+        state that is not the one the package was prepared on, another final approver, or
+        evidence that fails for another reason. A matter that got a new version is no
+        longer ready for delivery and is not asked here. In two cases the matter can be
+        exactly as it was when the package was prepared, and the sentence that names no
+        cause is said instead (``PACKAGE_NOT_APPROVED_NOW``):
+
+        - The package is bound to the reviewed state as it was computed until
+          2026-11-30, without the count of how often a comment was reopened, and by that
+          recipe the reviewed state is the one the package was prepared on. Only a store
+          written before that day holds such a package, for a matter in which a comment
+          had been reopened before the package was prepared. Its approval has to be given
+          again (ADR 0013), although nothing in the matter has to have changed.
+        - The reviewed state is the one the package was prepared on, and the export gate
+          holds the matter because its records name a comment that the store does not
+          hold for it (``_comments_not_in_store``). Under the key the store had until
+          2026-11-30 the comment can have been lost before the package was prepared.
+        """
+
+        if manifest["review_hash"] != self._review_hash(ctx):
+            earlier = self._bound_by_the_earlier_recipe(
+                ctx, manifest["review_hash"], "delivery_package_prepared"
+            )
+            return PACKAGE_NOT_APPROVED_NOW if earlier else PACKAGE_CHANGED
+        lost = self._comments_not_in_store(ctx.connection, ctx.matter_id, [ctx.body])
+        return PACKAGE_NOT_APPROVED_NOW if lost else PACKAGE_CHANGED
+
+    def _bound_by_the_earlier_recipe(self, ctx: _Ctx, stored: str | None, event_type: str) -> bool:
+        """Whether ``stored`` is a reviewed state of the recipe in use until 2026-11-30.
+
+        ``stored`` is the hash the standing final approval or the latest delivery manifest
+        is bound to, and it is not the reviewed state as it is now. The answer is yes
+        where two things hold. The earlier recipe gives ``stored`` for the matter as it
+        is, so every comment is in the state it had. And no comment was reopened after
+        the event that recorded the binding, the latest event of ``event_type``: an
+        approval that is not invalidated is the latest one, because every way back to a
+        state in which ``approve`` is open invalidates the approvals before it. The
+        second is needed because the two recipes give one hash while no comment was ever
+        reopened. A hash of today's recipe, bound while no count was above zero, also
+        equals the earlier recipe's once a comment was resolved and reopened afterwards,
+        and that matter did change. With both, the comments are as they were at the
+        binding, so the only reason left for the difference is the recipe. Where the
+        event is not found, the answer is no. Reads only.
+        """
+
+        if stored != self._review_hash(ctx, count_reopenings=False):
+            return False
+        # The types of the matter's events, the latest first.
+        later = [
+            row["event_type"]
+            for row in ctx.connection.execute(
+                "SELECT event_type FROM events WHERE matter_id = ? ORDER BY seq DESC",
+                (ctx.matter_id,),
+            )
+        ]
+        return event_type in later and "comment_reopened" not in later[: later.index(event_type)]
 
     def _obligations(
         self, ctx: _Ctx, changes: list[StoredChange], names: dict[str, str]
@@ -2806,8 +3035,8 @@ class PilotService:
                 if actor.role == "business_requester":
                     try:
                         ctx = self._context(connection, actor_id, row["matter_id"], Stamp())
-                        comments, _, standing, _ = self._read_for_view(ctx)
-                        status = self._requester_status(ctx, standing, comments)
+                        comments, _, standing, reason = self._read_for_view(ctx)
+                        status = self._requester_status(ctx, standing, comments, reason)
                         entry["requester_status_label"] = status["label"]
                     except (UnreadableRowError, MissingVersionError) as error:
                         if error.matter_id != row["matter_id"]:
@@ -2847,15 +3076,19 @@ class PilotService:
         return comments, manifests, standing, reason
 
     def _requester_status(
-        self, ctx: _Ctx, standing: sqlite3.Row | None, comments: list[Comment]
+        self,
+        ctx: _Ctx,
+        standing: sqlite3.Row | None,
+        comments: list[Comment],
+        reason: str | None,
     ) -> dict[str, Any]:
         """What the requester is told about the matter: stage, explanation and next step.
 
         The one place that puts together the facts ``requester_status`` needs. The matter
         view and the matter list both ask here, so the label in the list is the label of
-        the status in the view. ``standing`` is the caller's answer from
+        the status in the view. ``standing`` and ``reason`` are the caller's answer from
         ``_standing_package`` and ``comments`` are the matter's comments as the caller
-        read them; neither is worked out again. Reads only.
+        read them; none is worked out again. Reads only.
 
         Whether a package can be prepared now is decided here, once, and by asking: the
         transition ``prepare_delivery`` as the state machine lists it from the matter's
@@ -2881,6 +3114,9 @@ class PilotService:
             # The same answer as "package" in the matter view, so the status cannot tell
             # the requester to accept a delivery that the room no longer offers.
             delivery_stands=standing is not None,
+            # The explanation of a delivery that ended names the cause the room names, and
+            # none where the room names none.
+            changed_after_package=reason != PACKAGE_NOT_APPROVED_NOW,
             package_can_be_prepared=prepare is not None
             and all(item["ok"] for item in self._evidence(ctx, prepare.evidence)),
         )
@@ -2913,7 +3149,7 @@ class PilotService:
                     for m in manifests
                     if standing is not None and m["manifest_id"] == standing["manifest_id"]
                 ]
-                base["requester_status"] = self._requester_status(ctx, standing, comments)
+                base["requester_status"] = self._requester_status(ctx, standing, comments, reason)
                 base["view"] = "requester_summary"
                 return base
             changes = self._changes(connection, matter_id, ctx.version)
@@ -3170,6 +3406,12 @@ class PilotService:
     def package_file(self, actor_id: str, matter_id: str) -> Path:
         """The customer package of a delivery that stands. Refused in every other case.
 
+        The file is opened from the folder the manifest of that delivery names, which
+        for a second package of one version is a folder of its own (``_new_export_folder``).
+        A folder that is not one of the matter's own under the export root is refused
+        with the error of a manifest that cannot be read, and no file is opened
+        (``_manifest_folder``).
+
         A delivery that stands but whose file is gone from the export folder is a fault in
         the store. It is answered as not found, with the file named, so the reader learns
         what is missing.
@@ -3182,8 +3424,9 @@ class PilotService:
             standing, reason = self._standing_package(ctx)
             if standing is None:
                 raise PermissionDeniedError(reason or NO_PACKAGE)
-            folder = self._manifest_body(standing)["folder"]
-            path = self.export_root / folder / "customer-package.html"
+            body = self._manifest_body(standing)
+            folder = body["folder"]
+            path = self._manifest_folder(ctx.matter_id, body) / "customer-package.html"
             if not path.is_file():
                 raise NotFoundError(
                     "the package file of this delivery is missing from the export folder: "

@@ -191,6 +191,52 @@ Confirmed: 2026-11-20, the owner confirmed the three revisable defaults. A snooz
 as legal's first response, a snooze lasts at most 30 days, and a duplicate needs a reason.
 Nothing in the code changed.
 
+Note (2026-11-30): a final approval is refused where no delivery package could follow it.
+The owner decided it on 2026-11-25. The pilot scope hold of this record was asked in one
+place, `complete_triage`. An amendment after triage can bring a matter under a charter
+exclusion all the same: a routing input changes (a request for uncapped liability, a
+value band above EUR 1m, a transfer of personal data outside the EEA), and the new version
+is outside the charter. Such a matter was reviewed and approved, because `approve` did not
+ask `pilot_scope_met`. The export gate holds a package on the exclusion, so
+`prepare_delivery` was then refused until the matter was amended again or withdrawn.
+
+- **The rule.** `approve` asks `pilot_scope_met` too. A matter under a scope hold is not
+  approved. The approver reads the hold as the failing evidence, in the evidence the room
+  lists for `approve` and in the answer to the command (409 `transition_blocked`).
+- **A listed matter document.** The second case of the same limit. The pilot gives the
+  assessment no folder to check a listed matter document in, so the record of such a
+  document reads `not_checked`, and a final approval over it does not allow export. The
+  assessment of the version holds that record from the moment the version is built, so
+  the fact is known before the approval is given. `approve` asks it as
+  `listed_documents_checked`. It reads the records through the one rule the review
+  decision itself applies (`unverified_documents` in `supervised-agent/src/legal_ops.py`)
+  and does not ask the export gate.
+- **The ways out are the ones that existed.** `amend_matter` makes a version without the
+  excluded input or the listed document, and the matter owner may run it as well as the
+  requester. The other way out is a withdrawal.
+- **Nothing else in the state machine changes.** No state and no transition is added, and
+  `complete_triage` asks what it asked. Change decisions, specialist sign-offs, comments,
+  `request_revision` and `resume_review` stay open on such a matter.
+- **The shared contract is unchanged.** A matter under a scope hold is reported `blocked`
+  in `legal-workflow-controls.v1` until a new version removes the exclusion or the matter
+  is withdrawn (Decision 9). No schema changes and no value is added.
+- **A matter inside the scope is approved as before.** `approve` writes the same rows for
+  it. The three scenario scripts keep their steps, and the dated rehearsal of 2026-10-06
+  keeps its files.
+- **A store written before 2026-11-30** can hold a matter that was approved in one of the
+  two cases. It stays `approved`. Its requester reads "In review"
+  ([ADR 0011](0011-requester-vocabulary.md), note of 2026-11-24), `prepare_delivery`
+  stays refused, and a revision request, an amendment or a withdrawal moves it on. After
+  a revision request the approval is not given again while the hold or the document is
+  there.
+- **What `approve` still does not ask.** The export gate. A matter whose records name a
+  comment that the store lost can therefore still be approved, and gets no package
+  (runbook, section 9).
+- **Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds the refusal for
+  each exclusion and for the listed document, the amendment that removes each, a matter
+  inside the scope, and the transition table. The matter of an older store is in
+  `supervised-agent/tests/test_pilot_package_standing.py`.
+
 ## Alternatives rejected
 
 - **Three new states, including `snoozed`, with a scheduler** that moves the matter back

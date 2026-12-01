@@ -49,6 +49,7 @@ from tests.pilot_support import (
     OWNER,
     REQUESTER,
     SPECIALIST,
+    approving_as_until_2026_11_30,
     change_id,
     event_types,
     make_service,
@@ -68,6 +69,8 @@ CHANGED = (
     "The package prepared earlier is no longer approved: the matter changed after it was "
     "prepared."
 )
+# Said where nothing has to have changed in the matter after the package was prepared.
+NOT_APPROVED_NOW = "The package prepared earlier is no longer approved as the matter stands now."
 NOT_THE_ACCEPTED_ONE = (
     "The package stored for this matter cannot be opened: it is not the package whose "
     "delivery was accepted."
@@ -101,12 +104,15 @@ def _stored_page(service: PilotService, matter: str) -> str:
 
     with service.store.reading() as connection:
         row = connection.execute(
-            "SELECT version FROM deliverable_manifests WHERE matter_id = ? AND kind = "
+            "SELECT version, body FROM deliverable_manifests WHERE matter_id = ? AND kind = "
             "'delivery_package' ORDER BY manifest_id DESC LIMIT 1",
             (matter,),
         ).fetchone()
-    folder = service.export_root / matter / f"v{row['version']}" / "delivery"
-    return (folder / "customer-package.html").read_text(encoding="utf-8")
+    # The folder the manifest names. The first package of a version has `delivery`, and a
+    # later one for the same version a folder of its own beside it (`delivery-2`).
+    named = json.loads(row["body"])["folder"]
+    assert named.startswith(f"{matter}/v{row['version']}/delivery"), named
+    return (service.export_root / named / "customer-package.html").read_text(encoding="utf-8")
 
 
 def _stored_manifests(service: PilotService, matter: str) -> list[dict[str, Any]]:
@@ -495,6 +501,28 @@ ENDED = (
     "it was prepared. Legal has to review the matter again before a package is ready for you."
 )
 TOLD_ENDED = ("in_review", "In review", ENDED, "No action needed from you.", False)
+# The same stage and next step where the delivery ended and no change to the matter is
+# named: the first sentence is the room's, and no cause follows it.
+ENDED_AS_IT_STANDS = (
+    f"{NOT_APPROVED_NOW} Legal has to work on the matter again before a package is ready for "
+    "you."
+)
+TOLD_ENDED_AS_IT_STANDS = (
+    "in_review",
+    "In review",
+    ENDED_AS_IT_STANDS,
+    "No action needed from you.",
+    False,
+)
+# What the export gate says of a final approval of the recipe in use until 2026-11-30, and
+# of one that a later change to a comment ended.
+BOUND_BY_THE_EARLIER_RECIPE = (
+    "is bound to the reviewed state as it was computed until 2026-11-30, without the count of "
+    "how often a comment was reopened; it has to be given again"
+)
+PREDATES_A_CHANGE = "predates a later change decision or comment resolution"
+BOUND_EARLIER = f"final_approval:General Counsel {BOUND_BY_THE_EARLIER_RECIPE}"
+PREDATES = f"final_approval:General Counsel {PREDATES_A_CHANGE}"
 
 
 def _told(api: PilotApi, matter: str) -> tuple[str, str, str, str, bool]:
@@ -1400,10 +1428,10 @@ def test_a_fault_that_is_not_one_matters_still_stops_the_requesters_list(
         (MissingVersionError(good, 9), (404, "not_found", f"matter {good} has no version 9")),
     ):
 
-        def raising(self, ctx, standing, comments, error=error):
+        def raising(self, ctx, standing, comments, reason, error=error):
             if ctx.matter_id == bad:
                 raise error
-            return status_of(self, ctx, standing, comments)
+            return status_of(self, ctx, standing, comments, reason)
 
         monkeypatch.setattr(PilotService, "_requester_status", raising)
         status, payload = _get(api, REQUESTER, "/pilot/api/matters")
@@ -1412,10 +1440,10 @@ def test_a_fault_that_is_not_one_matters_still_stops_the_requesters_list(
     # The same two kinds of error, naming the matter itself, are kept in its entry.
     for error in (UnreadableRowError("a row of this matter", bad), MissingVersionError(bad, 9)):
 
-        def raising(self, ctx, standing, comments, error=error):
+        def raising(self, ctx, standing, comments, reason, error=error):
             if ctx.matter_id == bad:
                 raise error
-            return status_of(self, ctx, standing, comments)
+            return status_of(self, ctx, standing, comments, reason)
 
         monkeypatch.setattr(PilotService, "_requester_status", raising)
         entries = _list(api, REQUESTER)
@@ -2051,8 +2079,10 @@ def _another_final_approver(tmp_path: Path) -> tuple[PilotApi, str, str]:
 
 
 def _a_scope_hold_when_the_matter_was_approved(tmp_path: Path) -> tuple[PilotApi, str, str]:
-    # After triage the requester changes a routing input, and the new version is outside the
-    # pilot charter. `approve` does not ask `pilot_scope_met`, so the matter is approved.
+    # A store written before 2026-11-30. After triage the requester changed a routing input,
+    # and the new version is outside the pilot charter. Until that day `approve` did not ask
+    # `pilot_scope_met`, so the matter was approved. Since then it is refused
+    # (test_pilot_approval_scope.py), and the approval is given here as it was asked then.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
     _do(
@@ -2065,11 +2095,14 @@ def _a_scope_hold_when_the_matter_was_approved(tmp_path: Path) -> tuple[PilotApi
     )
     _do(api, OWNER, matter, "resume_review")
     _do(api, OWNER, matter, "assign", role="final_approver", assignee_id=APPROVER_GC)
-    _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
+    with approving_as_until_2026_11_30():
+        _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
     return api, matter, APPROVER_GC
 
 
 def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
+    # A store written before 2026-11-30 as well: until that day `approve` did not ask whether
+    # a listed matter document was checked, and the approval it gave did not allow export.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
     _do(
@@ -2081,7 +2114,8 @@ def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
         matter_fields={"documents": [ORDER_FORM]},
     )
     _do(api, OWNER, matter, "resume_review")
-    _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
+    with approving_as_until_2026_11_30():
+        _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
     return api, matter, APPROVER_LEAD
 
 
@@ -2547,11 +2581,12 @@ def test_an_approval_given_before_the_change_on_a_reopened_comment_no_longer_cou
     earlier = _as_stored_before_the_change(service, matter)
     assert _reviewed(api, matter) != earlier
 
-    ended = (
-        "required_reviewer_decisions: final_approval:General Counsel predates a later change "
-        "decision or comment resolution"
+    # Nothing in the matter changed after the approval, so the gate does not say that the
+    # approval predates a later change. It says which reviewed state the approval is bound
+    # to. Until 2026-11-30 it read "predates a later change decision or comment resolution".
+    assert _why_no_package_can_be_prepared(api, matter) == (
+        f"required_reviewer_decisions: {BOUND_EARLIER}"
     )
-    assert _why_no_package_can_be_prepared(api, matter) == ended
     assert _told(api, matter) == TOLD_NO_PACKAGE
     assert _listed_and_told(api, matter) == ("approved", "In review")
 
@@ -2587,11 +2622,48 @@ def test_a_package_prepared_before_the_change_on_a_reopened_comment_is_no_longer
     _offered(api, matter, readers)
     _as_stored_before_the_change(service, matter)
 
+    # Nothing in the matter changed after the package was prepared: no step was taken. The
+    # room, the route and the requester are told that the package is no longer approved,
+    # and none of them that the matter changed. As first built on 2026-11-30 they all were:
+    # the reason read "the matter changed after it was prepared", and the explanation
+    # "because the matter changed after it was prepared".
     assert state(service, matter) == "ready_for_delivery"
-    _refused(api, matter, readers, CHANGED)
-    assert _told(api, matter) == TOLD_ENDED
+    _refused(api, matter, readers, NOT_APPROVED_NOW)
+    assert _told(api, matter) == TOLD_ENDED_AS_IT_STANDS
+    assert "changed" not in NOT_APPROVED_NOW + ENDED_AS_IT_STANDS
     assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
     _accept_is_refused(api, matter)
+    assert _final_approval_in_the_gate(api, matter) == f"fail: {BOUND_EARLIER}"
+
+    # A matter of such a store that did change is told so. The comment that was reopened
+    # before the approval is reopened and resolved once more. Every comment is in the state
+    # it had, so the earlier recipe still gives the stored hash, but a comment was reopened
+    # after the package was prepared, and that is what the room and the gate now name.
+    [earlier] = [c for c in _view(api, OWNER, matter)["comments"] if c["reopen_count"]]
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "reopen_comment",
+        comment_id=earlier["comment_id"],
+        reason="One more look at the Finance note before delivery.",
+    )
+    _refused(api, matter, readers, CHANGED)
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "resolve_comment",
+        comment_id=earlier["comment_id"],
+        resolution="The Finance note for ninety days stands as filed.",
+        evidence_refs=["synthetic:finance-confirmation-note-90-days"],
+    )
+    assert (
+        _stored_review_hashes(service, matter) == [_reviewed_until_2026_11_30(service, matter)] * 2
+    )
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _final_approval_in_the_gate(api, matter) == f"fail: {PREDATES}"
 
 
 def test_a_package_accepted_before_the_change_stays_open(tmp_path) -> None:
@@ -2607,8 +2679,7 @@ def test_a_package_accepted_before_the_change_stays_open(tmp_path) -> None:
     # A reviewer's view lists the reviewer decisions as failed as well. The state fails for
     # every closed matter, so the matter was not eligible before either.
     assert _failing_in_the_gate(api, matter) == [
-        "required_reviewer_decisions: final_approval:General Counsel predates a later change "
-        "decision or comment resolution",
+        f"required_reviewer_decisions: {BOUND_EARLIER}",
         closed,
     ]
 
@@ -2645,10 +2716,11 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
 
 
 @pytest.mark.parametrize(
-    ("case", "amendment"),
+    ("case", "evidence", "amendment"),
     [
         pytest.param(
             _a_scope_hold_when_the_matter_was_approved,
+            "pilot_scope_met: a request for uncapped liability is outside the pilot",
             {
                 "reason": "The customer dropped the request for uncapped liability.",
                 "routing_fields": {"uncapped_liability": False},
@@ -2657,6 +2729,10 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
         ),
         pytest.param(
             _an_unchecked_listed_document,
+            "listed_documents_checked: order_form (not_checked): a final approval would allow "
+            "no delivery package over a listed matter document that was not verified against "
+            "its recorded hash; amend the matter so that it lists no such document, or "
+            "withdraw it",
             {
                 "reason": "The order form is not part of this review.",
                 "matter_fields": {"documents": []},
@@ -2665,21 +2741,27 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
         ),
     ],
 )
-def test_an_approval_that_never_allowed_a_package_gets_one_only_after_an_amendment(
-    tmp_path, case, amendment: dict[str, Any]
+def test_a_matter_approved_before_the_change_where_no_package_could_follow_keeps_its_state(
+    tmp_path, case, evidence: str, amendment: dict[str, Any]
 ) -> None:
-    # The known limit, pinned as it is. `approve` accepted the matter, the approval is the
-    # one that counts, and nothing changed after it. Still no package can be prepared.
+    # A store written before 2026-11-30 can hold such a matter: `approve` accepted it, the
+    # approval is the one that counts, and nothing changed after it. The store keeps it as
+    # it is. Its requester reads "In review", and no package can be prepared.
     api, matter, approver = case(tmp_path)
+    assert state(api.service, matter) == "approved"
     assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _listed_and_told(api, matter) == ("approved", "In review")
     owner = _view(api, OWNER, matter)
     assert owner["matter"]["current_version"] == 2
     assert event_types(api.service, matter)[-1] == "approved"
     approvals = [d for d in owner["decisions"] if d["kind"] == "final_approval"]
     assert (approvals[-1]["version"], approvals[-1]["invalidated_at"]) == (2, None)
     assert owner["assessment"]["review_state"] == "approved"
+    _why_no_package_can_be_prepared(api, matter)
 
-    # A review and a new approval do not help: the hold, or the document, is still there.
+    # A revision request moves it on, as from every approved matter. The review does not
+    # help, and since 2026-11-30 the approval is not given a second time: `approve` names
+    # the hold, or the document, as the evidence that fails.
     _do(api, approver, matter, "comment", body=LATE_NOTE, **SECTION)
     late = _comment_id(api, matter, LATE_NOTE)
     _do(
@@ -2690,14 +2772,17 @@ def test_an_approval_that_never_allowed_a_package_gets_one_only_after_an_amendme
         comment_ids=[late],
         note="The matter has to be reviewed again before delivery.",
     )
+    assert state(api.service, matter) == "revision_requested"
     _do(api, OWNER, matter, "respond_comment", comment_id=late, body="Reviewed; no change.")
     _do(api, OWNER, matter, "submit_revision", note="Reviewed again; nothing changed.")
     _do(api, approver, matter, "resume_review")
     assert _told(api, matter) == TOLD_IN_REVIEW
-    _do(api, approver, matter, "approve", note=APPROVAL)
-    assert state(api.service, matter) == "approved"
-    assert _told(api, matter) == TOLD_NO_PACKAGE
-    assert _listed_and_told(api, matter) == ("approved", "In review")
+    status, answer = _post(api, approver, matter, "approve", note=APPROVAL)
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    assert answer["message"] == f"approve refused; missing evidence: {evidence}"
+    assert state(api.service, matter) == "review"
+    assert _told(api, matter) == TOLD_IN_REVIEW
+    assert _listed_and_told(api, matter) == ("review", "In review")
 
     # The way out is an amendment that makes a version without the hold or the document.
     # The matter owner can make it, so nobody has to wait for the requester.
@@ -2734,7 +2819,8 @@ def test_the_requester_may_amend_or_withdraw_such_a_matter_as_well(
     tmp_path, case, amendment: dict[str, Any]
 ) -> None:
     # Nothing is needed from the requester, and nothing is closed to them either: as in
-    # every open state they may amend the matter, and they or the matter owner may withdraw it.
+    # every open state they may amend the matter, and they or the matter owner may withdraw
+    # it. Each moves the matter of the older store on from `approved`.
     api, matter, _ = case(tmp_path / "amended")
     assert _told(api, matter) == TOLD_NO_PACKAGE
     _do(api, REQUESTER, matter, "amend_matter", reason="Changed by the requester.", **amendment)
@@ -3015,6 +3101,14 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
         f'"{TOLD_READY[1]}".',
         f'The explanation reads "{explanation}", the next step is "{action}" unless a question '
         'to the requester is open, and the room offers no "Accept delivery" button.',
+        # Where nothing has to have changed in the matter, no cause is named (2026-11-30).
+        "Where the delivery ended and nothing has to have changed in the matter, nobody is "
+        f'told that it changed: the room and the route say "{NOT_APPROVED_NOW}", and the '
+        f'explanation reads "{ENDED_AS_IT_STANDS}" There are two such cases: a package of a '
+        "store written before 2026-11-30 for a matter in which a comment had been reopened "
+        "before the package was prepared, and a matter that is held because the store lost "
+        "one of its comments while its reviewed state is still the one the package was "
+        "prepared on (section 9 has a row on each).",
         "The state itself does not change, and from there a reviewer requests a revision, "
         "because `approve` and `prepare_delivery` are not open from that state.",
         # The matter list and the delivery list.
@@ -3077,15 +3171,17 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
     stage, label, explanation, action, _ = TOLD_NO_PACKAGE
     assert (stage, label, TOLD_APPROVED[1]) == ("in_review", "In review", "Approved")
     for sentence in (
-        # The four ways.
+        # The two ways, and the two more that only a store written before 2026-11-30 holds.
         "A matter can be `approved` while `prepare_delivery` would be refused: a comment was "
         "written, resolved or reopened after the approval (any change to the state of a "
-        "comment), another final approver was assigned in place of the one who approved, a "
-        "pilot scope hold applied when the matter was approved, or a listed matter document is "
-        "unchecked.",
+        "comment), or another final approver was assigned in place of the one who approved.",
+        "A store written before 2026-11-30 can also hold a matter that was approved under a "
+        "pilot scope hold or with an unchecked listed matter document; since that day "
+        "`approve` refuses such a matter (section 4), and the store keeps the one it holds as "
+        "it is.",
         # The stage, the explanation and the next step.
-        f'Such a matter is shown to its requester as "{label}", not as "{TOLD_APPROVED[1]}", '
-        "in the status and in their matter list.",
+        f'In each of these cases the matter is shown to its requester as "{label}", not as '
+        f'"{TOLD_APPROVED[1]}", in the status and in their matter list.',
         f'The explanation reads "{explanation}", and the next step is "{action}" unless a '
         "question to the requester is open.",
         "The explanation names no cause, and no reviewer, check, hold reason or comment text "
@@ -3101,7 +3197,8 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
     ):
         assert sentence in section_7, sentence
 
-    # The troubleshooting row: one row, in full. It records the known limit as well.
+    # The troubleshooting row: one row, in full. The limit it recorded until 2026-11-30 is
+    # closed, and it says what a store written before that day can still hold.
     [row] = [line for line in runbook.splitlines() if line.startswith("| `prepare_delivery` ")]
     assert row == (
         '| `prepare_delivery` refused | Open "Export eligibility" in the review room; each '
@@ -3116,14 +3213,18 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
         "runs `request_revision` on an open comment, the matter owner answers it and runs "
         "`submit_revision`, and after `resume_review` and a new final approval "
         "`prepare_delivery` passes. Where no comment is open, a reviewer reopens one or writes "
-        "one first. Known limit: `approve` does not refuse a matter under a "
-        "pilot scope hold (`no_unresolved_blockers` names the hold) or with an unchecked listed "
-        "matter document (`assessment_approved` fails although the matter is approved), and a "
-        "review and a new approval do not help. Such a matter gets a package only after "
+        "one first. Since 2026-11-30 `approve` refuses a matter under a pilot scope hold or "
+        "with an unchecked listed matter document (the row above). A store written before "
+        "that day can hold a matter that was approved all the same: `no_unresolved_blockers` "
+        "then names the hold, or `assessment_approved` fails although the matter is approved. "
+        "A review does not help, because the new approval is refused. Such a matter gets a "
+        "package only after "
         "`amend_matter` makes a version without the excluded input or the listed document, "
         "which the matter owner or the requester may run, followed by `resume_review`, a new "
         "final approval and `prepare_delivery`. The only other way out is to withdraw it. |"
     )
+    # What the row said until 2026-11-30 is nowhere stated as in force.
+    assert "Known limit: `approve` does not refuse" not in runbook
 
 
 def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
@@ -3135,6 +3236,16 @@ def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
         "A withdrawal, a revision request, a new version, a comment written, resolved or "
         "reopened after the package was prepared (any change to the state of a comment) or "
         "another final approver assigned in place of the one who approved ends the delivery.",
+        "The route then answers 403 `permission_denied` with a sentence that says why, and the "
+        "stored manifest and its files are kept.",
+        # Where nothing has to have changed in the matter, the sentence names no cause.
+        "In two cases nothing has to have changed in the matter after the package was "
+        "prepared, and the sentence names no cause: a package of a store written before "
+        "2026-11-30 whose approval has to be given again, and a matter that is held because "
+        "the store lost one of its comments while its reviewed state is the one the package "
+        "was prepared on.",
+        f'It then reads "{NOT_APPROVED_NOW}", and the explanation in `requester_status` begins '
+        "with it.",
         'as `package`: `{"may_open": true, "reason": null}` while the package may be opened, '
         '`{"may_open": false, "reason": null}` when none was ever prepared, and `{"may_open": '
         'false, "reason": "<sentence>"}` when one was prepared and its delivery has ended.',
@@ -3205,6 +3316,16 @@ APPROVAL_OF_AN_OLDER_STORE = (
     "reopened (section 5).",
     "Such a matter that is `approved` gets no package from that approval, and one that is "
     "`ready_for_delivery` no longer offers its package.",
+    # What is said of it, and of a matter of such a store that did change.
+    "Nothing in such a matter has to have changed, and nobody is then told that it did.",
+    "For the one that is `ready_for_delivery` the room and the package route say "
+    f'"{NOT_APPROVED_NOW}", and its requester reads "In review" and an explanation that '
+    "begins with that sentence.",
+    f'"Export eligibility" says of the approval that it "{BOUND_BY_THE_EARLIER_RECIPE}".',
+    "Where a comment was reopened after the package was prepared, the room says that the "
+    "matter changed after it was prepared, and where one was reopened after the approval, "
+    f'"Export eligibility" says that the approval "{PREDATES_A_CHANGE}", as for every other '
+    "matter.",
     "The approval has to be given again: a reviewer runs `request_revision` on an open "
     "comment, the matter owner answers it and runs `submit_revision`, and `resume_review`, a "
     "new final approval and `prepare_delivery` follow.",
@@ -3254,12 +3375,22 @@ def test_the_runbook_says_that_a_change_to_a_comment_ends_an_approval_for_good()
         assert sentence in opened, sentence
         assert opened.find(sentence, place) >= place, sentence
         place = opened.find(sentence, place) + len(sentence)
-    assert opened.endswith(f"{APPROVAL_OF_AN_OLDER_STORE[-1]} |")
+    # This part of the row is held in full, up to the end of the row. It follows what the
+    # row says of the comments, which test_pilot_comment_keys.py holds from the start.
+    assert opened.endswith(
+        "store that was brought over. " + " ".join(APPROVAL_OF_AN_OLDER_STORE) + " |"
+    )
 
 
 def test_the_status_module_says_that_a_change_to_a_comment_is_final_for_the_approval() -> None:
     said = " ".join((requester_status.__doc__ or "").split())
     for sentence in (
+        # An ended delivery names a change only where the matter has to have changed.
+        "The explanation says that the matter changed after the package was prepared.",
+        "Where the delivery ended and nothing has to have changed in the matter, it names no "
+        "cause: a package of a store written before 2026-11-30 whose approval has to be given "
+        "again, and a matter that is held because the store lost one of its comments (ADR "
+        "0011, the note of 2026-11-30 on a delivery that ended without a change).",
         "In both cases a change to the state of a comment is final for the approval.",
         "Since 2026-11-30 a comment that is put back into the state it had, resolved again or "
         "reopened again, does not bring the approval or the delivery back, so the requester "

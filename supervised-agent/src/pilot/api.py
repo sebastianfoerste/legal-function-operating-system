@@ -174,10 +174,14 @@ class PilotApi:
     def _command(self, actor_id: str, matter_id: str, body: dict[str, Any]) -> dict[str, Any]:
         command = body.get("command")
         revision = body.get("expected_revision")
-        args = body.get("args") or {}
+        # A command without arguments may leave ``args`` out or send null. Anything else
+        # that is no object is refused, an empty list as well, and so is true or false
+        # as the revision, which Python would take for 1 or 0.
+        args = {} if body.get("args") is None else body["args"]
         if (
             not isinstance(command, str)
             or not isinstance(revision, int)
+            or isinstance(revision, bool)
             or not isinstance(args, dict)
         ):
             raise PilotError("a command needs: command, expected_revision (integer) and args")

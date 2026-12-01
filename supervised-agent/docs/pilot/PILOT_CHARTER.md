@@ -21,7 +21,7 @@ One workflow: a customer's marked-up draft of the supplier's SaaS master subscri
 
 ### Eligible matters
 
-A matter is eligible when all of the following hold. The software checks each condition at triage; the first four come from the parent operating system's rules.
+A matter is eligible when all of the following hold. The software checks each condition at triage; the first four come from the parent operating system's rules. Since 2026-11-30 it checks `pilot_scope_met` again at the final approval, because an amendment after triage can change the inputs that condition reads.
 
 | Condition | Checked by |
 | --- | --- |
