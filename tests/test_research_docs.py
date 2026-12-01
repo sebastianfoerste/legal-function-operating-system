@@ -2048,7 +2048,7 @@ class ApprovalRecordTest(unittest.TestCase):
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30"] * 3 + ["2026-12-01"],
+            ["2026-11-30"] * 3 + ["2026-12-01"] * 2,
         )
         before, note, later, last = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
@@ -2580,6 +2580,156 @@ class MatterIdRecordTest(unittest.TestCase):
             if line.startswith("- Pilot: a folder that a stored manifest names is never ")
         ]
         self.assertLess(entries.index(NEW_MATTER_ID_ENTRY), entries.index(earlier))
+
+
+# The second note of 2026-12-01 in ADR 0013, in full, and the two changelog entries it
+# belongs to. supervised-agent/tests/test_pilot_package_files.py pins the behaviour.
+COMMANDS_AND_LISTED_FILES_NOTE = (
+    "Note (2026-12-01): a command writes nothing where a stored row it relies on cannot be read, "
+    "and a file a manifest lists is one plain file name in the folder of the manifest.",
+    "The owner decided both on 2026-12-01.",
+    "The first note of 2026-11-30 reads the folder with the manifest and stops the two exports "
+    "before anything is written.",
+    "Two things were left.",
+    "A command was committed before its answer was read, so `accept_delivery` on a matter whose "
+    "stored delivery manifest could not be read recorded the acceptance and closed the matter, "
+    "and then answered 422.",
+    "And the rehearsal's integrity check joined the names a stored manifest lists to its folder "
+    "as they were stored, and it and the package route followed a link inside a package folder "
+    "to a file outside it.",
+    "**A command is answered before it is committed.** The answer to a command is the matter as "
+    "its actor sees it afterwards.",
+    "The service reads that view on the connection of the command, after its writes and before "
+    "they are committed.",
+    "A stored row the view cannot read stops the command with the error that names the row, and "
+    "nothing is written: no event, no decision, no revision and no change of state.",
+    "This holds for every command, a withdrawal and a revision request among them.",
+    "A row that the view of the actor does not read stops no command of that actor: a requester "
+    "withdraws a matter one of whose findings cannot be read.",
+    "**The acceptance asks the package as the route does.** `PilotService._standing_manifest` is "
+    "the one place that asks whether the package that is offered can be opened.",
+    "The route asks there before it opens the page and `accept_delivery` before it records the "
+    "acceptance, and both refuse in the same words.",
+    "**The files a manifest lists.** Each is listed by one plain file name in the folder of the "
+    "manifest, with its hash.",
+    "A list that holds anything else, such as a path, `..` or an entry that is no object, is a "
+    "problem in the field `files`, answered in the words of a stored row that cannot be read.",
+    "The route, the acceptance and the integrity check read the list so.",
+    "A view of the matter opens no file and passes the list on as it is stored.",
+    "**No link out of the folder.** A package page that is a link to a file outside the folder "
+    "of its manifest is answered by the route and the acceptance in the same words, and the "
+    "route serves nothing.",
+    "The integrity check follows no such link for any file a manifest lists, nor for the "
+    "reviewed document it reads.",
+    "A link to a file in the same folder stays inside it and is followed.",
+    "**The integrity check reports and does not stop.** For a manifest that lists such a name or "
+    'such a link, the check "package files match the stored manifest" fails and its detail names '
+    "the manifest by its number and its folder.",
+    "A reviewed document that is such a link fails the check on the tracked changes in the same "
+    "way, and so does one that is gone, where the check stopped with an error of the operating "
+    "system until this day.",
+    "A manifest that cannot be read as a whole still stops the check, as before.",
+    "**Unchanged.** What a healthy store answers and writes, the report of a rehearsal whose "
+    "packages are as they were written, the fields of a manifest, the views, when a delivery "
+    "stands, the answer 404 for a package page that is gone, the state machine and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_files.py` holds each damaged manifest "
+    "for the acceptance, six commands on a matter with a row their answer cannot read, the "
+    "command of an actor who reads no such row, each kind of listed name, a link out of the "
+    "folder and one that stays in it, and a package file that is gone.",
+)
+NOTHING_WRITTEN_ENTRY = (
+    "- Pilot: a command writes nothing where a stored row it relies on cannot be read. "
+    "The owner decided it on 2026-12-01. "
+    "Every command answers with the matter as its actor sees it afterwards, and the service read "
+    "that view after the command was committed. "
+    "On a matter one of whose stored rows the view cannot read, the command was therefore "
+    "recorded and the caller was then answered the error of that row, 422 `invalid_command` "
+    'since the entry "Pilot: every stored row the pilot reads answers a worded error when it '
+    'cannot be read". '
+    "`accept_delivery` on a matter whose stored delivery manifest could not be read recorded the "
+    "acceptance and closed the matter, and a withdrawal closed it in the same way. "
+    "The view is now read on the connection of the command, after its writes and before they are "
+    "committed. "
+    "A row it cannot read stops the command with the error that names the row, and no event, "
+    "decision or revision is written and no state changes. "
+    "This holds for every command; "
+    "`prepare_delivery` and `export_internal_review` already read the stored manifests before "
+    "they wrote. "
+    "A row that the view of the actor does not read stops no command of that actor: a requester "
+    "withdraws a matter one of whose findings cannot be read. "
+    "`accept_delivery` also asks the package as the package route does, in one place "
+    "(`PilotService._standing_manifest`), before it records the acceptance, and refuses in the "
+    "route's words. "
+    "A healthy store answers and writes what it did: a fresh rehearsal passes the 27 checks of "
+    "the dated one with the same steps. "
+    "A note of 2026-12-01 in [ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) "
+    "records it, the runbook says it in a row of section 9 and the API guide where it lists the "
+    "answers. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` damages the manifest in seven ways for "
+    "the acceptance, and a manifest and a comment for six commands, and compares the store and "
+    "the export folder before and after."
+)
+LISTED_FILES_ENTRY = (
+    "- Pilot: a file a stored manifest lists is one plain file name in the folder of the "
+    "manifest, and no link out of that folder is followed. "
+    "The owner decided it on 2026-12-01. "
+    "The rehearsal's check \"package files match the stored manifest\" joined each name a stored "
+    "manifest lists to the folder of the manifest as it was stored. "
+    "A name such as `../../elsewhere/file`, an absolute path or a name with a separator led to a "
+    "file that is not a file of that folder, and the check passed on it. "
+    "An entry that was no object raised a TypeError that nothing caught. "
+    "The check and the package route also followed a link: a `customer-package.html` replaced by "
+    "a link to a file outside the folder was served by `GET /pilot/api/matters/{id}/package` as "
+    "the package of the matter. "
+    "A list that holds anything but entries with a hash and one plain file name is now a problem "
+    "in the field `files` of the manifest. "
+    'The package route and `accept_delivery` answer it 422 `invalid_command`, "a manifest of '
+    'matter X cannot be read from the store", and so they answer a package page that is a link '
+    "out of the folder; the route serves nothing and the acceptance is not recorded. "
+    "The check reports and does not stop: it fails for such a manifest, with a detail that names "
+    "the manifest by its number and its folder, and it fails in the same way for a link in place "
+    "of any file the manifest lists and opens no file outside the folder. "
+    "A reviewed document that is such a link fails the check on the tracked changes, and so does "
+    "one that is gone, where `verify` stopped with an error of the operating system. "
+    "A link to a file in the same folder is followed. "
+    "A view of the matter opens no file and lists the manifest as it is stored, as before, and "
+    "the report of a rehearsal whose packages are as they were written has the checks and the "
+    "details it had. "
+    "The same note of 2026-12-01 in [ADR "
+    "0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) records it, the runbook says "
+    "it in section 7 and in a row of section 9, and the API guide where it lists the answers. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` lists eight such names, replaces the "
+    "page and the reviewed document by links, and removes a file."
+)
+
+
+class CommandsAndListedFilesRecordTest(unittest.TestCase):
+    """Two decisions of the owner of 2026-12-01: a command writes nothing where a stored
+    row it relies on cannot be read, and a file a manifest lists is one plain file name."""
+
+    def test_the_record_says_what_a_command_writes_and_which_files_a_manifest_lists(
+        self,
+    ) -> None:
+        notes = _notes_of("2026-12-01")
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(
+            notes[1].replace("- **", "**"), " ".join(COMMANDS_AND_LISTED_FILES_NOTE)
+        )
+        # It is the last note of the record, below the one on the id of a new matter.
+        self.assertTrue(notes[0].startswith("Note (2026-12-01): a matter is opened only "))
+
+    def test_the_changelog_says_both(self) -> None:
+        fixed = _fixed_entries("- ")
+        for entry in (NOTHING_WRITTEN_ENTRY, LISTED_FILES_ENTRY):
+            with self.subTest(entry[:60]):
+                self.assertEqual(fixed.count(entry), 1)
+        # New entries go on top of their subsection: the two stand above the entries on
+        # the second reading, which were built before them on the same day. They are found
+        # by their text and not by their place, so a later entry can stand on top of them.
+        for entry in (NOTHING_WRITTEN_ENTRY, LISTED_FILES_ENTRY):
+            self.assertLess(fixed.index(entry), fixed.index(EFFORT_ENTRY))
 
 
 if __name__ == "__main__":

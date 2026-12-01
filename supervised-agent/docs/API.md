@@ -416,6 +416,21 @@ decided, which the gate gives first. Both commands also read every stored manife
 matter, for the folders that are taken, and stop on one that cannot be read before they
 write anything.
 
+A command writes nothing where a stored row it relies on cannot be read. The answer to a
+command is the matter as its actor sees it afterwards, and the service reads that view
+before the command is committed. A row the view cannot read stops the command with the
+422 `invalid_command` of that row, and no event, decision or revision is written and no
+state changes. Until 2026-12-01 the command was committed first and the caller was then
+answered the error: an acceptance or a withdrawal closed the matter all the same. A row
+that the view of the actor does not read, such as a finding for a requester, stops no
+command of that actor. `accept_delivery` also asks the package as the package route does,
+before it records the acceptance. The route and that command read the files the manifest
+of the package lists: each has to be listed by one plain file name with its hash, and the
+package page must not be a link that leads out of the folder of the manifest. Otherwise
+both answer 422 `invalid_command`, "a manifest of matter X cannot be read from the store"
+with the problem in the field `files`, the route serves nothing and the acceptance is not
+recorded. A view of the matter opens no file and lists the manifest as it is stored.
+
 Answers to a refused request or command:
 
 | Status | `error` | Meaning |

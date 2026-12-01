@@ -250,6 +250,54 @@ id of a new matter, and the matter could then never be exported.
   is refused, by every way a matter is opened, the ids that are taken, the rule on upper
   and lower case and a store that already holds such a matter.
 
+Note (2026-12-01): a command writes nothing where a stored row it relies on cannot be
+read, and a file a manifest lists is one plain file name in the folder of the manifest.
+The owner decided both on 2026-12-01. The first note of 2026-11-30 reads the folder with
+the manifest and stops the two exports before anything is written. Two things were left.
+A command was committed before its answer was read, so `accept_delivery` on a matter
+whose stored delivery manifest could not be read recorded the acceptance and closed the
+matter, and then answered 422. And the rehearsal's integrity check joined the names a
+stored manifest lists to its folder as they were stored, and it and the package route
+followed a link inside a package folder to a file outside it.
+
+- **A command is answered before it is committed.** The answer to a command is the matter
+  as its actor sees it afterwards. The service reads that view on the connection of the
+  command, after its writes and before they are committed. A stored row the view cannot
+  read stops the command with the error that names the row, and nothing is written: no
+  event, no decision, no revision and no change of state. This holds for every command,
+  a withdrawal and a revision request among them. A row that the view of the actor does
+  not read stops no command of that actor: a requester withdraws a matter one of whose
+  findings cannot be read.
+- **The acceptance asks the package as the route does.** `PilotService._standing_manifest`
+  is the one place that asks whether the package that is offered can be opened. The route
+  asks there before it opens the page and `accept_delivery` before it records the
+  acceptance, and both refuse in the same words.
+- **The files a manifest lists.** Each is listed by one plain file name in the folder of
+  the manifest, with its hash. A list that holds anything else, such as a path, `..` or
+  an entry that is no object, is a problem in the field `files`, answered in the words of
+  a stored row that cannot be read. The route, the acceptance and the integrity check
+  read the list so. A view of the matter opens no file and passes the list on as it is
+  stored.
+- **No link out of the folder.** A package page that is a link to a file outside the
+  folder of its manifest is answered by the route and the acceptance in the same words,
+  and the route serves nothing. The integrity check follows no such link for any file a
+  manifest lists, nor for the reviewed document it reads. A link to a file in the same
+  folder stays inside it and is followed.
+- **The integrity check reports and does not stop.** For a manifest that lists such a
+  name or such a link, the check "package files match the stored manifest" fails and its
+  detail names the manifest by its number and its folder. A reviewed document that is
+  such a link fails the check on the tracked changes in the same way, and so does one
+  that is gone, where the check stopped with an error of the operating system until this
+  day. A manifest that cannot be read as a whole still stops the check, as before.
+- **Unchanged.** What a healthy store answers and writes, the report of a rehearsal whose
+  packages are as they were written, the fields of a manifest, the views, when a delivery
+  stands, the answer 404 for a package page that is gone, the state machine and every
+  schema.
+- **Tests.** `supervised-agent/tests/test_pilot_package_files.py` holds each damaged
+  manifest for the acceptance, six commands on a matter with a row their answer cannot
+  read, the command of an actor who reads no such row, each kind of listed name, a link
+  out of the folder and one that stays in it, and a package file that is gone.
+
 ## Alternatives rejected
 
 - **Mark the approval as invalidated when a comment is resolved or reopened.** The comment
