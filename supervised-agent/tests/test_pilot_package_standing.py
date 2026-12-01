@@ -3375,7 +3375,11 @@ def test_the_runbook_says_that_a_change_to_a_comment_ends_an_approval_for_good()
         assert sentence in opened, sentence
         assert opened.find(sentence, place) >= place, sentence
         place = opened.find(sentence, place) + len(sentence)
-    assert opened.endswith(f"{APPROVAL_OF_AN_OLDER_STORE[-1]} |")
+    # This part of the row is held in full, up to the end of the row. It follows what the
+    # row says of the comments, which test_pilot_comment_keys.py holds from the start.
+    assert opened.endswith(
+        "store that was brought over. " + " ".join(APPROVAL_OF_AN_OLDER_STORE) + " |"
+    )
 
 
 def test_the_status_module_says_that_a_change_to_a_comment_is_final_for_the_approval() -> None:

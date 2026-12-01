@@ -644,24 +644,32 @@ def test_the_runbook_says_what_a_comment_is_keyed_by_and_what_a_lost_one_shows()
         "one matter never replaces a comment on another.\n"
     ) in versions
 
+    # The paragraph on the check of the rehearsal, in full. It ends the section.
     rehearse = runbook.split("## 2. Rehearse before every trial session", 1)[1].split("\n## ", 1)[0]
-    assert (
-        "The last process also looks at every matter of the store for a comment that the "
+    assert rehearse.endswith(
+        "\n\nThe last process also looks at every matter of the store for a comment that the "
         "matter's records name and the store does not hold. It lists the check "
         f'"{CHECK.format("<matter>")}" only where it fails, with the ids, so the report of a '
         "store that lost no comment has the checks it always had. For a coverage gap it asks "
-        "every version of the matter, where the export gate asks the current one."
-    ) in rehearse
+        "every version of the matter, where the export gate asks the current one. Section 9 "
+        "says what a lost comment means.\n"
+    )
 
     rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
     hold = HOLD.format("c-001")
+    # The row on the hold, in full.
     [row] = [line for line in rows if line.startswith(f'| "Export eligibility" shows "{hold}" |')]
-    for sentence in LOST_COMMENT_ROW:
-        assert sentence in row, sentence
+    assert row == f'| "Export eligibility" shows "{hold}" | ' + " ".join(LOST_COMMENT_ROW) + " |"
 
+    # The row on an older store begins with what opening it does to the comments, in full.
+    # What it says of an approval follows, and test_pilot_package_standing.py holds that
+    # part up to the end of the row.
     [opened] = [line for line in rows if line.startswith("| A store written before 2026-11-30 ")]
-    for sentence in OLD_STORE_ROW:
-        assert sentence in opened, sentence
+    assert opened.startswith(
+        "| A store written before 2026-11-30 is opened | "
+        + " ".join(OLD_STORE_ROW)
+        + " A final approval given before 2026-11-30 on a matter"
+    )
 
 
 # The runbook's row on a lost comment. The tests above run what each sentence says.
@@ -688,11 +696,14 @@ LOST_COMMENT_ROW = (
     "The matter can be withdrawn and opened again as a new matter.",
 )
 OLD_STORE_ROW = (
+    "Until then the store keyed a comment by its id alone (schema version 1).",
     "Opening it brings it to the new key (schema version 2 in the table `meta`): whichever "
     "command opens the store first does it, `serve` included, before it reads a matter.",
     "Every stored comment is kept as it is, with its matter, its id, its text and its place "
     "in the order.",
     "Nothing is repaired: a comment that was replaced under the old key is not in the file.",
+    "A store with one matter, or whose matters share no comment id, lost nothing; the row on "
+    "the hold says how a lost comment is recognised.",
     "Copy the store file first (the row on back-up).",
     "The pilot code from before 2026-11-30 cannot write a comment into a store that was "
     "brought over.",

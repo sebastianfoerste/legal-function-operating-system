@@ -708,8 +708,9 @@ NO_PACKAGE_NOTE = (
 )
 # The second note of 2026-11-30 in the same record, on an approval that ended because a
 # comment changed: it stays ended. The owner decided it on 2026-11-25. What the requester is
-# shown, the one way back that stays, a reopened question, and what is unchanged. In the
-# order of the note. supervised-agent/tests/test_pilot_package_standing.py pins the behaviour.
+# shown, the one way back that stays, a reopened question, what was corrected in place and
+# what is unchanged. The note in full, in its order.
+# supervised-agent/tests/test_pilot_package_standing.py pins the behaviour.
 ENDED_APPROVAL_NOTE = (
     "Note (2026-11-30): an approval that ended because a comment changed stays ended.",
     "The owner decided it on 2026-11-25, and [ADR "
@@ -720,9 +721,9 @@ ENDED_APPROVAL_NOTE = (
     "The earlier package was then offered again although the thread had been reopened and "
     "could hold an answer and a resolution written after the approval.",
     # What the requester is shown.
-    "Once a comment was resolved or reopened after the final approval, an `approved` matter "
-    "and a `ready_for_delivery` matter are shown as `in_review`, whatever state the comment "
-    "is put into afterwards.",
+    "**What the requester is shown now.** Once a comment was resolved or reopened after the "
+    "final approval, an `approved` matter and a `ready_for_delivery` matter are shown as "
+    "`in_review`, whatever state the comment is put into afterwards.",
     "The explanations and the next steps are the ones of the two earlier notes.",
     "The stage is `approved` again after a new final approval, and `ready` again after a new "
     "`prepare_delivery`.",
@@ -731,15 +732,34 @@ ENDED_APPROVAL_NOTE = (
     "stopped counting because another final approver was assigned.",
     "That changes nothing in the review record.",
     # A reopened question.
-    "A question to the requester that is reopened after the approval is asked of them again.",
+    "**A reopened question.** A question to the requester that is reopened after the approval "
+    "is asked of them again.",
     'When its author resolves it again, the requester has nothing to answer and reads "No '
     'action needed from you.", and the stage stays `in_review` until the new approval.',
-    # What it corrected, and what did not change.
+    # The sentences of the two earlier notes that were corrected, each with where it stood.
+    '**Corrected in place.** In the note of 2026-11-23, under "The status follows the '
+    'delivery, not a stored flag", four sentences said: "If legal restores the reviewed state '
+    "the approval was given on, the delivery stands again and the stage is `ready` again.",
+    "A comment has two ways back, and each puts it into the state it had when the package was "
+    "prepared: a comment that was reopened is resolved again, or a comment that was resolved "
+    "is reopened.",
+    "The approver has one: the earlier approver is assigned again.",
+    "A new comment cannot be taken back, so after one a package is offered only after a "
+    'revision request or a new version, a review and a new approval."',
+    'In the note of 2026-11-24, under "Why `in_review`, and why the next step stands", the '
+    'first item began: "A comment that was resolved or reopened after the approval can be put '
+    "back into the state it had at the approval: a reviewer reopens it, or it is resolved "
+    'again."',
+    'The second item began: "A comment written after the approval cannot be taken back".',
+    # What the two notes say now, and what did not change.
     "Both notes now say that a comment written, resolved or reopened cannot be taken back, "
     "and keep the earlier approver as the way back.",
     "**Unchanged.** The six stages, the two explanations, the stored state, the state "
     "machine, `legal-workflow-controls.v1` and every schema.",
     "An answer to a comment still ends nothing.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_standing.py` holds the requester's "
+    "status, view and matter list in both orders, for an approved matter and for one that is "
+    "ready for delivery, and the reopened question in both states.",
 )
 # What the two earlier notes said of the way back until 2026-11-30. The note above quotes
 # each of them once, as what stood there, and the earlier notes no longer say them.
@@ -758,9 +778,10 @@ THE_WAY_BACK_AS_IT_WAS = (
 )
 # The third note of 2026-11-30 in the same record: the limit that the note of 2026-11-24
 # recorded is closed, in both of its cases. The owner decided it on 2026-11-25. Which part is
-# closed, what the requester is shown, what is left to an older store and what is unchanged.
-# In the order of the note. supervised-agent/tests/test_pilot_approval_scope.py and
-# test_pilot_package_standing.py pin the behaviour.
+# closed, what the requester is shown, what is left to an older store, what was corrected in
+# place and what is unchanged. The note in full, in its order.
+# supervised-agent/tests/test_pilot_approval_scope.py and test_pilot_package_standing.py pin
+# the behaviour.
 CLOSED_LIMIT_NOTE = (
     "Note (2026-11-30): the limit that the note of 2026-11-24 recorded is closed, in both of "
     "its cases.",
@@ -777,8 +798,9 @@ CLOSED_LIMIT_NOTE = (
     "assessment of the version holds a record of each listed document from the moment the "
     "version is built.",
     # What the requester is shown.
-    "Such a matter stays in `review` and is shown as `in_review` with the ordinary "
-    'explanation of that stage, "Reviewers are working on the customer\'s draft.", until an '
+    "**What the requester is shown.** Such a matter stays in `review` and is shown as "
+    '`in_review` with the ordinary explanation of that stage, "Reviewers are working on the '
+    'customer\'s draft.", until an '
     "amendment removes the excluded input or the listed document and the matter is approved, "
     "or until it is withdrawn.",
     # An older store.
@@ -790,9 +812,24 @@ CLOSED_LIMIT_NOTE = (
     "withdrawal moves it on.",
     "The other two ways, a change to a comment after the approval and another final approver, "
     "happen as before.",
+    # The sentences of the note of 2026-11-24 that were corrected, each with where it stood.
+    '**Corrected in place.** In the note of 2026-11-24, under "Four ways it happens", the '
+    'sentence on the scope hold ended: "and `approve` does not ask `pilot_scope_met`."',
+    'Under "Why `in_review`, and why the next step stands", the third item began: "Under a '
+    "scope hold, or with an unchecked listed document, a review and a new approval change "
+    'nothing."',
+    'The item on the limit was headed "A known limit, recorded and not closed." and said: "A '
+    "matter can be approved while a pilot scope hold applies or a listed matter document is "
+    "unchecked, and can then get no package until it is amended or withdrawn.",
+    "Whether `approve` should refuse such a matter is a change to the state machine that the "
+    'owner decides separately."',
     # What did not change.
     "**Unchanged.** The six stages, the two explanations, `requester_status`, the stored "
     "state of every matter, the export gate, `legal-workflow-controls.v1` and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds what the requester "
+    "reads while the approval is refused, and "
+    "`supervised-agent/tests/test_pilot_package_standing.py` holds the requester's status, "
+    "view and matter list for the matter of an older store.",
 )
 # What the note of 2026-11-24 said of the limit until 2026-11-30. The note above quotes each
 # of them once, as what stood there, and the earlier note no longer says them.
@@ -860,8 +897,8 @@ NO_CAUSE_NOTE = (
     "`tests/test_requester_vocabulary.py` holds the explanation.",
 )
 # The note of 2026-11-30 in ADR 0010, which owns the pilot scope hold: `approve` asks the
-# scope and the listed matter documents (the owner's decision 1 of 2026-11-25). In the order
-# of the note.
+# scope and the listed matter documents (the owner's decision 1 of 2026-11-25). The note in
+# full, in its order.
 SCOPE_AT_APPROVAL_NOTE = (
     "Note (2026-11-30): a final approval is refused where no delivery package could follow "
     "it.",
@@ -905,6 +942,8 @@ SCOPE_AT_APPROVAL_NOTE = (
     "No schema changes and no value is added.",
     "**A matter inside the scope is approved as before.** `approve` writes the same rows for "
     "it.",
+    "The three scenario scripts keep their steps, and the dated rehearsal of 2026-10-06 keeps "
+    "its files.",
     # An older store, and what `approve` still does not ask.
     "**A store written before 2026-11-30** can hold a matter that was approved in one of the "
     "two cases.",
@@ -917,18 +956,61 @@ SCOPE_AT_APPROVAL_NOTE = (
     "**What `approve` still does not ask.** The export gate.",
     "A matter whose records name a comment that the store lost can therefore still be "
     "approved, and gets no package (runbook, section 9).",
+    "**Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds the refusal for "
+    "each exclusion and for the listed document, the amendment that removes each, a matter "
+    "inside the scope, and the transition table.",
+    "The matter of an older store is in "
+    "`supervised-agent/tests/test_pilot_package_standing.py`.",
 )
 # ADR 0013, which records what a final approval is bound to and the owner's decision 5 of
-# 2026-11-25: each sentence that carries the decision, in the order of the record.
+# 2026-11-25. The tuples below hold the record in full, part by part and in its order.
 APPROVAL_RECORD = "0013-approval-bound-to-the-reviewed-state.md"
+# The last item of the header and the Context of that record, in full.
+APPROVAL_NO_EARLIER_RECORD = (
+    "No earlier record owned the binding of an approval to the reviewed state.",
+    "The pilot runbook described it (`supervised-agent/docs/pilot/RUNBOOK.md`, section 5), and "
+    "[ADR 0011](0011-requester-vocabulary.md) described what a requester is shown when an "
+    "approval or a delivery has ended.",
+)
+APPROVAL_CONTEXT = (
+    "The supervised agent's pilot binds reviewer decisions to what was reviewed.",
+    "A specialist sign-off is bound to the matter version and its content hash, which covers "
+    "the intake, the playbook and the document.",
+    "A final approval is bound to those two and also to the reviewed state, and so is the "
+    "manifest of a delivery package.",
+    "The reviewed state is one hash, `compute_review_hash` in "
+    "`supervised-agent/src/pilot/service.py`.",
+    "Until 2026-11-30 it covered the content hash, the decision and final wording of every "
+    "proposed change, and of every comment its id, its state and its severity.",
+    "A final approval counts only while the reviewed state is the one it was given on, and a "
+    "package is offered only while the reviewed state is the one it was prepared on.",
+    "A comment written, resolved or reopened after the approval therefore ends it with no "
+    "separate step, and the comment commands write nothing to the decision record.",
+    "A proposed change is decided only in `review` and `revision_requested`.",
+    "An approved matter gets there only through a revision request or a new version, and each "
+    "of them cancels the final approval in the decision record.",
+    "Because the hash covered only the state of a comment, the opposite step brought an ended "
+    "approval back.",
+    "A note that was open at the approval could be resolved and reopened.",
+    "A comment that was resolved at the approval could be reopened and resolved again.",
+    "In both orders the hash was the one of the approval again, `prepare_delivery` passed "
+    "again, and a package prepared earlier was offered again.",
+    "But the thread had been reopened in between: it could hold an answer, a resolution and "
+    "evidence that were written after the approval.",
+    "The records described this as a way back, and tests pinned it.",
+)
+# The Decision of that record, in full: every sentence, in the order of the record.
 APPROVAL_DECISION = (
     # The binding.
-    "A specialist sign-off is bound to the version and its content hash.",
+    "**The binding, recorded.** A specialist sign-off is bound to the version and its content "
+    "hash.",
     "A final approval and a delivery manifest are bound to the version, its content hash and "
     "the reviewed state.",
+    "One function computes the reviewed state for all of them.",
     # The rule, and why it holds in both orders.
     "**A comment's change of state ends an approval for good.** Of a comment that was "
     "reopened, the reviewed state also covers how often that happened (`reopen_count`).",
+    "A comment has two states.",
     "Resolved after an approval, it gets back to open only by being reopened, which is "
     "counted.",
     "Reopened after an approval, it is counted at once.",
@@ -949,9 +1031,18 @@ APPROVAL_DECISION = (
     "reopened is what it was, so the reviewed state of a matter in which no comment was ever "
     "reopened is the same hash as before, byte for byte.",
 )
-# The same record, on a store written before the change and on the files of the repository.
+# The Consequences of the same record, in full, among them what a store written before the
+# change holds and what the files of the repository keep.
 APPROVAL_CONSEQUENCES = (
+    "An `approved` matter with a comment that was resolved or reopened after the approval gets "
+    "no package from that approval, whatever state the comment is put into afterwards.",
+    "A `ready_for_delivery` matter in the same case no longer offers its package.",
+    "The gate, `prepare_delivery`, `accept_delivery`, the package route, and the requester's "
+    "status, matter view and matter list all go by the one hash, so they give the same answer.",
+    "A reviewer requests a revision that names an open comment, the matter owner answers it "
+    "and submits the revision, and a new final approval and a new package follow.",
     "A specialist sign-off is not bound to the reviewed state.",
+    "A comment's change of state did not end it before and does not end it now.",
     "A store written before 2026-11-30: a final approval given on a matter in which a comment "
     "had been reopened is bound to a hash without the count.",
     "It no longer counts and has to be given again.",
@@ -959,19 +1050,51 @@ APPROVAL_CONSEQUENCES = (
     "A package whose delivery was accepted stays open, because for a closed matter the "
     "version and the content are asked, not the reviewed state.",
     "A matter in which no comment was ever reopened is not affected.",
+    "A reviewer's view of such a closed matter lists the reviewer decisions as failed in the "
+    "export gate as well, beside the state, which fails for every closed matter.",
     "The second scripted scenario reopens a comment before its final approval (step B34, "
     "resolved again at B36).",
+    "A fresh run of it binds that approval and its package to a hash that counts the "
+    "reopening, so those two hashes differ from the ones a run before 2026-11-30 gave.",
+    "In a fresh rehearsal the manifest and the two pages of that one package carry the new "
+    "hash, and its checks and steps are the ones of the dated rehearsal.",
     "The dated rehearsal of 2026-10-06 keeps its files, and no committed file is regenerated "
     "with another content.",
+    'The requester is shown "In review" for longer in these cases.',
+    "The stages, their explanations and their next steps are unchanged; the note of 2026-11-30 "
+    "on an approval that ended, in ADR 0011, says what the requester reads.",
     # Corrected on 2026-11-30: until the third note of that day the sentence also named the
     # wording of the gate's checks.
     "Unchanged: the stored state, the state machine, the export gate's checks, the events, "
     "`legal-workflow-controls.v1` and every schema.",
+    "Tests, in `supervised-agent/tests/test_pilot_package_standing.py`: both orders for an "
+    "approved matter and for one that is ready for delivery, over the API, with the gate, the "
+    "package route, the requester's view, `delivery` and matter list; the earlier approver "
+    "assigned again; an answer; a comment that was reopened before the approval and again "
+    "after it; the hash of the three scripts where no comment was reopened; the earlier recipe "
+    "against the manifests of the dated rehearsal; and an approval, a package and an accepted "
+    "package of a store written before the change.",
+    "`tests/test_research_docs.py` pins this record, its row in the index and the note in ADR "
+    "0011.",
+)
+# The alternatives that record rejects, in full.
+APPROVAL_ALTERNATIVES = (
+    "**Mark the approval as invalidated when a comment is resolved or reopened.** The comment "
+    "commands would then write to the decision record, and a comment written after the "
+    "approval would still end the approval through the hash, so two mechanisms would do one "
+    "job.",
+    "**Count the reopenings of every comment, zero included.** Every reviewed state would "
+    "change, and every final approval and package of every existing store would end.",
+    "**Cover the whole thread: the answers, the resolution and its evidence.** An answer to a "
+    "comment would then end an approval.",
+    "The owner's decision keeps that out: an answer still ends nothing.",
+    "**Leave the way back.** A package would be offered again on a thread that was reopened "
+    "after the approval and may have gained an answer and a new resolution since.",
 )
 # The note of 2026-11-30 in ADR 0013, which records what a delivery manifest is bound to: a
 # folder that a stored manifest names is never written again (the owner's decision 4 of
-# 2026-11-25). In the order of the note. supervised-agent/tests/test_pilot_export_folders.py
-# pins the behaviour.
+# 2026-11-25). The note in full, in its order.
+# supervised-agent/tests/test_pilot_export_folders.py pins the behaviour.
 EXPORT_FOLDERS_NOTE = (
     "Note (2026-11-30): a folder that a stored manifest names is never written again.",
     "The owner decided it on 2026-11-25.",
@@ -1019,6 +1142,11 @@ EXPORT_FOLDERS_NOTE = (
     "**Unchanged.** The fields of a manifest, what a package contains, the export gate, the "
     "state machine, when a delivery stands, and every schema.",
     "The dated rehearsal keeps its files.",
+    "**Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds two and three "
+    "packages for one version, the route while the second stands and after it was accepted, "
+    "the integrity check, the export tree of the three scripts against the dated rehearsal, a "
+    "store with two manifests for one folder, each kind of folder that is refused, and "
+    "internal review exports.",
 )
 # The second note of 2026-11-30 in ADR 0013: the id of a matter is asked as text before an
 # export is written. In the order of the note.
@@ -1287,6 +1415,16 @@ def _write(root: Path, *names: str) -> None:
 
 def _flat(text: str) -> str:
     return " ".join(text.split())
+
+
+def _prose(text: str) -> str:
+    """``text`` flattened, without the marker that starts each item of a list.
+
+    A record is held in full by comparing this with the sentences of a tuple joined by one
+    space, so no sentence of it can be changed, added or removed unseen.
+    """
+
+    return _flat(re.sub(r"^(?:- |\d+\. )", "", text, flags=re.M))
 
 
 def _numbered_items(text: str) -> dict[str, str]:
@@ -1684,6 +1822,9 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
     def test_the_vocabulary_record_says_that_an_ended_approval_stays_ended(self) -> None:
         before, first, second, unreadable, note, _, _ = _dated_notes()
         self.assert_in_order(note, ENDED_APPROVAL_NOTE)
+        # In full, with the lead-in of each quoted sentence: where it stood and how many
+        # sentences stood there.
+        self.assertEqual(note.replace("- **", "**"), " ".join(ENDED_APPROVAL_NOTE))
         # The note stands below the other note of its day and keeps to its own subject.
         self.assertNotIn("Cannot be read", note)
         self.assertNotIn("ADR 0013", before + first + second + unreadable)
@@ -1700,6 +1841,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
     def test_the_vocabulary_record_says_that_its_known_limit_is_closed(self) -> None:
         before, first, second, unreadable, ended, note, _ = _dated_notes()
         self.assert_in_order(note, CLOSED_LIMIT_NOTE)
+        # In full, with the lead-in of each quoted sentence and the heading it names.
+        self.assertEqual(note.replace("- **", "**"), " ".join(CLOSED_LIMIT_NOTE))
         # The note stands below the other notes of its day and keeps to its own subject.
         self.assertNotIn("listed_documents_checked", before + first + second + unreadable + ended)
         self.assertNotIn("Cannot be read", note)
@@ -1742,6 +1885,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         note, rest = after.split("\n## ", 1)
         self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
         self.assert_in_order(_flat("Note (2026-11-30):" + note), SCOPE_AT_APPROVAL_NOTE)
+        # In full: what a matter inside the scope keeps is held with the rest.
+        self.assertEqual(_prose("Note (2026-11-30):" + note), " ".join(SCOPE_AT_APPROVAL_NOTE))
         # The decision itself is as it was: the note adds no state and no triage verb.
         self.assertNotIn("listed_documents_checked", before)
 
@@ -1871,6 +2016,19 @@ class ApprovalRecordTest(unittest.TestCase):
         rejected = _flat(text.split("\n## Alternatives rejected\n", 1)[1])
         self.assertIn("**Leave the way back.**", rejected)
         self.assertIn("**Count the reopenings of every comment, zero included.**", rejected)
+        # The record is held in full, part by part, so no sentence of it can be changed
+        # unseen: the last item of the header, the Context, the Decision, the Consequences
+        # up to the first dated note, and the alternatives. The notes have their own tests.
+        self.assertTrue(header.endswith(" - " + " ".join(APPROVAL_NO_EARLIER_RECORD)), header)
+        self.assertEqual(header.count(" - "), 4)
+        self.assertEqual(_prose(_section(text, "Context")), " ".join(APPROVAL_CONTEXT))
+        self.assertEqual(_prose(decision), " ".join(APPROVAL_DECISION))
+        consequences = _section(text, "Consequences").split("\nNote (", 1)[0]
+        self.assertEqual(_prose(consequences), " ".join(APPROVAL_CONSEQUENCES))
+        self.assertEqual(
+            _prose(text.split("\n## Alternatives rejected\n", 1)[1]),
+            " ".join(APPROVAL_ALTERNATIVES),
+        )
 
     def test_the_record_says_that_a_folder_a_manifest_names_is_never_written_again(self) -> None:
         # The note stands after the consequences and before the alternatives, as the first
@@ -1883,6 +2041,7 @@ class ApprovalRecordTest(unittest.TestCase):
         self.assertIn("\n## Consequences\n", before)
         self.assertNotIn("\n## ", note)
         self.assert_in_order(_flat("Note (2026-11-30):" + note), EXPORT_FOLDERS_NOTE)
+        self.assertEqual(_prose("Note (2026-11-30):" + note), " ".join(EXPORT_FOLDERS_NOTE))
         self.assertNotIn("delivery-2", before)
         # The note below it says how the id of a matter is asked, in full: every sentence
         # of it is held, so none can be changed unseen.
