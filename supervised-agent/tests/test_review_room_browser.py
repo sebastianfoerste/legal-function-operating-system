@@ -12,19 +12,23 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import threading
+from collections.abc import Callable
 from http.server import ThreadingHTTPServer
 
 import pytest
 
 from src.pilot.api import PilotApi
+from src.pilot.requester_status import REQUESTER_STAGES
 from src.pilot.scenario_runner import seed_actors
 from src.pilot.service import PermissionDeniedError, PilotService
 from src.pilot.store import PilotStore
 from src.pilot.timeline import event_class
 from tests.pilot_support import (
     APPROVER_LEAD,
+    OTHER_OWNER,
     OWNER,
     REQUESTER,
     make_service,
@@ -607,6 +611,146 @@ try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
 """
 
 
+LIST_FAULT_SCRIPT = r"""
+let chromium;
+try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch(); } catch (e) { process.exit(3); }
+  const [base, ...actors] = process.argv.slice(2);
+  const out = {};
+  const errors = [];
+  for (const actor of actors) {
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
+    await page.goto(base + "/pilot");
+    await page.waitForSelector("#actor option", { state: "attached" });
+    // The page first loads the list of the role its select starts with. Once that list is
+    // there it is emptied, so what is read below is the answer for the chosen role.
+    await page.waitForSelector("#list > *", { state: "attached" });
+    await page.evaluate(() => document.getElementById("list").replaceChildren());
+    await page.selectOption("#actor", actor);
+    await page.waitForSelector("#list > *", { state: "attached" });
+    out[actor] = {
+      entries: await page.locator("#list button.matter strong").allInnerTexts(),
+      alert: await page.locator("#list [role='alert'] > *").allInnerTexts(),
+      muted: await page.locator("#list p.muted").allInnerTexts(),
+      scenarios: await page.locator("#create button.matter").count(),
+      reads: await page.locator("body").innerText(),
+    };
+  }
+  out.errors = errors;
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+LIST_KEEPS_SCRIPT = r"""
+let chromium;
+try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch(); } catch (e) { process.exit(3); }
+  const [base, good, bad, REQUESTER, OWNER] = process.argv.slice(2);
+  const out = {};
+  const errors = [];
+  async function room(actor) {
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
+    await page.goto(base + "/pilot");
+    await page.waitForSelector("#actor option", { state: "attached" });
+    await page.waitForSelector("#list > *", { state: "attached" });
+    await page.evaluate(() => document.getElementById("list").replaceChildren());
+    await page.selectOption("#actor", actor);
+    await page.waitForSelector("#list > *", { state: "attached" });
+    await page.waitForTimeout(300);
+    return page;
+  }
+  // Every pill of the two entries, as the reader sees them.
+  const pills = async (page) => {
+    const found = {};
+    for (const matter of [good, bad]) {
+      found[matter] = await page.locator("#list button.matter", { hasText: matter }).locator("span.pill").allInnerTexts();
+    }
+    return found;
+  };
+  let page = await room(REQUESTER);
+  out.entries = await page.locator("#list button.matter strong").allInnerTexts();
+  out.alerts = await page.locator("[role='alert']").count();
+  out.pills = await pills(page);
+  out.reads = await page.locator("body").innerText();
+  out.titles = {};
+  for (const matter of [good, bad]) {
+    const lines = (await page.locator("#list button.matter", { hasText: matter }).innerText()).split("\n");
+    out.titles[matter] = lines[1];
+  }
+  // The matter that can be read.
+  await page.locator("#list button.matter", { hasText: good }).click();
+  await page.waitForSelector("#matter h2.title");
+  await page.waitForSelector("#status-h");
+  out.opened = { title: await page.locator("#matter h2.title").innerText(), status: await page.locator("#status-h").innerText() };
+  out.flashAfterGood = await page.locator("#flash").innerText();
+  // The matter that cannot be read.
+  await page.locator("#list button.matter", { hasText: bad }).click();
+  await page.waitForFunction(() => document.getElementById("flash").textContent !== "", null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  out.refused = {
+    flash: await page.locator("#flash").innerText(),
+    kind: await page.locator("#flash").getAttribute("class"),
+    pane: await page.locator("#matter").innerText(),
+  };
+  out.pillsAfter = await pills(page);
+  out.readsAfter = await page.locator("body").innerText();
+  // A reviewer's list of the same two matters.
+  page = await room(OWNER);
+  out.ownerPills = await pills(page);
+  out.ownerReads = await page.locator("body").innerText();
+  out.errors = errors;
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+ACTORS_FAULT_SCRIPT = r"""
+let chromium;
+try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch(); } catch (e) { process.exit(3); }
+  const [base] = process.argv.slice(2);
+  const errors = [];
+  const asked = [];
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
+  // Every request the page makes to the API, in order.
+  page.on("request", (r) => { const path = new URL(r.url()).pathname; if (path.startsWith("/pilot/api/")) asked.push(path); });
+  await page.goto(base + "/pilot");
+  // The alert, or the first role where the actors loaded. Neither within five seconds is
+  // an answer too: what is read below then says what the page shows instead.
+  await page.waitForSelector("#matter [role='alert'], #actor option", { state: "attached", timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const out = {
+    alert: await page.locator("#matter [role='alert'] > *").allInnerTexts(),
+    alerts: await page.locator("[role='alert']").count(),
+    roles: await page.locator("#actor option").count(),
+    list: await page.locator("#list > *").count(),
+    create: await page.locator("#create > *").count(),
+    notice: await page.locator("#notice").innerText(),
+    reads: await page.locator("body").innerText(),
+    asked,
+    errors,
+  };
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
 def _node_env() -> dict[str, str] | None:
     node, npm = shutil.which("node"), shutil.which("npm")
     if not node or not npm:
@@ -964,6 +1108,200 @@ def test_the_room_offers_acceptance_only_beside_a_package_that_may_be_opened(
     assert "ready_for_delivery" not in out["requesterReads"]
     # A reviewer's list is as it was: the pilot state, whatever became of the delivery.
     assert out["ownerPills"] == {standing: ["ready for delivery"], ended: ["ready for delivery"]}
+
+
+class _FaultAfterTheActorsLoaded(PilotService):
+    """A service whose store has a fault whenever the actor list is not being read.
+
+    The room loads the actor list first, and stops there if that list cannot be given. A
+    matter list that answers an error is therefore reached only where the fault is not in
+    the way of the actor list, as when it appears after the page was loaded. Here the
+    store is mended for each reading of the actor list and gets its fault back after it.
+    """
+
+    mend: Callable[[], None]
+    fault: Callable[[], None]
+
+    def list_actors(self):  # type: ignore[no-untyped-def]
+        self.mend()
+        try:
+            return super().list_actors()
+        finally:
+            self.fault()
+
+
+def test_the_room_says_when_the_matter_list_could_not_be_loaded(tmp_path, monkeypatch) -> None:
+    service = make_service(tmp_path)
+    good = run_until(service, "routine", "A06")
+    bad = run_until(service, "specialist-revision", "B10")
+    path = service.store.path
+    # The record of the requester, which every request of theirs reads first. A matter
+    # list stops on it, because it is no matter's row. A matter whose own rows cannot be
+    # read no longer stops the list (the test below).
+    with service.store.reading() as connection:
+        (stored,) = connection.execute(
+            "SELECT body FROM actors WHERE actor_id = ?", (REQUESTER,)
+        ).fetchone()
+
+    def write(body: str) -> Callable[[], None]:
+        def run() -> None:
+            with service.store.transaction() as connection:
+                connection.execute(
+                    "UPDATE actors SET body = ? WHERE actor_id = ?", (body, REQUESTER)
+                )
+
+        return run
+
+    room = _FaultAfterTheActorsLoaded(service.store, export_root=service.export_root)
+    room.mend, room.fault = write(stored), write(stored[:40])
+    room.fault()
+    api = PilotApi(room)
+    status, answer, _ = api.handle("GET", "/pilot/api/matters", {"X-Pilot-Actor": REQUESTER})
+    assert status == 422
+    assert answer["message"].startswith(f"the record of actor {REQUESTER} cannot be read")
+    assert room.list_matters(OTHER_OWNER) == []
+    out = _run_node(tmp_path, monkeypatch, room, LIST_FAULT_SCRIPT, REQUESTER, OWNER, OTHER_OWNER)
+    nothing_visible = "No matter is visible to this role."
+    not_loaded = "The matter list could not be loaded."
+
+    assert out["errors"] == []
+    # The requester is told that the list could not be loaded, and why, in the server's
+    # words. The page used to say that no matter is visible to the role, which was untrue:
+    # the requester has two matters. No entry is shown. Opening a new matter is still
+    # offered.
+    requester = out[REQUESTER]
+    assert requester["alert"] == [not_loaded, answer["message"]]
+    assert requester["entries"] == [] and requester["muted"] == []
+    assert nothing_visible not in requester["reads"]
+    assert requester["scenarios"] > 0
+    # A reviewer's list is not affected: both matters, and no error.
+    assert out[OWNER]["entries"] == [good, bad]
+    assert out[OWNER]["alert"] == [] and not_loaded not in out[OWNER]["reads"]
+    # A list that loaded and is empty still says so, and is not called an error.
+    assert out[OTHER_OWNER]["entries"] == [] and out[OTHER_OWNER]["alert"] == []
+    assert out[OTHER_OWNER]["muted"] == [nothing_visible]
+
+    # The room says it for any answer that is not the list, not only for that one. With the
+    # requester's record gone from the store, their list answers 403 and another message,
+    # and the page shows that one. The row is taken out and put back on a connection that
+    # does not enforce the references to it, as someone editing the file could.
+    def without_the_record(run: str, *args: str) -> Callable[[], None]:
+        def change() -> None:
+            connection = sqlite3.connect(path)
+            try:
+                connection.execute(run, args)
+                connection.commit()
+            finally:
+                connection.close()
+
+        return change
+
+    room.mend()
+    room.mend = without_the_record(
+        "INSERT OR IGNORE INTO actors (actor_id, body) VALUES (?, ?)", REQUESTER, stored
+    )
+    room.fault = without_the_record("DELETE FROM actors WHERE actor_id = ?", REQUESTER)
+    room.fault()
+    status, answer, _ = api.handle("GET", "/pilot/api/matters", {"X-Pilot-Actor": REQUESTER})
+    unknown = f"unknown actor {REQUESTER!r}: a supplied name is not an identity"
+    assert (status, answer["message"]) == (403, unknown)
+    out = _run_node(tmp_path, monkeypatch, room, LIST_FAULT_SCRIPT, REQUESTER, OWNER)
+    assert out["errors"] == []
+    requester = out[REQUESTER]
+    assert requester["alert"] == [not_loaded, unknown]
+    assert requester["entries"] == [] and requester["muted"] == []
+    assert nothing_visible not in requester["reads"]
+    assert out[OWNER]["entries"] == [good, bad] and out[OWNER]["alert"] == []
+
+
+def test_a_requesters_list_keeps_the_matters_it_can_read(tmp_path, monkeypatch) -> None:
+    service = make_service(tmp_path)
+    good = run_until(service, "routine", "A06")
+    bad = run_until(service, "specialist-revision", "B10")
+    # One stored version the application cannot read. Until 2026-11-30 the requester's
+    # whole list stopped with the error of that matter, and the room showed them no entry.
+    with service.store.transaction() as connection:
+        (stored,) = connection.execute(
+            "SELECT body FROM matter_versions WHERE matter_id = ? AND version = 2", (bad,)
+        ).fetchone()
+        connection.execute(
+            "UPDATE matter_versions SET body = substr(body, 1, 200) WHERE matter_id = ? AND "
+            "version = 2",
+            (bad,),
+        )
+    api = PilotApi(service)
+    status, view, _ = api.handle("GET", f"/pilot/api/matters/{bad}", {"X-Pilot-Actor": REQUESTER})
+    assert status == 422 and view["message"].startswith(f"version 2 of matter {bad} cannot")
+    out = _run_node(tmp_path, monkeypatch, service, LIST_KEEPS_SCRIPT, good, bad, REQUESTER, OWNER)
+
+    assert out["errors"] == []
+    # Both matters are listed, and the list is not called an error. The matter that can be
+    # read has the label of its status. The other one says "Cannot be read", which is none
+    # of the six stages and not its pilot state, "review".
+    assert out["entries"] == [good, bad] and out["alerts"] == 0
+    assert out["pills"] == {good: ["In review"], bad: ["Cannot be read"]}
+    assert "The matter list could not be loaded." not in out["reads"]
+    [pill] = out["pills"][bad]
+    assert not any(pill.startswith(label) for _, label in REQUESTER_STAGES)
+    assert len(REQUESTER_STAGES) == 6 and pill != "review"
+    # The matter that can be read opens as it always did.
+    assert out["opened"] == {
+        "title": f"{good}: " + out["titles"][good],
+        "status": "Status: In review",
+    }
+    assert out["flashAfterGood"] == ""
+    # Opening the other one shows the error of its view, in the server's words, and no
+    # matter. The list beside it still shows both entries.
+    assert out["refused"] == {"flash": view["message"], "kind": "error", "pane": ""}
+    assert out["pillsAfter"] == out["pills"]
+    # Nothing of the stored text reaches the requester: not its beginning, not the place
+    # where it breaks off, and no word of the library that read it.
+    for text in (stored[:30], stored[170:200], "input_value", "pydantic", "validation error"):
+        assert text not in out["reads"] and text not in out["readsAfter"], text
+    # A reviewer's list is as it was: the pilot state of both matters.
+    assert out["ownerPills"] == {good: ["review"], bad: ["review"]}
+    assert "Cannot be read" not in out["ownerReads"]
+
+
+def test_the_room_says_when_the_actors_could_not_be_loaded(tmp_path, monkeypatch) -> None:
+    service = make_service(tmp_path)
+    run_until(service, "routine", "A06")
+    # One actor record the application cannot read. The actor list, which the page loads
+    # first, answers with the error that names the actor (tests/test_pilot_stored_rows.py).
+    with service.store.transaction() as connection:
+        (stored,) = connection.execute(
+            "SELECT body FROM actors WHERE actor_id = ?", (OTHER_OWNER,)
+        ).fetchone()
+        connection.execute(
+            "UPDATE actors SET body = substr(body, 1, 40) WHERE actor_id = ?", (OTHER_OWNER,)
+        )
+    api = PilotApi(service)
+    status, answer, _ = api.handle("GET", "/pilot/api/actors", {})
+    assert status == 422
+    assert answer["message"].startswith(f"the record of actor {OTHER_OWNER} cannot be read")
+    out = _run_node(tmp_path, monkeypatch, service, ACTORS_FAULT_SCRIPT)
+    not_loaded = "The actors could not be loaded."
+
+    # The page read the actors out of whatever came back, so its script failed on this
+    # answer and the page stayed as it was served, with no word about a fault. It now shows
+    # the alert with the server's message. No role can be chosen, no matter list is asked
+    # for, and the notice above stays the one the page was served with.
+    assert out["errors"] == []
+    assert out["alert"] == [not_loaded, answer["message"]] and out["alerts"] == 1
+    assert (out["roles"], out["list"], out["create"]) == (0, 0, 0)
+    assert out["asked"] == ["/pilot/api/actors"]
+    assert out["notice"].startswith("Simulated local roles. Selecting an actor is not")
+    assert "Choose a role, then a matter." not in out["reads"]
+    assert stored[:12] not in out["reads"] and "pydantic" not in out["reads"]
+
+    # With the record as the application wrote it, the page loads as it always did.
+    with service.store.transaction() as connection:
+        connection.execute("UPDATE actors SET body = ? WHERE actor_id = ?", (stored, OTHER_OWNER))
+    out = _run_node(tmp_path, monkeypatch, service, ACTORS_FAULT_SCRIPT)
+    assert out["errors"] == [] and out["alert"] == [] and out["alerts"] == 0
+    assert out["roles"] == 6 and out["list"] == 1
+    assert out["asked"] == ["/pilot/api/actors", "/pilot/api/matters"]
+    assert not_loaded not in out["reads"] and "Choose a role, then a matter." in out["reads"]
 
 
 def test_triage_verbs_take_a_typed_reason_in_the_room(tmp_path, monkeypatch) -> None:

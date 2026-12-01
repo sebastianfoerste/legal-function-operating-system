@@ -278,7 +278,18 @@ a comment written, resolved or reopened after the package was prepared (any chan
 state of a comment) or another final approver assigned in place of the one who approved
 ends the delivery. The route then answers 403
 `permission_denied` with a sentence that says why, and the stored manifest and its files
-are kept. The matter view (`GET /pilot/api/matters/{id}`) carries the same answer for both
+are kept. In two cases nothing has to have changed in the matter after the package was
+prepared, and the sentence names no cause: a package of a store written before 2026-11-30
+whose approval has to be given again, and a matter that is held because the store lost
+one of its comments while its reviewed state is the one the package was prepared on. It
+then reads "The package prepared earlier is no longer approved as the matter stands
+now.", and the explanation in `requester_status` begins with it. A change to the state of
+a comment ends the delivery for good: the reviewed
+state also counts how often a comment was reopened, so a comment put back into the state
+it had does not bring the delivery back, and a new final approval and a new
+`prepare_delivery` are needed. The earlier approver assigned again is the one step that
+brings a delivery back, where it ended because another approver was assigned. The matter
+view (`GET /pilot/api/matters/{id}`) carries the same answer for both
 kinds of reader as `package`: `{"may_open": true, "reason": null}` while the package may
 be opened, `{"may_open": false, "reason": null}` when none was ever prepared, and
 `{"may_open": false, "reason": "<sentence>"}` when one was prepared and its delivery has
@@ -291,6 +302,16 @@ the delivery stands but its
 `customer-package.html` is missing from the export folder, the route answers 404
 `not_found` and names the missing file.
 
+The route opens the file from the folder the manifest of that delivery names. The first
+package of a version is in `<matter>/v<n>/delivery`. A later package for the same version
+has a folder of its own beside it (`delivery-2`, then `delivery-3`), so an earlier package
+of the version is never written over, and the route serves the one that stands. A folder
+that a stored manifest names has to be a folder of its matter under the export root. A
+manifest that names another folder, outside the export root or of another matter, is
+answered 422 `invalid_command` as a manifest that cannot be read, with the problem in the
+field `folder`, by the package route and by every view of the matter, and no file is
+served.
+
 `requester_status` also goes by whether a package can be prepared. A matter that is
 `approved` while `prepare_delivery` would be refused has the stage `in_review` and the
 label "In review", not `approved` and "Approved". Its explanation is "The review was
@@ -301,7 +322,19 @@ from you.". The service asks the evidence that transition needs (`export_gate_pa
 once, for the requester's view and for their matter list. The explanation names no cause,
 and the requester's view carries none of the gate's checks or reasons. A reviewer's view
 is unchanged: it lists `prepare_delivery` under `allowed` with that evidence, and the
-gate's checks under `eligibility`.
+gate's checks under `eligibility`. An approval that ended because a comment was resolved
+or reopened after it stays ended whatever state the comment is put into afterwards, so
+such a matter keeps the stage `in_review` until a new final approval is given.
+
+`approve` answers 409 `transition_blocked` for a matter from whose approval no package
+could be prepared. Since 2026-11-30 its evidence includes `pilot_scope_met` and
+`listed_documents_checked`. The first fails while a pilot scope hold applies, with the
+charter exclusion as its `detail`. The second fails while the intake lists a matter
+document that was not checked against its recorded hash, and its `detail` names the
+document. A reviewer's view lists both under `allowed`, in the evidence of `approve`,
+before the command is sent. A store written before that day can hold a matter that was
+approved in such a case. It stays `approved`, with the stage `in_review` for its
+requester, until it is amended, sent back with `request_revision` or withdrawn.
 
 `package` is the answer to whether a package may be opened. The lists of manifests in the
 matter view do not say it. In a requester's view, `delivery` holds the manifest of the
@@ -318,12 +351,61 @@ role. For a business requester each entry also carries `requester_status_label`,
 for a matter that is `ready_for_delivery` after its delivery ended and "Closed: withdrawn
 without delivery" for a withdrawn one. The service puts both together in one place, so
 the list and the view cannot differ. The review room shows a requester that label in the
-list and every other role the pilot state. No other role's entry has the key.
+list and every other role the pilot state. No other role's entry has the key. The label is
+built from the stored rows of the matter, the current version first. If the store holds a
+current version that cannot be read, that matter's own view answers 422 `invalid_command`
+and "version N of matter X cannot be read from the store". A requester's list still
+answers 200 and keeps the matter. The entry of that matter has no
+`requester_status_label`. It carries `requester_status_error` instead, the message of that
+view, so no label is made up for the matter and the matter is not left out. Every other
+entry keeps its label. The same holds for a matter whose current version row is missing,
+with the view's message "matter X has no version N". The review room shows "Cannot be
+read" in the pill of such an entry, which is none of the six stages and never the pilot
+state, and the error of the view when the entry is opened. A fault that is not one
+matter's still stops the list: an unknown actor, or the record of the actor who asks when
+it cannot be read. The review room then shows "The matter list could not be loaded." and
+the server's message where the list was. It says "No matter is visible to this role." only
+for a list that loaded and is empty.
+
+The status also reads the matter's comments and its manifests, in every state, and it asks
+the export gate while the matter is `approved` or `ready_for_delivery`. The gate reads the
+proposed changes of the current version and the records of the actors who signed off or
+approved. If one of these rows cannot be read, the requester's view answers, and their
+list carries in the entry of the matter, "a comment on matter X", "a proposed change of
+version N of matter X", "the record of an actor who decided on matter X" or "a manifest of
+matter X", followed by "cannot be read from the store". The message
+names the matter and the kind of row, says how many problems the stored text has and in
+which field the first one is, and repeats nothing of that text; the third names no actor. A
+request whose own actor record cannot be read answers "the record of actor A cannot be read
+from the store". The same message names the actor a matter owner names in `assign` and, to
+a reviewer, an actor assigned to the matter. For an assigned actor who has signed off or
+approved, a reviewer can be answered with the message on an actor who decided instead.
+
+Every other stored row the pilot reads answers in the same words, and none answers with
+the validation library's own message or a JSON decoder's. A finding of the current
+version, which no requester's view reads, is named "a finding of version N of matter X". A
+stored manifest is named "a manifest of matter X": every view of the matter reads every
+manifest of it, and the package route reads the manifest of the package it opens. A
+manifest is read at its top level: each field the application writes has to be there with
+its JSON type, and a key the application does not write is not passed on. The stored
+revision request, which `submit_revision` and a reviewer's view of a matter in
+`revision_requested` read, is named "the latest revision request on matter X". Where every
+actor record is read at once, the message names the record that cannot be read, "the
+record of actor A". `GET /pilot/api/actors` stops with it and gives no actors, because an
+actor record is installation data and the fault must be seen. The review room then shows
+"The actors could not be loaded." and that message, and loads nothing else.
+`prepare_delivery` and `export_internal_review`, which read every actor record for the
+names in the files they write, stop with it too and write nothing; for the record of an
+actor who signed off or approved they are answered with the message on an actor who
+decided, which the gate gives first. Both commands also read every stored manifest of the
+matter, for the folders that are taken, and stop on one that cannot be read before they
+write anything.
 
 Answers to a refused request or command:
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
+| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer (`true` and `false` are not integers here) or whose `args` is not an object (a command without arguments may leave `args` out or send `null`); a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, or with a `document_base64` that is not base64; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
 | 401 | `actor_required` | No actor header |
 | 403 | `host_not_allowed` | The `Host` header is not this server |
 | 403 | `origin_not_allowed` | The `Origin` header names another origin |
@@ -332,7 +414,12 @@ Answers to a refused request or command:
 | 409 | `stale_submission` | The matter changed; `current_revision` is returned |
 | 409 | `transition_blocked` | Evidence is missing; `evidence` lists each item |
 | 409 | `export_blocked` | The export gate refused; `checks` lists each condition |
-| 422 | `invalid_command` | Unknown command or invalid arguments |
+| 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that cannot be read. For such a row the message says what the row is, naming the matter, or the actor for an actor record, says how many problems the stored text has and in which field the first one is, and repeats nothing of the stored text |
+
+The server refuses a POST that it cannot read before the pilot API sees it, with `error`
+alone: 415 `unsupported_media_type` unless the content type is `application/json`, 400
+`invalid_content_length`, 413 `payload_too_large` for a body above 1 MiB, and 400
+`invalid_json` for a body that is not a JSON object.
 
 Scripted fixture timestamps cannot be set through this API.
 

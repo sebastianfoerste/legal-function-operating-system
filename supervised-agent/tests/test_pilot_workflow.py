@@ -1211,7 +1211,12 @@ def test_reviewed_document_names_the_deciding_role_and_decision_time(tmp_path) -
 def test_draft_redline_names_deciders_and_does_not_depend_on_export_time(tmp_path) -> None:
     service = make_service(tmp_path)
     matter_id = run_until(service, "specialist-revision", "B19")
-    folder = tmp_path / "exports" / matter_id / "v2" / "internal-review"
+    # The script exported this version once, at B11, before any change was decided. A later
+    # export of the same version gets a folder of its own beside that one, so each stored
+    # manifest keeps the files it lists.
+    scripted = tmp_path / "exports" / matter_id / "v2" / "internal-review"
+    at_b11 = {path.name: path.read_bytes() for path in scripted.iterdir()}
+    folder = tmp_path / "exports" / matter_id / "v2" / "internal-review-2"
     service.export_internal_review(OWNER, matter_id, revision(service, matter_id))
     draft = (folder / "draft-redline.docx").read_bytes()
     summary = (folder / "internal-review.md").read_bytes()
@@ -1227,8 +1232,13 @@ def test_draft_redline_names_deciders_and_does_not_depend_on_export_time(tmp_pat
         export_root=tmp_path / "exports",
     )
     later.export_internal_review(OWNER, matter_id, revision(later, matter_id))
+    again = tmp_path / "exports" / matter_id / "v2" / "internal-review-3"
+    assert (again / "draft-redline.docx").read_bytes() == draft
+    assert (again / "internal-review.md").read_bytes() != summary
+    # The two earlier exports are as they were written.
     assert (folder / "draft-redline.docx").read_bytes() == draft
-    assert (folder / "internal-review.md").read_bytes() != summary
+    assert (folder / "internal-review.md").read_bytes() == summary
+    assert {path.name: path.read_bytes() for path in scripted.iterdir()} == at_b11
 
 
 def test_package_writer_refuses_data_that_did_not_pass_the_delivery_gate(tmp_path) -> None:

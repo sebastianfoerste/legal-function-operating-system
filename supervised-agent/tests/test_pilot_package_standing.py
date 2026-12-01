@@ -10,12 +10,16 @@ requester as "In review", not as a package to accept. The requester's view lists
 manifest of the package that may be opened, and their matter list shows the label of their
 status in place of the pilot state. An approved matter from whose approval no package can
 be prepared is shown to its requester as "In review" too, and is not told that a package is
-being prepared. The last tests hold the runbook, the API guide and the capability record to
-the sentences that describe this. Everything here is synthetic.
+being prepared. A comment that is resolved or reopened after a final approval ends that
+approval for good: put back into the state it had, it brings neither the approval nor the
+package back, and only the earlier approver assigned again does. The last tests hold the
+runbook, the API guide and the capability record to the sentences that describe this.
+Everything here is synthetic.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -24,11 +28,20 @@ from typing import Any
 
 import pytest
 
+from src.pilot import requester_status
 from src.pilot.api import PilotApi, encode
 from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.review_room import REVIEW_ROOM_HTML
 from src.pilot.scenario_runner import ScenarioRunner
-from src.pilot.service import PilotService
+from src.pilot.service import (
+    InvalidCommandError,
+    MissingVersionError,
+    NotFoundError,
+    PilotService,
+    UnreadableRowError,
+    VersionBody,
+)
+from src.pilot.store import canonical
 from tests.pilot_support import (
     APPROVER_GC,
     APPROVER_LEAD,
@@ -36,6 +49,7 @@ from tests.pilot_support import (
     OWNER,
     REQUESTER,
     SPECIALIST,
+    approving_as_until_2026_11_30,
     change_id,
     event_types,
     make_service,
@@ -55,6 +69,8 @@ CHANGED = (
     "The package prepared earlier is no longer approved: the matter changed after it was "
     "prepared."
 )
+# Said where nothing has to have changed in the matter after the package was prepared.
+NOT_APPROVED_NOW = "The package prepared earlier is no longer approved as the matter stands now."
 NOT_THE_ACCEPTED_ONE = (
     "The package stored for this matter cannot be opened: it is not the package whose "
     "delivery was accepted."
@@ -88,12 +104,15 @@ def _stored_page(service: PilotService, matter: str) -> str:
 
     with service.store.reading() as connection:
         row = connection.execute(
-            "SELECT version FROM deliverable_manifests WHERE matter_id = ? AND kind = "
+            "SELECT version, body FROM deliverable_manifests WHERE matter_id = ? AND kind = "
             "'delivery_package' ORDER BY manifest_id DESC LIMIT 1",
             (matter,),
         ).fetchone()
-    folder = service.export_root / matter / f"v{row['version']}" / "delivery"
-    return (folder / "customer-package.html").read_text(encoding="utf-8")
+    # The folder the manifest names. The first package of a version has `delivery`, and a
+    # later one for the same version a folder of its own beside it (`delivery-2`).
+    named = json.loads(row["body"])["folder"]
+    assert named.startswith(f"{matter}/v{row['version']}/delivery"), named
+    return (service.export_root / named / "customer-package.html").read_text(encoding="utf-8")
 
 
 def _stored_manifests(service: PilotService, matter: str) -> list[dict[str, Any]]:
@@ -482,6 +501,28 @@ ENDED = (
     "it was prepared. Legal has to review the matter again before a package is ready for you."
 )
 TOLD_ENDED = ("in_review", "In review", ENDED, "No action needed from you.", False)
+# The same stage and next step where the delivery ended and no change to the matter is
+# named: the first sentence is the room's, and no cause follows it.
+ENDED_AS_IT_STANDS = (
+    f"{NOT_APPROVED_NOW} Legal has to work on the matter again before a package is ready for "
+    "you."
+)
+TOLD_ENDED_AS_IT_STANDS = (
+    "in_review",
+    "In review",
+    ENDED_AS_IT_STANDS,
+    "No action needed from you.",
+    False,
+)
+# What the export gate says of a final approval of the recipe in use until 2026-11-30, and
+# of one that a later change to a comment ended.
+BOUND_BY_THE_EARLIER_RECIPE = (
+    "is bound to the reviewed state as it was computed until 2026-11-30, without the count of "
+    "how often a comment was reopened; it has to be given again"
+)
+PREDATES_A_CHANGE = "predates a later change decision or comment resolution"
+BOUND_EARLIER = f"final_approval:General Counsel {BOUND_BY_THE_EARLIER_RECIPE}"
+PREDATES = f"final_approval:General Counsel {PREDATES_A_CHANGE}"
 
 
 def _told(api: PilotApi, matter: str) -> tuple[str, str, str, str, bool]:
@@ -606,34 +647,69 @@ def test_the_requester_status_follows_the_delivery_while_the_matter_stays_ready(
     )
 
 
-def test_resolving_a_note_ends_the_delivery_and_reopening_it_restores_the_delivery(
+def _reviewed(api: PilotApi, matter: str) -> str:
+    """The reviewed state of the matter as it stands now, as a reviewer's view gives it."""
+
+    return str(_view(api, OWNER, matter)["version"]["review_hash"])
+
+
+def _final_approval_in_the_gate(api: PilotApi, matter: str) -> str:
+    """What the export gate says of the reviewer decisions the matter needs."""
+
+    checks = _view(api, OWNER, matter)["eligibility"]["checks"]
+    [check] = [c for c in checks if c["check_id"] == "required_reviewer_decisions"]
+    return f"{check['status']}: {check['detail']}"
+
+
+def _failing_in_the_gate(api: PilotApi, matter: str) -> list[str]:
+    """The checks of the export gate that do not pass, as a reviewer's view lists them."""
+
+    checks = _view(api, OWNER, matter)["eligibility"]["checks"]
+    return [f"{c['check_id']}: {c['detail']}" for c in checks if c["status"] != "pass"]
+
+
+def _accept_is_refused(api: PilotApi, matter: str) -> None:
+    status, answer = _post(api, REQUESTER, matter, "accept_delivery", note=ACCEPTANCE)
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    assert [e["name"] for e in answer["evidence"] if not e["ok"]] == ["delivery_manifest_current"]
+    assert state(api.service, matter) == "ready_for_delivery"
+
+
+def test_resolving_a_note_ends_the_delivery_and_reopening_it_does_not_bring_it_back(
     tmp_path,
 ) -> None:
     # The reviewed state covers the state of every comment, so any change to one after the
-    # package was prepared ends the delivery. Here no comment is written and none is
-    # reopened: a note that was open when the package was prepared is resolved.
+    # package was prepared ends the delivery. Here no comment is written: a note that was
+    # open when the package was prepared is resolved, and then reopened.
     api, service, matter, note = _ready_with_an_open_note(tmp_path)
     readers = READERS["routine"]
     _offered(api, matter, readers)
     assert _told(api, matter) == TOLD_READY
     kept = _kept(service, matter)
     events = event_types(service, matter)
+    at_approval = _reviewed(api, matter)
+    stands = "pass: 1 required decision(s) bound to this version"
+    ended = "fail: final_approval:Reviewer predates a later change decision or comment resolution"
+    assert _final_approval_in_the_gate(api, matter) == stands
 
     # An answer to the note changes no comment's state and ends nothing.
-    service.respond_comment(
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "respond_comment",
         comment_id=note,
         body="An answer to the note, written after the package was prepared.",
     )
+    assert _reviewed(api, matter) == at_approval
     _offered(api, matter, readers)
     assert _told(api, matter) == TOLD_READY
 
-    service.resolve_comment(
+    _do(
+        api,
         APPROVER_LEAD,
         matter,
-        revision(service, matter),
+        "resolve_comment",
         comment_id=note,
         resolution="Read and noted; nothing changes in the package.",
     )
@@ -643,23 +719,68 @@ def test_resolving_a_note_ends_the_delivery_and_reopening_it_restores_the_delive
     assert _told(api, matter) == TOLD_ENDED
     assert _kept(service, matter) == kept
 
-    # The way back is the opposite step: reopened, the note is in the state it had when the
-    # package was prepared. The delivery stands again, for every reader and in the status.
-    service.reopen_comment(
+    # Reopened, the note is open again, as it was when the package was prepared. Until
+    # 2026-11-30 that brought the delivery back. It does not any more: the thread was
+    # reopened, and the reviewed state counts that.
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "reopen_comment",
         comment_id=note,
         reason="The note stays open until the delivery is accepted.",
     )
     assert state(service, matter) == "ready_for_delivery"
     assert event_types(service, matter)[-1] == "comment_reopened"
-    _offered(api, matter, readers)
-    assert _told(api, matter) == TOLD_READY
+    [thread] = [c for c in _view(api, OWNER, matter)["comments"] if c["comment_id"] == note]
+    assert (thread["state"], thread["reopen_count"]) == ("open", 1)
+    assert _reviewed(api, matter) != at_approval
+    # The same answer everywhere: the final approval in the gate, the package route and the
+    # package line for every reader, the requester's `delivery`, status and matter list,
+    # and the acceptance.
+    assert _final_approval_in_the_gate(api, matter) == ended
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
     assert _kept(service, matter) == kept
 
+    # Another round changes nothing: resolved again and reopened again, it stays ended.
+    _do(api, OWNER, matter, "resolve_comment", comment_id=note, resolution="Settled once more.")
+    _refused(api, matter, readers, CHANGED)
+    _do(api, OWNER, matter, "reopen_comment", comment_id=note, reason="Open once more, as before.")
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _kept(service, matter) == kept
+
+    # What brings a package back is a new final approval and a new `prepare_delivery`.
+    first = _stored_page(service, matter)
+    _do(
+        api,
+        APPROVER_LEAD,
+        matter,
+        "request_revision",
+        comment_ids=[note],
+        note="The note was reopened and has to be answered before delivery.",
+    )
+    _do(api, OWNER, matter, "respond_comment", comment_id=note, body="Answered; no change.")
+    _do(api, OWNER, matter, "submit_revision", note="The reopened note is answered.")
+    _do(api, APPROVER_LEAD, matter, "resume_review")
+    _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
+    assert _told(api, matter) == TOLD_APPROVED
+    _refused(api, matter, readers, CHANGED)  # approved again; the stored package is the old one
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _final_approval_in_the_gate(api, matter) == stands
+    _offered(api, matter, readers)
+    assert _told(api, matter) == TOLD_READY
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "Ready for you")
+    earlier, latest = _stored_manifests(service, matter)
+    assert earlier["review_hash"] == at_approval
+    assert latest["review_hash"] == _reviewed(api, matter) != at_approval
+    assert _stored_page(service, matter) != first
+
     # It is the delivery the requester can accept, and the accepted package stays open.
-    service.accept_delivery(REQUESTER, matter, revision(service, matter), note=ACCEPTANCE)
+    _do(api, REQUESTER, matter, "accept_delivery", note=ACCEPTANCE)
     row = _view(api, OWNER, matter)["matter"]
     assert (row["state"], row["closed_outcome"]) == ("closed", "delivered_locally_and_accepted")
     _offered(api, matter, readers)
@@ -673,10 +794,11 @@ def test_an_open_question_overrides_the_action_after_a_delivery_ended(tmp_path) 
 
     # The owner reopens the question that was put to the requester. That changes the
     # reviewed state, so the delivery ends, and the requester has a question to answer.
-    service.reopen_comment(
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "reopen_comment",
         comment_id=question["comment_id"],
         reason="The answer needs one more detail before delivery.",
     )
@@ -689,27 +811,93 @@ def test_an_open_question_overrides_the_action_after_a_delivery_ended(tmp_path) 
     assert _told(api, matter) == asked
 
     # The requester answers, and the question stays open until the owner resolves it.
-    service.respond_comment(
+    _do(
+        api,
         REQUESTER,
         matter,
-        revision(service, matter),
+        "respond_comment",
         comment_id=question["comment_id"],
         body="The detail is in section 3 of the order form.",
     )
     assert _told(api, matter) == asked
-    # Resolved again, the comments are in the state the approval was given on. The
-    # delivery stands again, and so does the status of a standing delivery.
-    service.resolve_comment(
+    # Resolved again, the question is in the state it had when the approval was given.
+    # Until 2026-11-30 the delivery stood again from here. It stays ended: the question was
+    # reopened and got a new answer and a new resolution after the approval. The requester
+    # has nothing left to answer and nothing to accept.
+    at_approval = _stored_manifests(service, matter)[-1]["review_hash"]
+    _do(
+        api,
         OWNER,
         matter,
-        revision(service, matter),
+        "resolve_comment",
         comment_id=question["comment_id"],
         resolution="Answer read; nothing changes in the package.",
         evidence_refs=["synthetic:order-form-section-3"],
     )
     assert state(service, matter) == "ready_for_delivery"
-    assert _view(api, REQUESTER, matter)["package"] == {"may_open": True, "reason": None}
-    assert _told(api, matter) == TOLD_READY
+    [again] = _view(api, REQUESTER, matter)["clarifications"]
+    assert (again["state"], again["reopen_count"]) == ("resolved", 1)
+    assert _reviewed(api, matter) != at_approval
+    _refused(api, matter, READERS["specialist-revision"], CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
+    # The final approval is what ended. The specialist's sign-off is bound to the version
+    # and its content, not to the comments, and stands as before.
+    assert _final_approval_in_the_gate(api, matter) == (
+        "fail: final_approval:General Counsel predates a later change decision or comment "
+        "resolution"
+    )
+
+
+def test_a_comment_reopened_before_the_approval_and_again_after_it_stays_counted(
+    tmp_path,
+) -> None:
+    # The reviewed state holds how often a comment was reopened, not only that it was. In
+    # the second script a critical comment is reopened once before the final approval and
+    # is resolved when the approval is given. Reopened and resolved once more after the
+    # package was prepared, it is in the same state with another count, and the delivery
+    # stays ended.
+    api, service, matter = _ready(tmp_path, "specialist-revision")
+    readers = READERS["specialist-revision"]
+    [earlier] = [c for c in _view(api, OWNER, matter)["comments"] if c["reopen_count"]]
+    assert (earlier["state"], earlier["severity"], earlier["reopen_count"]) == (
+        "resolved",
+        "critical",
+        1,
+    )
+    at_approval = _reviewed(api, matter)
+    assert _stored_manifests(service, matter)[-1]["review_hash"] == at_approval
+    _offered(api, matter, readers)
+
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "reopen_comment",
+        comment_id=earlier["comment_id"],
+        reason="One more look at the Finance note before delivery.",
+    )
+    _refused(api, matter, readers, CHANGED)
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "resolve_comment",
+        comment_id=earlier["comment_id"],
+        resolution="The Finance note for ninety days stands as filed.",
+        evidence_refs=["synthetic:finance-confirmation-note-90-days"],
+    )
+
+    [again] = [
+        c for c in _view(api, OWNER, matter)["comments"] if c["comment_id"] == earlier["comment_id"]
+    ]
+    assert (again["state"], again["severity"], again["reopen_count"]) == ("resolved", "critical", 2)
+    assert _reviewed(api, matter) != at_approval
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
 
 
 def test_the_status_goes_by_the_answer_the_accept_button_goes_by(tmp_path) -> None:
@@ -1019,6 +1207,733 @@ def test_the_list_follows_the_delivery_while_the_matter_stays_ready(tmp_path) ->
     assert _listed_and_told(api, matter) == ("closed", "Closed: delivered locally and accepted")
 
 
+# -- a matter whose stored version cannot be read --------------------------------------
+
+# A requester's list builds the status of each matter from its current version. A version
+# body the application cannot read is a fault in the store. It is not hidden: the matter's
+# own view stops with an error that names the matter and the version and repeats nothing of
+# the stored text. Until 2026-11-30 the requester's whole list stopped with that error. By
+# the owner's decision of 2026-11-25 the list keeps the matters it can read: it answers, the
+# entry of that matter carries the error where the label would be, no label is invented for
+# it, the matter is not left out, and every other entry is as it was.
+A_KEY_IN_THE_STORE = "A key written into the store by hand"
+
+
+def _retyped(body: str, **fields: Any) -> str:
+    return json.dumps({**json.loads(body), **fields})
+
+
+def _a_fact_under_a_key_of_its_own(body: str) -> str:
+    stored = json.loads(body)
+    stored["intake"]["facts"] = {A_KEY_IN_THE_STORE: 5}
+    return json.dumps(stored)
+
+
+ONE_PROBLEM_IN_THE_TEXT = (
+    "1 problem(s) in the stored version, the first in the text as a whole (json_invalid)"
+)
+UNREADABLE = [
+    pytest.param(lambda body: "not json", ONE_PROBLEM_IN_THE_TEXT, id="no JSON at all"),
+    pytest.param(lambda body: body[:200], ONE_PROBLEM_IN_THE_TEXT, id="JSON cut short"),
+    pytest.param(lambda body: "", ONE_PROBLEM_IN_THE_TEXT, id="an empty text"),
+    pytest.param(
+        lambda body: "{}",
+        f"{sum(f.is_required() for f in VersionBody.model_fields.values())} problem(s) in the "
+        "stored version, the first in the field version (missing)",
+        id="JSON of another shape",
+    ),
+    pytest.param(
+        lambda body: _retyped(body, required_final_tier=7, scope_exclusions="none"),
+        "2 problem(s) in the stored version, the first in the field required_final_tier "
+        "(string_type)",
+        id="two fields of another type",
+    ),
+    pytest.param(
+        _a_fact_under_a_key_of_its_own,
+        "1 problem(s) in the stored version, the first in the field intake (string_type)",
+        id="a key of the stored text",
+    ),
+]
+
+
+def _get(api: PilotApi, actor: str, path: str) -> tuple[int, Any]:
+    status, answer, _ = api.handle("GET", path, {"X-Pilot-Actor": actor})
+    return status, answer
+
+
+def _two_matters_in_review(tmp_path: Path) -> tuple[PilotApi, str, str, int]:
+    """Two matters of one requester, and the current version of the second."""
+
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    good = run_until(service, "routine", "A06")
+    bad = run_until(service, "specialist-revision", "B10")
+    assert [(m["matter_id"], m["requester_status_label"]) for m in _list(api, REQUESTER)] == [
+        (good, "In review"),
+        (bad, "In review"),
+    ]
+    version = _view(api, OWNER, bad)["matter"]["current_version"]
+    assert version == 2
+    return api, good, bad, version
+
+
+def _stored_body(service: PilotService, matter: str, version: int) -> str:
+    with service.store.reading() as connection:
+        row = connection.execute(
+            "SELECT body FROM matter_versions WHERE matter_id = ? AND version = ?",
+            (matter, version),
+        ).fetchone()
+    return str(row["body"])
+
+
+def _store_body(service: PilotService, matter: str, version: int, body: str) -> None:
+    with service.store.transaction() as connection:
+        connection.execute(
+            "UPDATE matter_versions SET body = ? WHERE matter_id = ? AND version = ?",
+            (body, matter, version),
+        )
+
+
+def _lists(api: PilotApi) -> tuple[list[dict[str, Any]], bytes]:
+    """The requester's list and a reviewer's list as the API answers them now."""
+
+    status, payload, _ = api.handle("GET", "/pilot/api/matters", {"X-Pilot-Actor": OWNER})
+    assert status == 200, payload
+    return _list(api, REQUESTER), encode(payload)
+
+
+def _kept_in_the_list(
+    api: PilotApi,
+    before: tuple[list[dict[str, Any]], bytes],
+    bad: str,
+    refused: tuple[int, Any],
+    *not_told: str,
+) -> None:
+    """The requester's list keeps every matter and marks the one that cannot be read.
+
+    ``before`` is what ``_lists`` gave before the row was damaged, and ``refused`` is what
+    the matter's own view answers now.
+    """
+
+    listed, reviewers = before
+    assert _get(api, REQUESTER, f"/pilot/api/matters/{bad}") == refused
+    status, payload = _get(api, REQUESTER, "/pilot/api/matters")
+    # The list answers. It has an entry for every matter it had, in the same order.
+    assert status == 200, payload
+    entries = payload["matters"]
+    assert [entry["matter_id"] for entry in entries] == [entry["matter_id"] for entry in listed]
+    for entry, was in zip(entries, listed, strict=True):
+        if entry["matter_id"] != bad:
+            # Every other matter is as it was: the same keys in the same order, and its label.
+            assert entry == was and list(entry) == [*LIST_KEYS, "requester_status_label"]
+            continue
+        # The matter that cannot be read is not left out and no label is made up for it.
+        # Where the label would be, the entry carries the error: the message of the view.
+        assert list(entry) == [*LIST_KEYS, "requester_status_error"]
+        assert entry["requester_status_error"] == refused[1]["message"]
+        # What the list always gave of the matter is as stored, the pilot state included.
+        assert {key: entry[key] for key in LIST_KEYS} == {key: was[key] for key in LIST_KEYS}
+    # Nothing of the stored text reaches the requester through the list.
+    for entry in entries:
+        for text in (*not_told, "input_value", "pydantic", "validation error"):
+            assert all(text not in str(value) for value in entry.values()), (text, entry)
+    # A reviewer's list is unchanged byte for byte.
+    assert _lists(api)[1] == reviewers
+
+
+@pytest.mark.parametrize(("damage", "problem"), UNREADABLE)
+def test_a_version_that_cannot_be_read_is_named_and_the_requesters_list_keeps_the_others(
+    tmp_path, damage: Callable[[str], str], problem: str
+) -> None:
+    api, good, bad, version = _two_matters_in_review(tmp_path)
+    service = api.service
+    before = _lists(api)
+    stored = _stored_body(service, bad, version)
+    _store_body(service, bad, version, damage(stored))
+
+    refused = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": f"version {version} of matter {bad} cannot be read from the store: {problem}",
+        },
+    )
+    # The matter's own view stops, for its requester and for a reviewer.
+    for actor in (REQUESTER, OWNER):
+        assert _get(api, actor, f"/pilot/api/matters/{bad}") == refused
+    # The error repeats nothing of the stored text: no value, and no key of it.
+    told = encode(refused[1]).decode("utf-8")
+    for text in (stored[:40], stored[160:200], A_KEY_IN_THE_STORE, "input_value", "pydantic"):
+        assert text not in told, text
+    # The requester's list no longer stops with it. It answers, keeps both matters and
+    # gives the error in the entry of the one that cannot be read.
+    _kept_in_the_list(api, before, bad, refused, stored[:40], stored[160:200], A_KEY_IN_THE_STORE)
+
+    # The fault is one matter's. The other one still opens for the requester.
+    assert _listed_and_told(api, good) == ("review", "In review")
+    # With the body as the application wrote it, the entry has its label again.
+    _store_body(service, bad, version, stored)
+    assert _listed_and_told(api, bad) == ("review", "In review")
+    assert _lists(api) == before
+
+
+def test_a_matter_without_its_current_version_is_kept_in_the_requesters_list(tmp_path) -> None:
+    # The neighbouring fault, where the error always named the matter: the row is gone.
+    # The view answers 404, and the list gives that message in the matter's entry.
+    api, good, bad, version = _two_matters_in_review(tmp_path)
+    before = _lists(api)
+    with api.service.store.transaction() as connection:
+        connection.execute("DELETE FROM matter_versions WHERE matter_id = ?", (bad,))
+    refused = (404, {"error": "not_found", "message": f"matter {bad} has no version {version}"})
+    for actor in (REQUESTER, OWNER):
+        assert _get(api, actor, f"/pilot/api/matters/{bad}") == refused
+    _kept_in_the_list(api, before, bad, refused)
+    assert _listed_and_told(api, good) == ("review", "In review")
+
+
+def test_a_fault_that_is_not_one_matters_still_stops_the_requesters_list(
+    tmp_path, monkeypatch
+) -> None:
+    # Only a row of the matter that cannot be read, or its missing version row, is kept in
+    # the entry. Every other error stops the list as before, with its own status.
+    api, good, bad, version = _two_matters_in_review(tmp_path)
+    listed = _list(api, REQUESTER)
+
+    # An actor the store does not know.
+    assert _get(api, "syn-nobody", "/pilot/api/matters") == (
+        403,
+        {
+            "error": "permission_denied",
+            "message": "unknown actor 'syn-nobody': a supplied name is not an identity",
+        },
+    )
+    # The record of the actor who asks is in its own test below
+    # (test_an_actors_own_record_that_cannot_be_read_names_the_actor).
+
+    # An error of another kind while a matter's status is built, raised for the second
+    # matter only: a refusal that is no stored row, a matter the store does not know, a row
+    # that cannot be read but is another matter's, and one that is no matter's.
+    status_of = PilotService._requester_status
+    for error, answer in (
+        (InvalidCommandError("not a stored row"), (422, "invalid_command", "not a stored row")),
+        (NotFoundError(f"unknown matter {bad}"), (404, "not_found", f"unknown matter {bad}")),
+        (
+            UnreadableRowError("a row of another matter", good),
+            (422, "invalid_command", "a row of another matter"),
+        ),
+        (
+            UnreadableRowError("the record of an actor", None),
+            (422, "invalid_command", "the record of an actor"),
+        ),
+        (MissingVersionError(good, 9), (404, "not_found", f"matter {good} has no version 9")),
+    ):
+
+        def raising(self, ctx, standing, comments, reason, error=error):
+            if ctx.matter_id == bad:
+                raise error
+            return status_of(self, ctx, standing, comments, reason)
+
+        monkeypatch.setattr(PilotService, "_requester_status", raising)
+        status, payload = _get(api, REQUESTER, "/pilot/api/matters")
+        assert (status, payload["error"], payload["message"]) == answer
+        assert "matters" not in payload
+    # The same two kinds of error, naming the matter itself, are kept in its entry.
+    for error in (UnreadableRowError("a row of this matter", bad), MissingVersionError(bad, 9)):
+
+        def raising(self, ctx, standing, comments, reason, error=error):
+            if ctx.matter_id == bad:
+                raise error
+            return status_of(self, ctx, standing, comments, reason)
+
+        monkeypatch.setattr(PilotService, "_requester_status", raising)
+        entries = _list(api, REQUESTER)
+        assert entries[0] == listed[0]
+        assert entries[1]["requester_status_error"] == str(error)
+        assert "requester_status_label" not in entries[1]
+    monkeypatch.setattr(PilotService, "_requester_status", status_of)
+    assert _list(api, REQUESTER) == listed and version == 2
+
+
+def test_the_history_names_an_earlier_version_that_cannot_be_read(tmp_path) -> None:
+    # The view and the list read the current version only. The history reads every version,
+    # and names the one it cannot read in the same words.
+    api, _, bad, version = _two_matters_in_review(tmp_path)
+    _store_body(api.service, bad, version - 1, "not json")
+    assert _listed_and_told(api, bad) == ("review", "In review")
+    assert _view(api, OWNER, bad)["matter"]["current_version"] == version
+    assert _get(api, OWNER, f"/pilot/api/matters/{bad}/history") == (
+        422,
+        {
+            "error": "invalid_command",
+            "message": f"version {version - 1} of matter {bad} cannot be read from the store: "
+            f"{ONE_PROBLEM_IN_THE_TEXT}",
+        },
+    )
+
+
+# -- the other stored rows a requester's status reads ---------------------------------
+
+# A requester's view and matter list read the matter's comments in every state. In
+# `approved` and `ready_for_delivery` their status also asks the export gate, which reads
+# the proposed changes of the current version and the records of the actors who signed
+# off or approved. One of these rows that the application cannot read stops the view and
+# the list as an unreadable version does. The error names the matter and the kind of row.
+# It names no reviewer and repeats nothing of the stored text, which holds what a
+# requester is not shown: the rationale of a change, a comment among reviewers, who
+# approved. The validation library's own message quoted that text.
+NOT_FOR_THE_REQUESTER = "Words in the store that a requester is not shown"
+# The kind of row, how it is found for a matter, and what the error calls it.
+A_CHANGE, A_COMMENT = "a proposed change", "a comment"
+AN_APPROVER, A_SPECIALIST = "the approver's record", "the specialist's record"
+DECIDED = "the record of an actor who decided on matter {matter}"
+STORED_ROWS = {
+    A_CHANGE: (
+        "SELECT rowid FROM changes WHERE matter_id = :matter AND version = (SELECT "
+        "current_version FROM matters WHERE matter_id = :matter) ORDER BY position LIMIT 1",
+        "changes",
+        "a proposed change of version {version} of matter {matter}",
+        "change",
+    ),
+    A_COMMENT: (
+        "SELECT rowid FROM comments WHERE matter_id = :matter ORDER BY rowid LIMIT 1",
+        "comments",
+        "a comment on matter {matter}",
+        "comment",
+    ),
+    AN_APPROVER: (
+        f"SELECT rowid FROM actors WHERE actor_id = '{APPROVER_GC}' AND :matter != ''",
+        "actors",
+        DECIDED,
+        "record",
+    ),
+    A_SPECIALIST: (
+        f"SELECT rowid FROM actors WHERE actor_id = '{SPECIALIST}' AND :matter != ''",
+        "actors",
+        DECIDED,
+        "record",
+    ),
+}
+# What is written over the row, and the problem the error gives for it. The retyped field
+# holds words of the store as a value, and for a comment and an actor also as a key.
+RETYPED = {
+    A_CHANGE: ("decision", NOT_FOR_THE_REQUESTER, "literal_error"),
+    A_COMMENT: ("body", {NOT_FOR_THE_REQUESTER: 1}, "string_type"),
+    AN_APPROVER: ("approval_tier", {NOT_FOR_THE_REQUESTER: 1}, "string_type"),
+    A_SPECIALIST: ("specialty", {NOT_FOR_THE_REQUESTER: 1}, "string_type"),
+}
+
+
+def _row(service: PilotService, kind: str, matter: str) -> tuple[int, str]:
+    """The row of this kind for the matter: its rowid and the text the application wrote."""
+
+    select, table = STORED_ROWS[kind][:2]
+    with service.store.reading() as connection:
+        (rowid,) = connection.execute(select, {"matter": matter}).fetchone()
+        (body,) = connection.execute(f"SELECT body FROM {table} WHERE rowid = ?", (rowid,))
+    return int(rowid), str(body[0])
+
+
+def _write_row(service: PilotService, kind: str, rowid: int, body: str) -> None:
+    with service.store.transaction() as connection:
+        connection.execute(
+            f"UPDATE {STORED_ROWS[kind][1]} SET body = ? WHERE rowid = ?", (body, rowid)
+        )
+
+
+def _cannot_be_read(kind: str, matter: str, version: int, problem: str) -> tuple[int, Any]:
+    _, _, what, noun = STORED_ROWS[kind]
+    named = what.format(version=version, matter=matter)
+    message = f"{named} cannot be read from the store: {problem.format(noun=noun)}"
+    return 422, {"error": "invalid_command", "message": message}
+
+
+@pytest.mark.parametrize("kind", list(STORED_ROWS))
+@pytest.mark.parametrize("cut_short", [True, False], ids=["JSON cut short", "a field retyped"])
+def test_another_row_that_cannot_be_read_names_the_matter_and_repeats_nothing(
+    tmp_path, kind: str, cut_short: bool
+) -> None:
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    good = run_until(service, "routine", "A06")
+    bad = run_until(service, "specialist-revision", "B42")
+    assert _listed_and_told(api, bad) == ("approved", "Approved")
+    version = _view(api, OWNER, bad)["matter"]["current_version"]
+    # The two actors whose records the gate reads for this matter: who signed off, who approved.
+    with service.store.reading() as connection:
+        decided = connection.execute(
+            "SELECT DISTINCT kind, actor_id FROM decisions WHERE matter_id = ? AND kind IN "
+            "('specialist_signoff', 'final_approval') ORDER BY kind",
+            (bad,),
+        ).fetchall()
+    assert [tuple(row) for row in decided] == [
+        ("final_approval", APPROVER_GC),
+        ("specialist_signoff", SPECIALIST),
+    ]
+
+    before = _lists(api)
+    rowid, stored = _row(service, kind, bad)
+    if cut_short:
+        damaged = stored[: len(stored) * 2 // 3]
+        problem = (
+            "1 problem(s) in the stored {noun}, the first in the text as a whole (json_invalid)"
+        )
+    else:
+        field, value, error = RETYPED[kind]
+        damaged = json.dumps({**json.loads(stored), field: value})
+        problem = f"1 problem(s) in the stored {{noun}}, the first in the field {field} ({error})"
+    _write_row(service, kind, rowid, damaged)
+
+    refused = _cannot_be_read(kind, bad, version, problem)
+    # The requester's view of the matter stops with the error, and so does a reviewer's
+    # view of it: the row is read in one place for all of them. The requester's list keeps
+    # both matters and gives the error in the entry of this one.
+    assert _get(api, REQUESTER, f"/pilot/api/matters/{bad}") == refused
+    assert _get(api, OWNER, f"/pilot/api/matters/{bad}") == refused
+    _kept_in_the_list(
+        api, before, bad, refused, stored[:30], NOT_FOR_THE_REQUESTER, APPROVER_GC, SPECIALIST
+    )
+    # It names the matter and no reviewer, and repeats nothing of the stored text: not its
+    # beginning, not the place where it breaks off, no value and no key.
+    told = encode(refused[1]).decode("utf-8")
+    assert bad in told
+    for text in (
+        stored[:30],
+        damaged[-30:],
+        NOT_FOR_THE_REQUESTER,
+        APPROVER_GC,
+        SPECIALIST,
+        "input_value",
+        "pydantic",
+    ):
+        assert text not in told, text
+
+    # The fault is one matter's. The other one opens, and a reviewer's list is unchanged.
+    assert _listed_and_told(api, good) == ("review", "In review")
+    assert [(m["matter_id"], m["state"]) for m in _list(api, OWNER)] == [
+        (good, "review"),
+        (bad, "approved"),
+    ]
+    # With the row as the application wrote it, the view answers and the entry has its label.
+    _write_row(service, kind, rowid, stored)
+    assert _listed_and_told(api, bad) == ("approved", "Approved")
+    assert _lists(api) == before
+
+
+# Which of these rows a requester's view and list read in which state. The comments are
+# read in every state. The gate is asked only while the matter is approved, for whether a
+# package can be prepared, and while it is ready for delivery, for whether the delivery
+# stands. So a damaged change, or a damaged record of the approver or of the specialist who
+# signed off, stops a requester's view there and in no other state, and there and nowhere
+# else their list gives the error in place of the label.
+READ_FOR_THE_REQUESTER = [
+    pytest.param("B10", "review", "In review", {A_COMMENT}, id="review"),
+    pytest.param("B42", "approved", "Approved", set(STORED_ROWS), id="approved"),
+    pytest.param(
+        "B44", "ready_for_delivery", "Ready for you", set(STORED_ROWS), id="ready for delivery"
+    ),
+    pytest.param(
+        "B45", "closed", "Closed: delivered locally and accepted", {A_COMMENT}, id="closed"
+    ),
+]
+
+
+@pytest.mark.parametrize(("step", "reached", "label", "read"), READ_FOR_THE_REQUESTER)
+def test_a_damaged_change_or_decider_reaches_the_requester_only_where_the_gate_is_asked(
+    tmp_path, step: str, reached: str, label: str, read: set[str]
+) -> None:
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", step)
+    assert _listed_and_told(api, matter) == (reached, label)
+    version = _view(api, OWNER, matter)["matter"]["current_version"]
+    before = _lists(api)
+    problem = "1 problem(s) in the stored {noun}, the first in the text as a whole (json_invalid)"
+    for kind in STORED_ROWS:
+        rowid, stored = _row(service, kind, matter)
+        _write_row(service, kind, rowid, stored[:20])
+        refused = _cannot_be_read(kind, matter, version, problem)
+        if kind in read:
+            _kept_in_the_list(api, before, matter, refused, stored[:20])
+        else:
+            # Not read for the requester here: their view and list answer as before.
+            assert _listed_and_told(api, matter) == (reached, label), kind
+        _write_row(service, kind, rowid, stored)
+    assert _listed_and_told(api, matter) == (reached, label)
+
+
+def test_an_actors_own_record_that_cannot_be_read_names_the_actor(tmp_path) -> None:
+    # Every request reads the record of the actor who makes it. That record is the
+    # caller's own, so the error names it, and no matter. A reviewer's list reads no other
+    # actor's record and still answers. A reviewer's view of a matter reads the records of
+    # the actors assigned to it, and names the one it cannot read: who is assigned to a
+    # matter is a reviewer's to see.
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "routine", "A06")
+    with service.store.transaction() as connection:
+        (stored,) = connection.execute(
+            "SELECT body FROM actors WHERE actor_id = ?", (REQUESTER,)
+        ).fetchone()
+        connection.execute(
+            "UPDATE actors SET body = ? WHERE actor_id = ?", (stored[:40], REQUESTER)
+        )
+    refused = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": f"the record of actor {REQUESTER} cannot be read from the store: 1 "
+            "problem(s) in the stored record, the first in the text as a whole (json_invalid)",
+        },
+    )
+    assert _get(api, REQUESTER, "/pilot/api/matters") == refused
+    assert _get(api, REQUESTER, f"/pilot/api/matters/{matter}") == refused
+    assert [m["matter_id"] for m in _list(api, OWNER)] == [matter]
+    assert _get(api, OWNER, f"/pilot/api/matters/{matter}") == refused
+
+
+def _cut_the_record_of(service: PilotService, actor: str) -> str:
+    """Cut the stored record of an actor short; return it as the application wrote it."""
+
+    with service.store.transaction() as connection:
+        (stored,) = connection.execute(
+            "SELECT body FROM actors WHERE actor_id = ?", (actor,)
+        ).fetchone()
+        connection.execute("UPDATE actors SET body = ? WHERE actor_id = ?", (stored[:40], actor))
+    return str(stored)
+
+
+def _write_the_record_of(service: PilotService, actor: str, body: str) -> None:
+    with service.store.transaction() as connection:
+        connection.execute("UPDATE actors SET body = ? WHERE actor_id = ?", (body, actor))
+
+
+ONE_PROBLEM_IN_THE_RECORD = (
+    "1 problem(s) in the stored record, the first in the text as a whole (json_invalid)"
+)
+
+
+def _record_of(actor: str) -> tuple[int, Any]:
+    message = f"the record of actor {actor} cannot be read from the store: "
+    return 422, {"error": "invalid_command", "message": message + ONE_PROBLEM_IN_THE_RECORD}
+
+
+def test_the_error_names_an_actor_named_in_assign_and_to_a_reviewer_an_assigned_one(
+    tmp_path,
+) -> None:
+    # Beside the caller's own record the error names an actor in two more cases. A matter
+    # owner names an actor in `assign`: that actor made no request and is assigned to
+    # nothing. And a reviewer is answered with the record of an actor assigned to the
+    # matter. Once such an actor has signed off, the gate can read the record first, for
+    # that decision, and the reviewer then reads the sentence on an actor who decided.
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B10")
+    view = f"/pilot/api/matters/{matter}"
+
+    def decided() -> list[str]:
+        with service.store.reading() as connection:
+            rows = connection.execute(
+                "SELECT actor_id FROM decisions WHERE matter_id = ? AND kind IN "
+                "('specialist_signoff', 'final_approval') ORDER BY decision_id",
+                (matter,),
+            ).fetchall()
+        return [str(row["actor_id"]) for row in rows]
+
+    with service.store.reading() as connection:
+        assigned = service._assigned(connection, matter)
+    assert assigned["specialist_reviewer"] == [SPECIALIST]
+    assert assigned["final_approver"] == [APPROVER_GC]
+    assert (state(service, matter), decided()) == ("review", [])
+
+    # The lead approver is on no matter. The owner names them in `assign`.
+    stored = _cut_the_record_of(service, APPROVER_LEAD)
+    assert _post(
+        api, OWNER, matter, "assign", role="final_approver", assignee_id=APPROVER_LEAD
+    ) == _record_of(APPROVER_LEAD)
+    # Nothing else on the matter reads that record: both views of it still answer.
+    assert _get(api, OWNER, view)[0] == 200
+    assert _listed_and_told(api, matter) == ("review", "In review")
+    _write_the_record_of(service, APPROVER_LEAD, stored)
+
+    # An assigned actor who has not decided is named to a reviewer. The requester's view
+    # reads no such record in this state and still answers.
+    for actor in (SPECIALIST, APPROVER_GC):
+        stored = _cut_the_record_of(service, actor)
+        assert _get(api, OWNER, view) == _record_of(actor), actor
+        assert _listed_and_told(api, matter) == ("review", "In review")
+        _write_the_record_of(service, actor, stored)
+
+    # After the specialist's sign-off the matter is still in review. The owner's view now
+    # asks whether `approve` is open, which reads the record of who signed off before it
+    # reads the records of the assigned actors.
+    _continue(service, "specialist-revision", "B10", "B22")
+    assert (state(service, matter), decided()) == ("review", [SPECIALIST])
+    stored = _cut_the_record_of(service, SPECIALIST)
+    assert _get(api, OWNER, view) == (
+        422,
+        {
+            "error": "invalid_command",
+            "message": DECIDED.format(matter=matter)
+            + " cannot be read from the store: "
+            + ONE_PROBLEM_IN_THE_RECORD,
+        },
+    )
+    assert _listed_and_told(api, matter) == ("review", "In review")
+    _write_the_record_of(service, SPECIALIST, stored)
+    # The approver has not approved yet and is still named.
+    stored = _cut_the_record_of(service, APPROVER_GC)
+    assert _get(api, OWNER, view) == _record_of(APPROVER_GC)
+    _write_the_record_of(service, APPROVER_GC, stored)
+    assert _get(api, OWNER, view)[0] == 200
+
+
+# Every other stored row answers in the same words. Until 2026-11-30 two kinds of row were
+# read without the helper that names the row: a finding, and the actor records where all of
+# them are read at once. They answered with the validation library's own message, which
+# quotes the stored text. The owner decided on 2026-11-25 that no row is left with it. The
+# actor list still stops when a record cannot be read, because an actor record is
+# installation data and the fault must be seen; its error now names the actor.
+A_FINDING = (
+    "SELECT rowid FROM findings WHERE matter_id = :matter AND version = (SELECT "
+    "current_version FROM matters WHERE matter_id = :matter) ORDER BY finding_key LIMIT 1"
+)
+
+
+def _quotes_nothing(answer: tuple[int, Any], *stored: str) -> None:
+    """The answer is the worded error: no words of the library and none of the store."""
+
+    status, body = answer
+    assert (status, body["error"]) == (422, "invalid_command"), answer
+    message = body["message"]
+    assert " cannot be read from the store: " in message, message
+    for text in (*stored, NOT_FOR_THE_REQUESTER, "validation error", "input_value", "pydantic"):
+        assert text not in message, (text, message)
+
+
+def _everything_written(service: PilotService) -> tuple[list[str], list[str]]:
+    """Every row of the store and every file of the export folder."""
+
+    with service.store.reading() as connection:
+        rows = list(connection.iterdump())
+    files = sorted(str(path) for path in service.export_root.rglob("*"))
+    return rows, files
+
+
+def test_the_actor_list_and_the_exports_name_the_actor_record_that_cannot_be_read(
+    tmp_path,
+) -> None:
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B42")
+    assert _listed_and_told(api, matter) == ("approved", "Approved")
+    view = f"/pilot/api/matters/{matter}"
+    # The lead approver is on no matter, so no request reads that record on its own.
+    stored = _cut_the_record_of(service, APPROVER_LEAD)
+    before = _everything_written(service)
+    refused = _record_of(APPROVER_LEAD)
+
+    # The actor list, which anyone may read and the room loads first, stops. It gives no
+    # actors: no record is made up for the one that cannot be read and it is not left out.
+    assert _get(api, "", "/pilot/api/actors") == refused
+    # The two commands that write files read every actor record for the names they print.
+    # They stop with the same error, and nothing is written: no row, no event, no file.
+    for command in ("prepare_delivery", "export_internal_review"):
+        assert _post(api, OWNER, matter, command) == refused, command
+    assert _everything_written(service) == before
+    _quotes_nothing(refused, stored[:12], stored[20:40])
+    # Every view of the matter and both lists still answer.
+    assert _get(api, OWNER, view)[0] == 200
+    assert _listed_and_told(api, matter) == ("approved", "Approved")
+    assert [m["matter_id"] for m in _list(api, OWNER)] == [matter]
+
+    # A record that is JSON, with a field of another type that holds words of the store as
+    # a key: the error names the field and repeats none of them.
+    retyped = json.dumps({**json.loads(stored), "display_name": {NOT_FOR_THE_REQUESTER: 1}})
+    _write_the_record_of(service, APPROVER_LEAD, retyped)
+    named = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": f"the record of actor {APPROVER_LEAD} cannot be read from the store: 1 "
+            "problem(s) in the stored record, the first in the field display_name (string_type)",
+        },
+    )
+    assert _get(api, "", "/pilot/api/actors") == named
+    assert _post(api, OWNER, matter, "prepare_delivery") == named
+    _quotes_nothing(named)
+
+    # With the record as the application wrote it, the list and the command answer again.
+    _write_the_record_of(service, APPROVER_LEAD, stored)
+    status, answer = _get(api, "", "/pilot/api/actors")
+    assert status == 200 and len(answer["actors"]) == 6
+    assert _post(api, OWNER, matter, "prepare_delivery")[0] == 200
+    assert state(service, matter) == "ready_for_delivery"
+
+
+def test_the_exports_name_the_matter_where_the_damaged_record_is_a_deciders(tmp_path) -> None:
+    # The gate reads the records of the actors who signed off or approved before an export
+    # reads every record. For such an actor the error names the matter and not the actor,
+    # as it does in every view. The actor list, which is no matter's, names the actor.
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B42")
+    _cut_the_record_of(service, APPROVER_GC)
+    decided = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": DECIDED.format(matter=matter)
+            + " cannot be read from the store: "
+            + ONE_PROBLEM_IN_THE_RECORD,
+        },
+    )
+    assert _post(api, OWNER, matter, "prepare_delivery") == decided
+    assert _get(api, "", "/pilot/api/actors") == _record_of(APPROVER_GC)
+
+
+def test_a_finding_that_cannot_be_read_names_the_matter_and_repeats_nothing(tmp_path) -> None:
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B42")
+    view = f"/pilot/api/matters/{matter}"
+    version = _view(api, OWNER, matter)["matter"]["current_version"]
+    with service.store.transaction() as connection:
+        (rowid,) = connection.execute(A_FINDING, {"matter": matter}).fetchone()
+        (finding,) = connection.execute(
+            "SELECT body FROM findings WHERE rowid = ?", (rowid,)
+        ).fetchone()
+        connection.execute("UPDATE findings SET body = ? WHERE rowid = ?", (finding[:40], rowid))
+    before = _everything_written(service)
+    refused = (
+        422,
+        {
+            "error": "invalid_command",
+            "message": f"a finding of version {version} of matter {matter} cannot be read from "
+            "the store: 1 problem(s) in the stored finding, the first in the text as a whole "
+            "(json_invalid)",
+        },
+    )
+    # A reviewer's view reads the findings of the current version, and so do the exports.
+    assert _get(api, OWNER, view) == refused
+    for command in ("prepare_delivery", "export_internal_review"):
+        assert _post(api, OWNER, matter, command) == refused, command
+    assert _everything_written(service) == before
+    _quotes_nothing(refused, finding[:12], finding[20:40])
+    # A requester's view and list read no finding, and neither does a reviewer's list.
+    assert _listed_and_told(api, matter) == ("approved", "Approved")
+    assert [m["matter_id"] for m in _list(api, OWNER)] == [matter]
+
+    # A finding with a field of another type: the field is named, its words are not.
+    retyped = json.dumps({**json.loads(finding), "summary": {NOT_FOR_THE_REQUESTER: 1}})
+    with service.store.transaction() as connection:
+        connection.execute("UPDATE findings SET body = ? WHERE rowid = ?", (retyped, rowid))
+    status, answer = _get(api, OWNER, view)
+    assert answer["message"].endswith(
+        "1 problem(s) in the stored finding, the first in the field summary (string_type)"
+    )
+    _quotes_nothing((status, answer))
+
+
 # -- what the requester is told while an approval gives no package --------------------
 
 # An approved matter is with the matter owner, who prepares the package. `prepare_delivery`
@@ -1164,8 +2079,10 @@ def _another_final_approver(tmp_path: Path) -> tuple[PilotApi, str, str]:
 
 
 def _a_scope_hold_when_the_matter_was_approved(tmp_path: Path) -> tuple[PilotApi, str, str]:
-    # After triage the requester changes a routing input, and the new version is outside the
-    # pilot charter. `approve` does not ask `pilot_scope_met`, so the matter is approved.
+    # A store written before 2026-11-30. After triage the requester changed a routing input,
+    # and the new version is outside the pilot charter. Until that day `approve` did not ask
+    # `pilot_scope_met`, so the matter was approved. Since then it is refused
+    # (test_pilot_approval_scope.py), and the approval is given here as it was asked then.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
     _do(
@@ -1178,11 +2095,14 @@ def _a_scope_hold_when_the_matter_was_approved(tmp_path: Path) -> tuple[PilotApi
     )
     _do(api, OWNER, matter, "resume_review")
     _do(api, OWNER, matter, "assign", role="final_approver", assignee_id=APPROVER_GC)
-    _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
+    with approving_as_until_2026_11_30():
+        _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
     return api, matter, APPROVER_GC
 
 
 def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
+    # A store written before 2026-11-30 as well: until that day `approve` did not ask whether
+    # a listed matter document was checked, and the approval it gave did not allow export.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
     _do(
@@ -1194,7 +2114,8 @@ def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
         matter_fields={"documents": [ORDER_FORM]},
     )
     _do(api, OWNER, matter, "resume_review")
-    _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
+    with approving_as_until_2026_11_30():
+        _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
     return api, matter, APPROVER_LEAD
 
 
@@ -1349,28 +2270,12 @@ def test_a_reviewers_view_and_list_do_not_go_through_the_requester_status(
             read()
 
 
-def test_the_status_reads_approved_again_when_a_package_can_be_prepared_again(tmp_path) -> None:
-    # The status follows the evidence. A comment put back into the state it had at the
-    # approval, or the earlier approver assigned again, lets `prepare_delivery` pass again.
-    api, matter, approver = _a_note_resolved_after_the_approval(tmp_path / "resolved")
-    assert _told(api, matter) == TOLD_NO_PACKAGE
-    note = _comment_id(api, matter, EARLY_NOTE)
-    _do(api, approver, matter, "reopen_comment", comment_id=note, reason="It stays open for now.")
-    assert state(api.service, matter) == "approved"
-    assert _told(api, matter) == TOLD_APPROVED
-    assert _listed_and_told(api, matter) == ("approved", "Approved")
-    _do(api, OWNER, matter, "prepare_delivery")
-    assert _told(api, matter) == TOLD_READY
-    assert _listed_and_told(api, matter) == ("ready_for_delivery", "Ready for you")
-
-    api, matter, approver = _a_note_reopened_after_the_approval(tmp_path / "reopened")
-    assert _told(api, matter) == TOLD_NO_PACKAGE
-    note = _comment_id(api, matter, EARLY_NOTE)
-    _do(api, approver, matter, "resolve_comment", comment_id=note, resolution="Read again.")
-    assert _told(api, matter) == TOLD_APPROVED
-    assert _listed_and_told(api, matter) == ("approved", "Approved")
-
-    api, matter, _ = _another_final_approver(tmp_path / "approver")
+def test_the_status_reads_approved_again_when_the_earlier_approver_is_assigned_again(
+    tmp_path,
+) -> None:
+    # The status follows the evidence. The earlier approver assigned again changes nothing
+    # in the review record, so the approval counts again and `prepare_delivery` passes.
+    api, matter, _ = _another_final_approver(tmp_path)
     assert _told(api, matter) == TOLD_NO_PACKAGE
     # The new approver cannot approve from here: `approve` is not open from `approved`.
     status, answer = _post(api, APPROVER_GC, matter, "approve", note=APPROVAL)
@@ -1380,6 +2285,403 @@ def test_the_status_reads_approved_again_when_a_package_can_be_prepared_again(tm
     assert _listed_and_told(api, matter) == ("approved", "Approved")
     _do(api, OWNER, matter, "prepare_delivery")
     assert _told(api, matter) == TOLD_READY
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "Ready for you")
+
+
+def _reopen_it(api: PilotApi, actor: str, matter: str, note: str) -> None:
+    _do(api, actor, matter, "reopen_comment", comment_id=note, reason="It stays open for now.")
+
+
+def _resolve_it(api: PilotApi, actor: str, matter: str, note: str) -> None:
+    _do(api, actor, matter, "resolve_comment", comment_id=note, resolution="Read again.")
+
+
+@pytest.mark.parametrize(
+    ("case", "put_back", "as_at_the_approval"),
+    [
+        pytest.param(
+            lambda tmp_path: _a_note_resolved_after_the_approval(tmp_path),
+            _reopen_it,
+            ("open", 1),
+            id="open at the approval, resolved and reopened",
+        ),
+        pytest.param(
+            lambda tmp_path: _a_note_reopened_after_the_approval(tmp_path),
+            _resolve_it,
+            ("resolved", 1),
+            id="resolved at the approval, reopened and resolved again",
+        ),
+    ],
+)
+def test_a_comment_put_back_into_its_state_does_not_bring_the_approval_back(
+    tmp_path, case, put_back, as_at_the_approval
+) -> None:
+    # The owner's decision of 2026-11-25: once the state of a comment changed after an
+    # approval, that approval stays ended. Until 2026-11-30 the opposite step brought it
+    # back, in both orders, and the requester read "Approved" again.
+    api, matter, approver = case(tmp_path)
+    service = api.service
+    ended = (
+        "required_reviewer_decisions: final_approval:Reviewer predates a later change "
+        "decision or comment resolution"
+    )
+    assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _why_no_package_can_be_prepared(api, matter) == ended
+    with service.store.reading() as connection:
+        [approval] = connection.execute(
+            "SELECT review_hash FROM decisions WHERE matter_id = ? AND kind = 'final_approval'",
+            (matter,),
+        ).fetchall()
+    note = _comment_id(api, matter, EARLY_NOTE)
+
+    put_back(api, approver, matter, note)
+
+    # The note is in the state it had at the approval, and it was reopened once since.
+    [thread] = [c for c in _view(api, OWNER, matter)["comments"] if c["comment_id"] == note]
+    assert (thread["state"], thread["reopen_count"]) == as_at_the_approval
+    assert _reviewed(api, matter) != approval["review_hash"]
+    # The same answer everywhere: the gate, `prepare_delivery`, and the requester's
+    # status, view and matter list.
+    assert state(service, matter) == "approved"
+    assert _why_no_package_can_be_prepared(api, matter) == ended
+    assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _listed_and_told(api, matter) == ("approved", "In review")
+    view = _view(api, REQUESTER, matter)
+    assert view["package"] == {"may_open": False, "reason": None} and view["delivery"] == []
+
+    # A new final approval is needed, and then a `prepare_delivery`. A revision request
+    # names an open comment. Where none is open, it is refused, and a reviewer reopens one
+    # first.
+    if thread["state"] == "resolved":
+        assert {c["state"] for c in _view(api, OWNER, matter)["comments"]} == {"resolved"}
+        status, answer = _post(
+            api,
+            approver,
+            matter,
+            "request_revision",
+            comment_ids=[note],
+            note="The note changed after the approval and has to be answered.",
+        )
+        assert (status, answer["error"]) == (409, "transition_blocked")
+        assert [(e["name"], e["detail"]) for e in answer["evidence"] if not e["ok"]] == [
+            ("revision_reason_recorded", f"not an open comment on this matter: {note}")
+        ]
+        _reopen_it(api, approver, matter, note)
+    _do(
+        api,
+        approver,
+        matter,
+        "request_revision",
+        comment_ids=[note],
+        note="The note changed after the approval and has to be answered.",
+    )
+    assert _told(api, matter) == TOLD_IN_REVIEW
+    _do(api, OWNER, matter, "respond_comment", comment_id=note, body="Answered; no change.")
+    _do(api, OWNER, matter, "submit_revision", note="The note is answered.")
+    _do(api, approver, matter, "resume_review")
+    _do(api, approver, matter, "approve", note=APPROVAL)
+    assert _told(api, matter) == TOLD_APPROVED
+    assert _listed_and_told(api, matter) == ("approved", "Approved")
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _told(api, matter) == TOLD_READY
+    assert _view(api, REQUESTER, matter)["package"] == {"may_open": True, "reason": None}
+
+
+# -- what the reviewed state holds of a comment ----------------------------------------
+
+# A final approval and a delivery manifest are bound to the reviewed state. Since
+# 2026-11-30 it holds, of a comment that was reopened, how often that happened, and of a
+# comment that never was it holds what it always held. So every reviewed state of a store
+# in which no comment was ever reopened is what it was, and an approval given before the
+# change on a matter with a reopened comment no longer counts.
+
+
+def _reviewed_until_2026_11_30(service: PilotService, matter: str, counted: bool = False) -> str:
+    """The reviewed state by the recipe in use until 2026-11-30, from the stored rows.
+
+    Of each comment its id, its state and its severity. With ``counted`` the entry of a
+    comment that was reopened also holds how often, which is the recipe since then.
+    """
+
+    with service.store.reading() as connection:
+        row = service._matter(connection, matter)
+        body, version = service._version(connection, matter, row["current_version"])
+        changes = service._changes(connection, matter, row["current_version"])
+        comments = service._comments(connection, matter)
+        content_hash = service._current_content_hash(body, version)
+    entries = [
+        (
+            (c.comment_id, c.state, c.severity, c.reopen_count)
+            if counted and c.reopen_count
+            else (c.comment_id, c.state, c.severity)
+        )
+        for c in comments
+    ]
+    payload = canonical(
+        {
+            "content_hash": content_hash,
+            "changes": sorted((c.id, c.decision, c.final_text) for c in changes),
+            "comments": sorted(entries),
+        }
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _stored_review_hashes(service: PilotService, matter: str) -> list[str]:
+    """The reviewed states that the standing final approval and the manifests were bound to."""
+
+    with service.store.reading() as connection:
+        rows = connection.execute(
+            "SELECT review_hash FROM decisions WHERE matter_id = :m AND kind = 'final_approval' "
+            "AND invalidated_at IS NULL UNION ALL SELECT review_hash FROM "
+            "deliverable_manifests WHERE matter_id = :m AND kind = 'delivery_package'",
+            {"m": matter},
+        ).fetchall()
+    return [row["review_hash"] for row in rows]
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "last", "bound"),
+    [
+        pytest.param("routine", "A12", 2, id="routine, ready for delivery"),
+        pytest.param("routine", "A13", 2, id="routine, accepted"),
+        pytest.param(
+            "specialist-revision", "B33", 0, id="specialist, before a comment is reopened"
+        ),
+        pytest.param("blocked", "C02", 0, id="blocked, in triage"),
+    ],
+)
+def test_the_reviewed_state_of_a_matter_without_a_reopened_comment_is_what_it_was(
+    tmp_path, scenario_id: str, last: str, bound: int
+) -> None:
+    service = make_service(tmp_path)
+    matter = run_until(service, scenario_id, last)
+    with service.store.reading() as connection:
+        assert not any(c.reopen_count for c in service._comments(connection, matter))
+    as_it_was = _reviewed_until_2026_11_30(service, matter)
+    assert _reviewed(PilotApi(service), matter) == as_it_was
+    # The approval and the package of the matter are bound to that same state.
+    assert _stored_review_hashes(service, matter) == [as_it_was] * bound
+
+
+def test_the_reviewed_state_counts_how_often_a_comment_was_reopened(tmp_path) -> None:
+    # The second script reopens a comment at B34, before its final approval, and resolves it
+    # again at B36. From B34 on the reviewed state is no longer what the earlier recipe
+    # gave, also where the comment is resolved again.
+    service = make_service(tmp_path)
+    api = PilotApi(service)
+    matter = run_until(service, "specialist-revision", "B33")
+    for last in ("B34", "B36", "B44"):
+        _continue(
+            service, "specialist-revision", {"B34": "B33", "B36": "B34", "B44": "B36"}[last], last
+        )
+        with service.store.reading() as connection:
+            assert [c.reopen_count for c in service._comments(connection, matter)] == [0, 0, 0, 1]
+        assert _reviewed(api, matter) != _reviewed_until_2026_11_30(service, matter)
+        assert _reviewed(api, matter) == _reviewed_until_2026_11_30(service, matter, counted=True)
+    # The approval of B42 and the package of B44 are bound to the state that counts it.
+    assert _stored_review_hashes(service, matter) == [_reviewed(api, matter)] * 2
+
+
+DATED_REHEARSAL = Path(__file__).resolve().parents[1] / "examples/pilot/rehearsal-2026-10-06"
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "last", "folder", "comments", "reopened"),
+    [
+        pytest.param("routine", "A12", "PM-ROUTINE-001/v1/delivery", 0, 0, id="no comment"),
+        pytest.param(
+            "specialist-revision",
+            "B11",
+            "PM-SPECIALIST-002/v2/internal-review",
+            1,
+            0,
+            id="a comment, none reopened",
+        ),
+        pytest.param(
+            "specialist-revision",
+            "B44",
+            "PM-SPECIALIST-002/v3/delivery",
+            4,
+            1,
+            id="a comment reopened",
+        ),
+    ],
+)
+def test_the_earlier_recipe_is_the_one_the_dated_rehearsal_was_written_with(
+    tmp_path, scenario_id: str, last: str, folder: str, comments: int, reopened: int
+) -> None:
+    # The rehearsal of 2026-10-06 was written before the change and its files are kept as
+    # they are. Each of its manifests carries the reviewed state the export was written on.
+    # The earlier recipe gives that hash for a fresh run of the same script, so the recipe
+    # the tests here call the earlier one is the one that was in use. A fresh run gives the
+    # dated hash where no comment was reopened, and another where one was: the package of
+    # the second script.
+    service = make_service(tmp_path)
+    matter = run_until(service, scenario_id, last)
+    with service.store.reading() as connection:
+        threads = service._comments(connection, matter)
+        stored = connection.execute(
+            "SELECT version, kind, review_hash FROM deliverable_manifests WHERE matter_id = ? "
+            "ORDER BY manifest_id DESC LIMIT 1",
+            (matter,),
+        ).fetchone()
+    assert (len(threads), sum(c.reopen_count for c in threads)) == (comments, reopened)
+    manifest = json.loads(
+        (DATED_REHEARSAL / "exports" / folder / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert (manifest["matter_id"], manifest["matter_version"], manifest["kind"]) == (
+        matter,
+        stored["version"],
+        stored["kind"],
+    )
+    dated = manifest["review_hash"]
+    assert _reviewed_until_2026_11_30(service, matter) == dated
+    fresh = _reviewed(PilotApi(service), matter)
+    assert stored["review_hash"] == fresh
+    assert (fresh != dated) is bool(reopened)
+
+
+def _as_stored_before_the_change(service: PilotService, matter: str) -> str:
+    """Bind the stored approval and package to the reviewed state the earlier recipe gave.
+
+    That is what a store written before 2026-11-30 holds for them.
+    """
+
+    earlier = _reviewed_until_2026_11_30(service, matter)
+    with service.store.transaction() as connection:
+        approvals = connection.execute(
+            "UPDATE decisions SET review_hash = ? WHERE matter_id = ? AND kind = "
+            "'final_approval' AND invalidated_at IS NULL",
+            (earlier, matter),
+        ).rowcount
+        for row in connection.execute(
+            "SELECT manifest_id, body FROM deliverable_manifests WHERE matter_id = ? AND kind = "
+            "'delivery_package'",
+            (matter,),
+        ).fetchall():
+            body = json.dumps({**json.loads(row["body"]), "review_hash": earlier}, sort_keys=True)
+            connection.execute(
+                "UPDATE deliverable_manifests SET review_hash = ?, body = ? WHERE manifest_id = ?",
+                (earlier, body, row["manifest_id"]),
+            )
+    assert approvals == 1
+    return earlier
+
+
+def test_an_approval_given_before_the_change_on_a_reopened_comment_no_longer_counts(
+    tmp_path,
+) -> None:
+    # The specialist matter was approved at B42 with a comment that had been reopened once.
+    # In a store written before 2026-11-30 that approval is bound to a reviewed state
+    # without the count. It no longer counts, and it has to be given again.
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", "B42")
+    assert _told(api, matter) == TOLD_APPROVED
+    earlier = _as_stored_before_the_change(service, matter)
+    assert _reviewed(api, matter) != earlier
+
+    # Nothing in the matter changed after the approval, so the gate does not say that the
+    # approval predates a later change. It says which reviewed state the approval is bound
+    # to. Until 2026-11-30 it read "predates a later change decision or comment resolution".
+    assert _why_no_package_can_be_prepared(api, matter) == (
+        f"required_reviewer_decisions: {BOUND_EARLIER}"
+    )
+    assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _listed_and_told(api, matter) == ("approved", "In review")
+
+    # Given again: a reviewer asks for a revision on the note that is still open, the
+    # matter owner answers it, and the final approver approves the matter as it stands.
+    [note] = [
+        c["comment_id"] for c in _view(api, OWNER, matter)["comments"] if c["state"] == "open"
+    ]
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "request_revision",
+        comment_ids=[note],
+        note="The approval has to be given again on the matter as it stands.",
+    )
+    _do(api, OWNER, matter, "respond_comment", comment_id=note, body="Nothing changed here.")
+    _do(api, OWNER, matter, "submit_revision", note="Nothing changed; ready for approval.")
+    _do(api, APPROVER_GC, matter, "resume_review")
+    _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
+    assert _told(api, matter) == TOLD_APPROVED
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _told(api, matter) == TOLD_READY
+    assert _stored_review_hashes(service, matter) == [_reviewed(api, matter)] * 2
+
+
+def test_a_package_prepared_before_the_change_on_a_reopened_comment_is_no_longer_offered(
+    tmp_path,
+) -> None:
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", "B44")
+    readers = READERS["specialist-revision"]
+    _offered(api, matter, readers)
+    _as_stored_before_the_change(service, matter)
+
+    # Nothing in the matter changed after the package was prepared: no step was taken. The
+    # room, the route and the requester are told that the package is no longer approved,
+    # and none of them that the matter changed. As first built on 2026-11-30 they all were:
+    # the reason read "the matter changed after it was prepared", and the explanation
+    # "because the matter changed after it was prepared".
+    assert state(service, matter) == "ready_for_delivery"
+    _refused(api, matter, readers, NOT_APPROVED_NOW)
+    assert _told(api, matter) == TOLD_ENDED_AS_IT_STANDS
+    assert "changed" not in NOT_APPROVED_NOW + ENDED_AS_IT_STANDS
+    assert _listed_and_told(api, matter) == ("ready_for_delivery", "In review")
+    _accept_is_refused(api, matter)
+    assert _final_approval_in_the_gate(api, matter) == f"fail: {BOUND_EARLIER}"
+
+    # A matter of such a store that did change is told so. The comment that was reopened
+    # before the approval is reopened and resolved once more. Every comment is in the state
+    # it had, so the earlier recipe still gives the stored hash, but a comment was reopened
+    # after the package was prepared, and that is what the room and the gate now name.
+    [earlier] = [c for c in _view(api, OWNER, matter)["comments"] if c["reopen_count"]]
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "reopen_comment",
+        comment_id=earlier["comment_id"],
+        reason="One more look at the Finance note before delivery.",
+    )
+    _refused(api, matter, readers, CHANGED)
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "resolve_comment",
+        comment_id=earlier["comment_id"],
+        resolution="The Finance note for ninety days stands as filed.",
+        evidence_refs=["synthetic:finance-confirmation-note-90-days"],
+    )
+    assert (
+        _stored_review_hashes(service, matter) == [_reviewed_until_2026_11_30(service, matter)] * 2
+    )
+    _refused(api, matter, readers, CHANGED)
+    assert _told(api, matter) == TOLD_ENDED
+    assert _final_approval_in_the_gate(api, matter) == f"fail: {PREDATES}"
+
+
+def test_a_package_accepted_before_the_change_stays_open(tmp_path) -> None:
+    # A closed matter accepts no command, and its package is the one whose delivery was
+    # accepted: the version and the content, not the reviewed state, are asked for it.
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", "B45")
+    closed = "matter_state_permits_delivery: matter state closed does not permit delivery"
+    assert _failing_in_the_gate(api, matter) == [closed]
+    _as_stored_before_the_change(service, matter)
+    _offered(api, matter, READERS["specialist-revision"])
+    assert _listed_and_told(api, matter) == ("closed", "Closed: delivered locally and accepted")
+    # A reviewer's view lists the reviewer decisions as failed as well. The state fails for
+    # every closed matter, so the matter was not eligible before either.
+    assert _failing_in_the_gate(api, matter) == [
+        f"required_reviewer_decisions: {BOUND_EARLIER}",
+        closed,
+    ]
 
 
 def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tmp_path) -> None:
@@ -1414,10 +2716,11 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
 
 
 @pytest.mark.parametrize(
-    ("case", "amendment"),
+    ("case", "evidence", "amendment"),
     [
         pytest.param(
             _a_scope_hold_when_the_matter_was_approved,
+            "pilot_scope_met: a request for uncapped liability is outside the pilot",
             {
                 "reason": "The customer dropped the request for uncapped liability.",
                 "routing_fields": {"uncapped_liability": False},
@@ -1426,6 +2729,10 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
         ),
         pytest.param(
             _an_unchecked_listed_document,
+            "listed_documents_checked: order_form (not_checked): a final approval would allow "
+            "no delivery package over a listed matter document that was not verified against "
+            "its recorded hash; amend the matter so that it lists no such document, or "
+            "withdraw it",
             {
                 "reason": "The order form is not part of this review.",
                 "matter_fields": {"documents": []},
@@ -1434,21 +2741,27 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
         ),
     ],
 )
-def test_an_approval_that_never_allowed_a_package_gets_one_only_after_an_amendment(
-    tmp_path, case, amendment: dict[str, Any]
+def test_a_matter_approved_before_the_change_where_no_package_could_follow_keeps_its_state(
+    tmp_path, case, evidence: str, amendment: dict[str, Any]
 ) -> None:
-    # The known limit, pinned as it is. `approve` accepted the matter, the approval is the
-    # one that counts, and nothing changed after it. Still no package can be prepared.
+    # A store written before 2026-11-30 can hold such a matter: `approve` accepted it, the
+    # approval is the one that counts, and nothing changed after it. The store keeps it as
+    # it is. Its requester reads "In review", and no package can be prepared.
     api, matter, approver = case(tmp_path)
+    assert state(api.service, matter) == "approved"
     assert _told(api, matter) == TOLD_NO_PACKAGE
+    assert _listed_and_told(api, matter) == ("approved", "In review")
     owner = _view(api, OWNER, matter)
     assert owner["matter"]["current_version"] == 2
     assert event_types(api.service, matter)[-1] == "approved"
     approvals = [d for d in owner["decisions"] if d["kind"] == "final_approval"]
     assert (approvals[-1]["version"], approvals[-1]["invalidated_at"]) == (2, None)
     assert owner["assessment"]["review_state"] == "approved"
+    _why_no_package_can_be_prepared(api, matter)
 
-    # A review and a new approval do not help: the hold, or the document, is still there.
+    # A revision request moves it on, as from every approved matter. The review does not
+    # help, and since 2026-11-30 the approval is not given a second time: `approve` names
+    # the hold, or the document, as the evidence that fails.
     _do(api, approver, matter, "comment", body=LATE_NOTE, **SECTION)
     late = _comment_id(api, matter, LATE_NOTE)
     _do(
@@ -1459,14 +2772,17 @@ def test_an_approval_that_never_allowed_a_package_gets_one_only_after_an_amendme
         comment_ids=[late],
         note="The matter has to be reviewed again before delivery.",
     )
+    assert state(api.service, matter) == "revision_requested"
     _do(api, OWNER, matter, "respond_comment", comment_id=late, body="Reviewed; no change.")
     _do(api, OWNER, matter, "submit_revision", note="Reviewed again; nothing changed.")
     _do(api, approver, matter, "resume_review")
     assert _told(api, matter) == TOLD_IN_REVIEW
-    _do(api, approver, matter, "approve", note=APPROVAL)
-    assert state(api.service, matter) == "approved"
-    assert _told(api, matter) == TOLD_NO_PACKAGE
-    assert _listed_and_told(api, matter) == ("approved", "In review")
+    status, answer = _post(api, approver, matter, "approve", note=APPROVAL)
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    assert answer["message"] == f"approve refused; missing evidence: {evidence}"
+    assert state(api.service, matter) == "review"
+    assert _told(api, matter) == TOLD_IN_REVIEW
+    assert _listed_and_told(api, matter) == ("review", "In review")
 
     # The way out is an amendment that makes a version without the hold or the document.
     # The matter owner can make it, so nobody has to wait for the requester.
@@ -1503,7 +2819,8 @@ def test_the_requester_may_amend_or_withdraw_such_a_matter_as_well(
     tmp_path, case, amendment: dict[str, Any]
 ) -> None:
     # Nothing is needed from the requester, and nothing is closed to them either: as in
-    # every open state they may amend the matter, and they or the matter owner may withdraw it.
+    # every open state they may amend the matter, and they or the matter owner may withdraw
+    # it. Each moves the matter of the older store on from `approved`.
     api, matter, _ = case(tmp_path / "amended")
     assert _told(api, matter) == TOLD_NO_PACKAGE
     _do(api, REQUESTER, matter, "amend_matter", reason="Changed by the requester.", **amendment)
@@ -1556,8 +2873,10 @@ def test_an_open_question_overrides_the_action_while_an_approval_gives_no_packag
             )
             assert _told(api, matter) == asked
         # Its author resolves it again, the first time on the answer it already has, so
-        # legal can move the matter without the requester. Resolved again, the comments are
-        # in the state the approval was given on.
+        # legal can move the matter without the requester. Resolved again, the question is
+        # in the state it had at the approval. Until 2026-11-30 the requester then read
+        # "Approved" again. The approval stays ended: the question is no longer asked of
+        # the requester, nothing blocks the gate, and the approval still does not count.
         _do(
             api,
             OWNER,
@@ -1567,8 +2886,12 @@ def test_an_open_question_overrides_the_action_while_an_approval_gives_no_packag
             resolution="Answer read; nothing changes in the package.",
             evidence_refs=["synthetic:order-form-section-3"],
         )
-        assert _told(api, matter) == TOLD_APPROVED
-        assert _listed_and_told(api, matter) == ("approved", "Approved")
+        assert _why_no_package_can_be_prepared(api, matter) == (
+            "required_reviewer_decisions: final_approval:General Counsel predates a later "
+            "change decision or comment resolution"
+        )
+        assert _told(api, matter) == TOLD_NO_PACKAGE
+        assert _listed_and_told(api, matter) == ("approved", "In review")
 
 
 # -- a delivered and accepted matter ------------------------------------------------
@@ -1714,14 +3037,22 @@ def test_the_room_takes_the_package_line_from_the_service() -> None:
 
 def test_the_room_shows_a_requester_the_status_label_in_the_matter_list() -> None:
     # One pill per entry of the list. It shows the label the entry carries, which only a
-    # requester's entry does, and the pilot state where the entry carries none.
+    # requester's entry does, and the pilot state where the entry carries none. A
+    # requester's entry that carries an error in place of the label, because a stored row
+    # of the matter cannot be read, says "Cannot be read": the error is looked at first, so
+    # such an entry never shows the pilot state, and it does not get the look of a stage.
     assert REVIEW_ROOM_HTML.count("matter.requester_status_label") == 1
-    assert "const label = matter.requester_status_label;" in REVIEW_ROOM_HTML
+    assert REVIEW_ROOM_HTML.count("matter.requester_status_error") == 1
     assert (
-        'h("span", {class: label ? "pill stage" : "pill"}, label || words(matter.state))'
+        "const label = matter.requester_status_label, unread = matter.requester_status_error;"
         in REVIEW_ROOM_HTML
     )
+    assert (
+        'h("span", {class: label ? "pill stage" : "pill"}, '
+        'unread ? "Cannot be read" : label || words(matter.state))' in REVIEW_ROOM_HTML
+    )
     assert REVIEW_ROOM_HTML.count("words(matter.state)") == 1
+    assert REVIEW_ROOM_HTML.count('"Cannot be read"') == 1
     # A status label can be longer than the list is wide, so its pill, and no other, wraps.
     assert REVIEW_ROOM_HTML.count("pill stage") == 1
     assert ".pill.stage{white-space:normal;border-radius:12px}" in REVIEW_ROOM_HTML
@@ -1770,6 +3101,14 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
         f'"{TOLD_READY[1]}".',
         f'The explanation reads "{explanation}", the next step is "{action}" unless a question '
         'to the requester is open, and the room offers no "Accept delivery" button.',
+        # Where nothing has to have changed in the matter, no cause is named (2026-11-30).
+        "Where the delivery ended and nothing has to have changed in the matter, nobody is "
+        f'told that it changed: the room and the route say "{NOT_APPROVED_NOW}", and the '
+        f'explanation reads "{ENDED_AS_IT_STANDS}" There are two such cases: a package of a '
+        "store written before 2026-11-30 for a matter in which a comment had been reopened "
+        "before the package was prepared, and a matter that is held because the store lost "
+        "one of its comments while its reviewed state is still the one the package was "
+        "prepared on (section 9 has a row on each).",
         "The state itself does not change, and from there a reviewer requests a revision, "
         "because `approve` and `prepare_delivery` are not open from that state.",
         # The matter list and the delivery list.
@@ -1780,17 +3119,25 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
         "manifest of the package that may be opened now: one manifest while a delivery stands "
         "and after it was accepted, and none once the delivery has ended.",
         "A reviewer's view keeps every stored manifest under `manifests`.",
-        # The ways back, and the one change that has none.
-        "If the reviewed state the approval was given on comes back, the delivery stands "
-        f'again and the status reads "{TOLD_READY[1]}" again.',
-        "That happens when a comment is put back into the state it had when the package was "
-        "prepared (a reopened comment is resolved again, or a resolved one is reopened) or "
-        "when the earlier approver is assigned again.",
-        "A comment written after the package was prepared cannot be taken back: resolving it "
-        "does not restore the delivery.",
+        # The one way back, and the changes that have none (the owner's decision of
+        # 2026-11-25, built on 2026-11-30).
+        "A delivery that ended because another final approver was assigned stands again when "
+        "the earlier approver is assigned again, which changes nothing in the review record, "
+        f'and the status then reads "{TOLD_READY[1]}" again.',
+        "A change to a comment has no way back.",
+        "Once a comment was written, resolved or reopened after the package was prepared, the "
+        "delivery stays ended, also when the comment is put back into the state it had (a "
+        "resolved one is reopened, or a reopened one is resolved again), because the reviewed "
+        "state also counts how often a comment was reopened.",
+        "Until 2026-11-30 putting the comment back restored the delivery, and the earlier "
+        "package was offered again although the thread had been reopened.",
         "A new package opens after a new final approval and a new `prepare_delivery`.",
     ):
         assert sentence in section_7, sentence
+    # What the paragraph said until 2026-11-30 is named as the earlier rule and nowhere
+    # stated as in force.
+    assert "the delivery stands again and the status reads" not in runbook
+    assert "put it back into the state it had" not in runbook
 
     # The troubleshooting row: one row, in full.
     [row] = [line for line in runbook.splitlines() if line.startswith(f"| {ROW} |")]
@@ -1824,15 +3171,17 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
     stage, label, explanation, action, _ = TOLD_NO_PACKAGE
     assert (stage, label, TOLD_APPROVED[1]) == ("in_review", "In review", "Approved")
     for sentence in (
-        # The four ways.
+        # The two ways, and the two more that only a store written before 2026-11-30 holds.
         "A matter can be `approved` while `prepare_delivery` would be refused: a comment was "
         "written, resolved or reopened after the approval (any change to the state of a "
-        "comment), another final approver was assigned in place of the one who approved, a "
-        "pilot scope hold applied when the matter was approved, or a listed matter document is "
-        "unchecked.",
+        "comment), or another final approver was assigned in place of the one who approved.",
+        "A store written before 2026-11-30 can also hold a matter that was approved under a "
+        "pilot scope hold or with an unchecked listed matter document; since that day "
+        "`approve` refuses such a matter (section 4), and the store keeps the one it holds as "
+        "it is.",
         # The stage, the explanation and the next step.
-        f'Such a matter is shown to its requester as "{label}", not as "{TOLD_APPROVED[1]}", '
-        "in the status and in their matter list.",
+        f'In each of these cases the matter is shown to its requester as "{label}", not as '
+        f'"{TOLD_APPROVED[1]}", in the status and in their matter list.',
         f'The explanation reads "{explanation}", and the next step is "{action}" unless a '
         "question to the requester is open.",
         "The explanation names no cause, and no reviewer, check, hold reason or comment text "
@@ -1848,28 +3197,34 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
     ):
         assert sentence in section_7, sentence
 
-    # The troubleshooting row: one row, in full. It records the known limit as well.
+    # The troubleshooting row: one row, in full. The limit it recorded until 2026-11-30 is
+    # closed, and it says what a store written before that day can still hold.
     [row] = [line for line in runbook.splitlines() if line.startswith("| `prepare_delivery` ")]
     assert row == (
         '| `prepare_delivery` refused | Open "Export eligibility" in the review room; each '
         "failing check names its cause. While the matter stays `approved`, its requester reads "
         f'"{label}" and, unless a question to them is open, "{action}", in the status and in '
-        "their matter list, and is not told that a package is being prepared (section 7). If a "
-        "comment was resolved or reopened after the approval, put it back into the state it had "
-        "at the approval (reopen it, or resolve it again). If another final approver was "
-        "assigned, the matter owner assigns the earlier approver again. The requester then "
-        f'reads "{TOLD_APPROVED[1]}" again. A comment written after the approval cannot be '
-        "taken back, and a new approver cannot approve from `approved`: a reviewer runs "
-        "`request_revision` on an open comment, the matter owner answers it and runs "
+        "their matter list, and is not told that a package is being prepared (section 7). If "
+        "another final approver was assigned, the matter owner assigns the earlier approver "
+        f'again. The requester then reads "{TOLD_APPROVED[1]}" again. A comment written, '
+        "resolved or reopened after the approval cannot be taken back: since 2026-11-30 "
+        "putting it back into the state it had at the approval does not bring the approval "
+        "back. A new approver cannot approve from `approved` either. In both cases a reviewer "
+        "runs `request_revision` on an open comment, the matter owner answers it and runs "
         "`submit_revision`, and after `resume_review` and a new final approval "
-        "`prepare_delivery` passes. Known limit: `approve` does not refuse a matter under a "
-        "pilot scope hold (`no_unresolved_blockers` names the hold) or with an unchecked listed "
-        "matter document (`assessment_approved` fails although the matter is approved), and a "
-        "review and a new approval do not help. Such a matter gets a package only after "
+        "`prepare_delivery` passes. Where no comment is open, a reviewer reopens one or writes "
+        "one first. Since 2026-11-30 `approve` refuses a matter under a pilot scope hold or "
+        "with an unchecked listed matter document (the row above). A store written before "
+        "that day can hold a matter that was approved all the same: `no_unresolved_blockers` "
+        "then names the hold, or `assessment_approved` fails although the matter is approved. "
+        "A review does not help, because the new approval is refused. Such a matter gets a "
+        "package only after "
         "`amend_matter` makes a version without the excluded input or the listed document, "
         "which the matter owner or the requester may run, followed by `resume_review`, a new "
         "final approval and `prepare_delivery`. The only other way out is to withdraw it. |"
     )
+    # What the row said until 2026-11-30 is nowhere stated as in force.
+    assert "Known limit: `approve` does not refuse" not in runbook
 
 
 def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
@@ -1881,11 +3236,28 @@ def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
         "A withdrawal, a revision request, a new version, a comment written, resolved or "
         "reopened after the package was prepared (any change to the state of a comment) or "
         "another final approver assigned in place of the one who approved ends the delivery.",
+        "The route then answers 403 `permission_denied` with a sentence that says why, and the "
+        "stored manifest and its files are kept.",
+        # Where nothing has to have changed in the matter, the sentence names no cause.
+        "In two cases nothing has to have changed in the matter after the package was "
+        "prepared, and the sentence names no cause: a package of a store written before "
+        "2026-11-30 whose approval has to be given again, and a matter that is held because "
+        "the store lost one of its comments while its reviewed state is the one the package "
+        "was prepared on.",
+        f'It then reads "{NOT_APPROVED_NOW}", and the explanation in `requester_status` begins '
+        "with it.",
         'as `package`: `{"may_open": true, "reason": null}` while the package may be opened, '
         '`{"may_open": false, "reason": null}` when none was ever prepared, and `{"may_open": '
         'false, "reason": "<sentence>"}` when one was prepared and its delivery has ended.',
         "The review room shows the link or the sentence from that field, and offers the "
         'requester "Accept delivery" only while `may_open` is true.',
+        # A change to a comment is final for the delivery, and the one way back.
+        "A change to the state of a comment ends the delivery for good: the reviewed state "
+        "also counts how often a comment was reopened, so a comment put back into the state "
+        "it had does not bring the delivery back, and a new final approval and a new "
+        "`prepare_delivery` are needed.",
+        "The earlier approver assigned again is the one step that brings a delivery back, "
+        "where it ended because another approver was assigned.",
         # The status.
         "The requester's `requester_status` goes by the same answer: a matter that is "
         "`ready_for_delivery` while `may_open` is false has the stage `in_review` and, unless "
@@ -1929,8 +3301,106 @@ def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
         "checks or reasons.",
         "A reviewer's view is unchanged: it lists `prepare_delivery` under `allowed` with that "
         "evidence, and the gate's checks under `eligibility`.",
+        "An approval that ended because a comment was resolved or reopened after it stays "
+        "ended whatever state the comment is put into afterwards, so such a matter keeps the "
+        "stage `in_review` until a new final approval is given.",
     ):
         assert sentence in room, sentence
+
+
+# What the runbook says of a store written before 2026-11-30 in which a comment had been
+# reopened before a final approval. The tests on such a store above run each sentence.
+APPROVAL_OF_AN_OLDER_STORE = (
+    "A final approval given before 2026-11-30 on a matter in which a comment had been "
+    "reopened no longer counts, because the reviewed state now counts how often a comment was "
+    "reopened (section 5).",
+    "Such a matter that is `approved` gets no package from that approval, and one that is "
+    "`ready_for_delivery` no longer offers its package.",
+    # What is said of it, and of a matter of such a store that did change.
+    "Nothing in such a matter has to have changed, and nobody is then told that it did.",
+    "For the one that is `ready_for_delivery` the room and the package route say "
+    f'"{NOT_APPROVED_NOW}", and its requester reads "In review" and an explanation that '
+    "begins with that sentence.",
+    f'"Export eligibility" says of the approval that it "{BOUND_BY_THE_EARLIER_RECIPE}".',
+    "Where a comment was reopened after the package was prepared, the room says that the "
+    "matter changed after it was prepared, and where one was reopened after the approval, "
+    f'"Export eligibility" says that the approval "{PREDATES_A_CHANGE}", as for every other '
+    "matter.",
+    "The approval has to be given again: a reviewer runs `request_revision` on an open "
+    "comment, the matter owner answers it and runs `submit_revision`, and `resume_review`, a "
+    "new final approval and `prepare_delivery` follow.",
+    "A package that was accepted stays open, and a matter in which no comment was ever "
+    "reopened is not affected.",
+    'For a closed matter of this kind, "Export eligibility" lists the reviewer decisions as '
+    "failed as well, beside the state, which fails for every closed matter.",
+)
+
+
+def test_the_runbook_says_that_a_change_to_a_comment_ends_an_approval_for_good() -> None:
+    # The owner's decision of 2026-11-25, built on 2026-11-30. The tests above run each
+    # sentence: both orders, the earlier approver, an answer, the reviewed state of a matter
+    # without a reopened comment and a store written before the change.
+    runbook = (DOCS / "pilot" / "RUNBOOK.md").read_text(encoding="utf-8")
+    versions = runbook.split("## 5. Versions, approvals and reassessment", 1)[1].split("\n## ", 1)[
+        0
+    ]
+    opening = "- A change to the state of a comment ends a final approval for good. "
+    [rule] = [line for line in versions.splitlines() if line.startswith(opening)]
+    assert rule == (
+        f"{opening}Of a comment that was reopened, the reviewed-state hash also covers how "
+        "often that happened. So once a comment was resolved or reopened after a final "
+        "approval, that approval and a package prepared from it stay ended, also when the "
+        "comment is put back into the state it had. A new final approval is needed, and a new "
+        "`prepare_delivery` after it. An answer to a comment changes no comment's state and "
+        "ends nothing, and the earlier approver assigned again brings back an approval that "
+        "ended because another approver was assigned. The owner decided this on 2026-11-25 "
+        "and it was built on 2026-11-30 "
+        "(`docs/adr/0013-approval-bound-to-the-reviewed-state.md` in the parent repository); "
+        "until then, putting the comment back brought the approval back. The hash of a matter "
+        "in which no comment was ever reopened is what it was before. A final approval given "
+        "before 2026-11-30 on a matter in which a comment had been reopened no longer counts "
+        "and has to be given again (section 9)."
+    )
+    # It follows the sentence on what a final approval is bound to.
+    lines = versions.splitlines()
+    assert lines[lines.index(rule) - 1].startswith(
+        "- A sign-off is bound to the version and its content hash. A final approval is also "
+        "bound to the reviewed-state hash,"
+    )
+
+    rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
+    [opened] = [line for line in rows if line.startswith("| A store written before 2026-11-30 ")]
+    place = 0
+    for sentence in APPROVAL_OF_AN_OLDER_STORE:
+        assert sentence in opened, sentence
+        assert opened.find(sentence, place) >= place, sentence
+        place = opened.find(sentence, place) + len(sentence)
+    # This part of the row is held in full, up to the end of the row. It follows what the
+    # row says of the comments, which test_pilot_comment_keys.py holds from the start.
+    assert opened.endswith(
+        "store that was brought over. " + " ".join(APPROVAL_OF_AN_OLDER_STORE) + " |"
+    )
+
+
+def test_the_status_module_says_that_a_change_to_a_comment_is_final_for_the_approval() -> None:
+    said = " ".join((requester_status.__doc__ or "").split())
+    for sentence in (
+        # An ended delivery names a change only where the matter has to have changed.
+        "The explanation says that the matter changed after the package was prepared.",
+        "Where the delivery ended and nothing has to have changed in the matter, it names no "
+        "cause: a package of a store written before 2026-11-30 whose approval has to be given "
+        "again, and a matter that is held because the store lost one of its comments (ADR "
+        "0011, the note of 2026-11-30 on a delivery that ended without a change).",
+        "In both cases a change to the state of a comment is final for the approval.",
+        "Since 2026-11-30 a comment that is put back into the state it had, resolved again or "
+        "reopened again, does not bring the approval or the delivery back, so the requester "
+        f'is shown "{TOLD_ENDED[1]}" until a new final approval is given, and '
+        f'"{TOLD_READY[1]}" only after a new package is prepared.',
+        "The earlier approver assigned again still brings back an approval that stopped "
+        "counting because another approver was assigned (ADR 0013, the owner's decision of "
+        "2026-11-25; ADR 0011, the note of 2026-11-30 on an approval that ended).",
+    ):
+        assert sentence in said, sentence
 
 
 def test_the_capability_record_says_when_the_package_is_opened_and_what_is_shown() -> None:
@@ -1951,3 +3421,139 @@ def test_the_capability_record_says_when_the_package_is_opened_and_what_is_shown
     )
     assert "`src/pilot/requester_status.py`" in modules and "`src/pilot/service.py`" in modules
     assert "`tests/test_pilot_package_standing.py`" in tests
+
+
+def test_the_records_say_what_a_version_that_cannot_be_read_does() -> None:
+    # The words the service answers with, as the behaviour test above compares them.
+    named = '"version N of matter X cannot be read from the store"'
+    missing = '"matter X has no version N"'
+    # The sentences of the page, as its script writes them. The browser tests read them on
+    # the page (tests/test_review_room_browser.py).
+    not_loaded = '"The matter list could not be loaded."'
+    nothing_visible = '"No matter is visible to this role."'
+    unread = '"Cannot be read"'
+    for sentence in (not_loaded, nothing_visible, unread):
+        assert REVIEW_ROOM_HTML.count(sentence) == 1, sentence
+    runbook = (DOCS / "pilot" / "RUNBOOK.md").read_text(encoding="utf-8")
+    [row] = [line for line in runbook.splitlines() if f"answers {named}, or " in line]
+    assert row == (
+        f"| A matter view answers {named}, or a requester's matter list shows {unread} for a "
+        "matter | The store holds a current version of that matter which the application "
+        "cannot read. The matter's own view stops with this error for every reader. Its "
+        "requester's matter list does not stop: it keeps the matter, and the entry carries "
+        "this error as `requester_status_error` and no `requester_status_label`, because no "
+        "status is made up for the matter and it is not left out of the list. Every other "
+        "matter of the list keeps its label and opens as before, and a reviewer's list, which "
+        "reads no version, is not affected. In the review room that requester reads "
+        f"{unread} in the entry of the matter, which is none of the six stages and not the "
+        "pilot state, and reads this error when they open it. A matter whose current version "
+        f"row is missing is shown in the same way, with {missing}. The room shows "
+        f"{not_loaded} only where the list as a whole answers an error, for example when the "
+        "record of the actor who asks cannot be read. Preserve the store file and inform the "
+        "pilot lead, as for a chain that fails verification. |"
+    )
+    # The row said that the whole list stops and that no matter can be opened from the page.
+    assert "the whole matter list of its requester stops" not in runbook
+    assert "they can open none of their matters" not in runbook
+    # It stands in the troubleshooting table, below the row on the event chain.
+    rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
+    assert rows[rows.index(row) - 1].startswith(
+        "| Event chain fails verification | Stop condition."
+    )
+
+    guide = " ".join((DOCS / "API.md").read_text(encoding="utf-8").split())
+    room = guide.split("## Pilot review-room API ", 1)[1].split(" ## ", 1)[0]
+    for sentence in (
+        "The label is built from the stored rows of the matter, the current version first.",
+        "If the store holds a current version that cannot be read, that matter's own view "
+        f"answers 422 `invalid_command` and {named}.",
+        "A requester's list still answers 200 and keeps the matter.",
+        "The entry of that matter has no `requester_status_label`.",
+        "It carries `requester_status_error` instead, the message of that view, so no label is "
+        "made up for the matter and the matter is not left out.",
+        "Every other entry keeps its label.",
+        "The same holds for a matter whose current version row is missing, with the view's "
+        f"message {missing}.",
+        f"The review room shows {unread} in the pill of such an entry, which is none of the six "
+        "stages and never the pilot state, and the error of the view when the entry is opened.",
+        "A fault that is not one matter's still stops the list: an unknown actor, or the record "
+        "of the actor who asks when it cannot be read.",
+        f"The review room then shows {not_loaded} and the server's message where the list was.",
+        f"It says {nothing_visible} only for a list that loaded and is empty.",
+        "| 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that "
+        "cannot be read. For such a row the message says what the row is, naming the matter, or "
+        "the actor for an actor record, says how many problems the stored text has and in which "
+        "field the first one is, and repeats nothing of the stored text |",
+    ):
+        assert sentence in room, sentence
+    # The row said that some stored rows answer with the library's message. None does
+    # (tests/test_pilot_stored_rows.py). And the guide said that the list gives no entries.
+    assert "library's own message, which quotes" not in guide
+    assert "and gives no entries" not in guide
+
+
+def test_the_records_say_what_another_row_that_cannot_be_read_does() -> None:
+    # What the service calls each row, as the behaviour tests above compare it.
+    comment, change, decided = (
+        '"' + STORED_ROWS[kind][2].format(version="N", matter="X") + '"'
+        for kind in (A_COMMENT, A_CHANGE, AN_APPROVER)
+    )
+    assert (comment, change, decided) == (
+        '"a comment on matter X"',
+        '"a proposed change of version N of matter X"',
+        '"the record of an actor who decided on matter X"',
+    )
+    cannot = '"cannot be read from the store"'
+    own = '"the record of actor A cannot be read from the store"'
+    runbook = (DOCS / "pilot" / "RUNBOOK.md").read_text(encoding="utf-8")
+    rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
+    [row] = [line for line in rows if comment in line]
+    assert row == (
+        f"| A matter view answers {comment}, {change} or {decided}, followed by {cannot} | The "
+        "store holds such a row which the application cannot read. The view stops, and the "
+        'requester\'s matter list keeps the matter and shows "Cannot be read" for it, as they '
+        "do for a version that cannot be read (the row above). For the requester a comment is "
+        "read in every state, and a proposed change of "
+        "the current version or the record of an actor who signed off or approved only while "
+        "the matter is `approved` or `ready_for_delivery`, where the requester's status asks "
+        "the export gate. The error names the matter and the kind of row, names no reviewer "
+        f"and repeats nothing of the stored text. {own} names the record of the actor who made "
+        "the request, of the actor a matter owner names in `assign`, or, to a reviewer, that "
+        "of an actor assigned to the matter. For an assigned actor who has signed off or "
+        "approved, a reviewer can read the sentence on an actor who decided instead. Every "
+        'other stored row answers in the same words: "a finding of version N of matter X", '
+        'which a reviewer\'s view reads, "a manifest of matter X", which every view of the '
+        "matter reads and the package route reads for the package it opens, and "
+        '"the latest revision request on matter X", which `submit_revision` and a reviewer\'s '
+        "view of a matter in `revision_requested` read. `prepare_delivery` and "
+        "`export_internal_review` read every actor record for the names in the files they "
+        f"write. On one that cannot be read they stop with {own} and write nothing. Preserve "
+        "the store file and inform the pilot lead. |"
+    )
+    assert "library's own message" not in runbook
+    # "The row above" is the one on a version that cannot be read.
+    assert rows[rows.index(row) - 1].startswith(
+        '| A matter view answers "version N of matter X cannot be read from the store", or '
+    )
+
+    guide = " ".join((DOCS / "API.md").read_text(encoding="utf-8").split())
+    room = guide.split("## Pilot review-room API ", 1)[1].split(" ## ", 1)[0]
+    for sentence in (
+        "The status also reads the matter's comments and its manifests, in every state, and it "
+        "asks the export gate while the matter is `approved` or `ready_for_delivery`.",
+        "The gate reads the proposed changes of the current version and the records of the "
+        "actors who signed off or approved.",
+        "If one of these rows cannot be read, the requester's view answers, and their list "
+        f"carries in the entry of the matter, {comment}, {change}, {decided} or "
+        f'"a manifest of matter X", followed by {cannot}.',
+        "The message names the matter and the kind of row, says how many problems the stored "
+        "text has and in which field the first one is, and repeats nothing of that text; the "
+        "third names no actor.",
+        f"A request whose own actor record cannot be read answers {own}.",
+        "The same message names the actor a matter owner names in `assign` and, to a reviewer, "
+        "an actor assigned to the matter.",
+        "For an assigned actor who has signed off or approved, a reviewer can be answered with "
+        "the message on an actor who decided instead.",
+    ):
+        assert sentence in room, sentence
+    assert "Two kinds of stored row do not get such a message." not in room

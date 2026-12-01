@@ -27,7 +27,7 @@ from src.pilot.scenario_runner import (
     seed_actors,
     segments,
 )
-from src.pilot.service import InvalidCommandError, PilotService
+from src.pilot.service import InvalidCommandError, NotFoundError, PilotError, PilotService
 from src.pilot.store import PilotStore
 
 DEFAULT_DB = Path(".pilot") / "pilot.sqlite3"
@@ -159,7 +159,7 @@ def _verify(
             continue
         valid = [a for a in approvals if a["invalidated_at"] is None]
         for delivery in deliveries:
-            body = json.loads(delivery["body"])
+            body = service._manifest_body(delivery)
             bound = any(
                 a["version"] == delivery["version"] and a["review_hash"] == delivery["review_hash"]
                 for a in valid
@@ -169,7 +169,10 @@ def _verify(
                 bound and delivery["version"] == matter["current_version"],
                 f"package v{delivery['version']}, current v{matter['current_version']}",
             )
-            folder = service.export_root / body["folder"]
+            # The folder the manifest names, which is a folder of the matter under the
+            # export root or the manifest could not have been read. Each package of one
+            # version has its own, so each manifest is compared with its own files.
+            folder = service._manifest_folder(matter_id, body)
             intact = all(
                 (folder / f["name"]).is_file()
                 and hashlib.sha256((folder / f["name"]).read_bytes()).hexdigest() == f["sha256"]
@@ -183,10 +186,44 @@ def _verify(
                 == read_paragraph_texts(source, "accepted"),
                 f"{len(list_tracked_changes(reviewed))} tracked changes",
             )
+    # Every matter of the store, not only the scripted ones. A comment the records of a
+    # matter name and the store does not hold was lost under the key the store had until
+    # 2026-11-30. The check is listed only where it fails, so the report of a store that
+    # lost nothing is the report it always was.
+    with service.store.reading() as connection:
+        lost = {
+            row["matter_id"]: service._comments_not_in_store(connection, row["matter_id"])
+            for row in connection.execute("SELECT matter_id FROM matters ORDER BY matter_id")
+        }
+    for matter_id, comment_ids in lost.items():
+        if comment_ids:
+            check(
+                f"{matter_id}: every comment its records name is in the store",
+                False,
+                f"not in the store: {', '.join(comment_ids)}",
+            )
     return checks
 
 
+def _stopped(command: str, db: Path, error: PilotError) -> int:
+    """Say why a report was not written: the service's own sentence, and no traceback.
+
+    A stored row that cannot be read, or a missing one, stops ``verify`` and ``metrics``
+    with the error that names the matter, as it stops the review room.
+    """
+
+    print(f"{command} stopped on {db}: {error}", file=sys.stderr)
+    return 2
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
+    try:
+        return _verify_and_report(args)
+    except (InvalidCommandError, NotFoundError) as error:
+        return _stopped("verify", args.db, error)
+
+
+def _verify_and_report(args: argparse.Namespace) -> int:
     service = _service(args.db)
     scenarios = [load_scenario(path) for path in scenario_paths()]
     steps = json.loads((args.out / "rehearsal-steps.json").read_text(encoding="utf-8"))
@@ -317,7 +354,11 @@ def cmd_scenario_docs(args: argparse.Namespace) -> int:
 
 
 def cmd_metrics(args: argparse.Namespace) -> int:
-    print(render_metrics_markdown(build_pilot_metrics(_service(args.db).store)))
+    try:
+        report = render_metrics_markdown(build_pilot_metrics(_service(args.db).store))
+    except (InvalidCommandError, NotFoundError) as error:
+        return _stopped("metrics", args.db, error)
+    print(report)
     return 0
 
 

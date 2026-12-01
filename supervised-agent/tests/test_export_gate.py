@@ -130,6 +130,33 @@ def test_approval_must_be_bound_to_the_exact_reviewed_version(decision, phrase) 
         require_export_eligibility(context)
 
 
+def test_an_approval_of_the_earlier_recipe_is_not_said_to_predate_a_change() -> None:
+    # The caller gives the reviewed state as the earlier recipe hashed it only where the
+    # approval was given under that recipe on the reviewed state as it is. The approval
+    # does not count, and the detail says why. Any other hash is still said to predate a
+    # later change, and a decision bound to the current state passes as before.
+    base = _stateful().required_decisions[0].model_dump()
+    earlier, other = "e" * 64, "0" * 64
+
+    def detail(review_hash: str, given: str | None) -> str:
+        decision = RequiredDecision(**{**base, "review_hash": review_hash})
+        stateful = _stateful(required_decisions=[decision], earlier_review_hash=given)
+        checks = evaluate_export_eligibility(_context(stateful=stateful)).checks
+        [check] = [c for c in checks if c.check_id == "required_reviewer_decisions"]
+        return f"{check.status}: {check.detail}"
+
+    requirement = base["requirement"]
+    assert detail(earlier, earlier) == (
+        f"fail: {requirement} is bound to the reviewed state as it was computed until "
+        "2026-11-30, without the count of how often a comment was reopened; it has to be "
+        "given again"
+    )
+    predates = f"fail: {requirement} predates a later change decision or comment resolution"
+    assert detail(earlier, None) == predates
+    assert detail(other, earlier) == predates
+    assert detail(base["review_hash"], earlier).startswith("pass: ")
+
+
 def test_stateless_caller_never_gets_a_delivery_package() -> None:
     context = _context(stateful=None)
     assert "required_reviewer_decisions" in _failed(context)

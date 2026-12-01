@@ -23,6 +23,28 @@ from src.pilot.models import Comment, Finding, ParentRouting, PilotIntake
 from src.playbook import DocumentChange
 
 MANIFEST_SCHEMA = "legal-ops-agent.deliverable-manifest.v1"
+# The fields of a manifest as ``_write`` writes them, each with its JSON type. The service
+# reads a stored manifest against this list (``PilotService._manifest_body``), so a manifest
+# that lacks one of them, or holds another type there, is answered as a row that cannot be
+# read, and a key that is not listed is not passed on.
+MANIFEST_FIELDS: dict[str, type] = {
+    "schema": str,
+    "kind": str,
+    "matter_id": str,
+    "matter_version": int,
+    "content_hash": str,
+    "review_hash": str,
+    "source_document": dict,
+    "playbook": dict,
+    "eligibility": dict,
+    "event_chain_root": str,
+    "generated_at_utc": str,
+    "folder": str,
+    "files": list,
+    "external_delivery": str,
+    "identity": str,
+    "synthetic": bool,
+}
 SYNTHETIC_NOTICE = (
     "Synthetic data. Prepared for local handover inside the pilot. Not sent, filed or "
     "published. Not legal advice."
