@@ -271,6 +271,21 @@ needs `X-Pilot-Actor`.
 | `GET /pilot/api/matters/{id}/package` | The approved customer package, while its delivery stands |
 | `POST /pilot/api/matters/{id}/commands` | `{"command", "expected_revision", "args", "effort_minutes"}` |
 
+`POST /pilot/api/matters` takes an optional `matter_id`. Where it is left out or empty,
+the service makes the id (`PM-` and eight characters). An id that is given has to be one
+folder name, because the exports of the matter are written into the folder by that name
+under the export root: 1 to 64 characters from the letters A to Z and a to z, the digits,
+the hyphen, the underscore and the dot, beginning with a letter or a digit and not ending
+with a dot. Any other id is answered 400 `pilot_error` with a message that says this rule
+and repeats nothing of the id, before the actor is looked up, and no matter is opened:
+`..`, an id with a slash, a backslash, a colon, a space, a control character or a letter
+outside A to Z, an id of more than 64 characters, and a value that is not text. An id that
+differs from the id of a matter in the store only in upper and lower case is answered 422
+`invalid_command`, as an id that exists is: the two would share one export folder where
+the file system ignores case. A store written before 2026-12-01 can hold a matter under
+another id. It keeps the matter, and an export for a matter whose id is not one folder
+name stays refused.
+
 The package is served only while its delivery stands: the matter is `ready_for_delivery`
 and the evidence `delivery_manifest_current` passes, or the matter is `closed` with the
 outcome `delivered_locally_and_accepted`. A withdrawal, a revision request, a new version,
@@ -405,7 +420,7 @@ Answers to a refused request or command:
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
-| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer (`true` and `false` are not integers here) or whose `args` is not an object (a command without arguments may leave `args` out or send `null`); a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, or with a `document_base64` that is not base64; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
+| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer (`true` and `false` are not integers here) or whose `args` is not an object (a command without arguments may leave `args` out or send `null`); a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, with a `document_base64` that is not base64, or with a `matter_id` that is not one a new matter may have; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
 | 401 | `actor_required` | No actor header |
 | 403 | `host_not_allowed` | The `Host` header is not this server |
 | 403 | `origin_not_allowed` | The `Origin` header names another origin |

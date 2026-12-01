@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from src.pilot import service as service_module
 from src.pilot import state_machine
 from src.pilot.scenario_runner import (
     ScenarioRunner,
@@ -114,3 +115,21 @@ def approving_as_until_2026_11_30() -> Iterator[None]:
         yield
     finally:
         state_machine.TRANSITIONS = table
+
+
+@contextmanager
+def opening_as_until_2026_12_01() -> Iterator[None]:
+    """Inside, a matter is opened under any id, as it was until 2026-12-01.
+
+    For the rows of a store written before that day: a matter whose id is not one a new
+    matter may have, such as ``..`` or an id with a slash. `create_matter` writes what it
+    wrote then; only the question it asks of the id is put aside for the time of the call
+    and restored afterwards. The export guard is not touched.
+    """
+
+    rule = service_module.new_matter_id_problem
+    service_module.new_matter_id_problem = lambda matter_id: None
+    try:
+        yield
+    finally:
+        service_module.new_matter_id_problem = rule

@@ -1174,7 +1174,10 @@ MATTER_ID_NOTE = (
     "**The guard.** The id itself is asked first: it has to be one folder name, and `.` and "
     "`..` are none.",
     "The export of a matter with another id is refused, and nothing is written.",
-    "**Reach.** The API opens a matter under such an id, as before.",
+    # Corrected in place on 2026-12-01, when the API stopped doing so. The note of that day
+    # names the sentence that stood here.
+    "**Reach.** Until 2026-12-01 the API opened a matter under such an id (the note of that "
+    "day).",
     "No route of the API reaches a matter with a slash in its id afterwards, so such an "
     "export is asked on the service and not over the API.",
     "**Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds the five ids.",
@@ -2044,7 +2047,8 @@ class ApprovalRecordTest(unittest.TestCase):
         # dated note of the record, and the decision above it is as it was.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         self.assertEqual(
-            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"] * 3
+            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
+            ["2026-11-30"] * 3 + ["2026-12-01"],
         )
         before, note, later, last = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
@@ -2058,7 +2062,8 @@ class ApprovalRecordTest(unittest.TestCase):
         second = _flat("Note (2026-11-30):" + later)
         self.assert_in_order(second, MATTER_ID_NOTE)
         self.assertEqual(second.replace("- **", "**"), " ".join(MATTER_ID_NOTE))
-        # The third note is not this test's subject; it ends the notes of the record.
+        # The third note and the notes of 2026-12-01 below it are not this test's subject.
+        # The notes end where the alternatives begin.
         self.assertTrue(last.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
 
     def test_the_record_says_what_is_said_of_an_approval_of_an_older_store(self) -> None:
@@ -2067,8 +2072,10 @@ class ApprovalRecordTest(unittest.TestCase):
         # in the matter has to have changed, and how the service tells it apart.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         before, _, _, last = text.split("\nNote (2026-11-30):")
-        third, rest = last.split("\n## ", 1)
+        notes, rest = last.split("\n## ", 1)
         self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        # The notes of 2026-12-01 stand below it and have their own tests.
+        third = notes.split("\nNote (2026-12-01):", 1)[0]
         note = _flat("Note (2026-11-30):" + third)
         self.assert_in_order(note, EARLIER_RECIPE_NOTE)
         self.assertEqual(note.replace("- **", "**"), " ".join(EARLIER_RECIPE_NOTE))
@@ -2425,6 +2432,154 @@ class SecondReadingTest(unittest.TestCase):
         [earlier] = _fixed_entries("- Pilot: where a delivery ended and nothing has to have ")
         for entry in (EFFORT_ENTRY, GATE_WITHOUT_A_HASH_ENTRY, THREE_TESTS_ENTRY):
             self.assertLess(fixed.index(entry), fixed.index(earlier))
+
+
+# The note of 2026-12-01 in ADR 0013 on the id of a new matter, in full, and its changelog
+# entry. supervised-agent/tests/test_pilot_matter_ids.py pins the behaviour.
+NEW_MATTER_ID_NOTE = (
+    "Note (2026-12-01): a matter is opened only under an id that is one folder name.",
+    "The owner decided it on 2026-12-01.",
+    "The notes of 2026-11-30 refuse an export for a matter whose id is not one folder name.",
+    "Such a matter could still be opened: the API took any text as the id of a new matter, and "
+    "the matter could then never be exported.",
+    "**The rule.** The id of a new matter is one folder name of 1 to 64 characters, made of the "
+    "letters A to Z and a to z, the digits, the hyphen, the underscore and the dot.",
+    "It begins with a letter or a digit and does not end with a dot.",
+    "An id that is left out or empty is made by the service, as before (`PM-` and eight "
+    "characters).",
+    "**Why it asks more than one folder name.** The folder has to be the same folder on every "
+    "file system the pilot runs on and its back-up is copied to.",
+    "A backslash or a colon is part of a folder name on one platform and separates folders or "
+    "drives on another.",
+    "A control character cannot be shown in a report or typed again.",
+    "A file system can store a letter outside A to Z in two forms and take two spellings for one "
+    "name.",
+    "A dot or a space at the end is dropped by some, so two ids would name one folder.",
+    "A name that begins with a dot is hidden, and one that begins with a hyphen reads as an "
+    "option on a command line.",
+    "A file system limits the length of a folder name: an id of 300 characters opened a matter "
+    "whose export then failed with an error of the operating system that nothing caught, and 64 "
+    "characters are well inside every such limit.",
+    "**Upper and lower case.** An id that differs from the id of a matter in the store only in "
+    "upper and lower case is refused as an id that exists is (422 `invalid_command`).",
+    "Where the file system ignores case the two would share one export folder, and the export of "
+    "one matter would be written over the files a manifest of the other names.",
+    "**One place.** `is_one_folder_name` in `supervised-agent/src/pilot/service.py` is what the "
+    "export guard asks of the id as text.",
+    "`new_matter_id_problem` beside it asks that and the rest of the rule of the id of a new "
+    "matter.",
+    "`PilotService.create_matter` is the one way a matter is opened: the route of the API, the "
+    "script runner and the command line that runs a script all open a matter through it.",
+    "**The answer.** 400 `pilot_error`, the answer to a request body the route cannot take as it "
+    "is, with a message that says the rule and repeats nothing of the id.",
+    "It is given before the actor is looked up, and nothing is written.",
+    "A value that is not text is answered so too.",
+    "Until this day a number was stored as text and broke the event chain of the new matter, and "
+    "a list or an object raised an error that nothing caught.",
+    "**A store written before 2026-12-01** keeps a matter it holds under another id.",
+    "The matter is listed, read and worked on as before.",
+    "The export guard asks what it asked: an export for a matter whose id is not one folder name "
+    "stays refused, and a matter whose id is one folder name, though not one a new matter may "
+    "have, is exported as before.",
+    "**Not refused.** A name that only Windows reserves, such as `CON` or `NUL`.",
+    "The runbook runs the pilot from a POSIX shell, where these are ordinary folder names.",
+    "**Corrected in place.** The note of 2026-11-30 on the id said under Reach:",
+    '"The API opens a matter under such an id, as before."',
+    "It now says that the API did so until 2026-12-01.",
+    "**Unchanged.** The export guard, the folder of every export, every stored matter, the ids "
+    "of the three scripts and of the room, the state machine and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_matter_ids.py` holds each kind of id that is "
+    "refused, by every way a matter is opened, the ids that are taken, the rule on upper and "
+    "lower case and a store that already holds such a matter.",
+)
+THE_REACH_AS_IT_WAS = "The API opens a matter under such an id, as before."
+NEW_MATTER_ID_ENTRY = (
+    "- Pilot: a matter is opened only under an id that is one folder name. "
+    "The owner decided it on 2026-12-01. "
+    "The id of a matter is the first part of the folder its exports are written into. "
+    "Until then the API took any text as the `matter_id` of a new matter. "
+    'Since the entry "Pilot: a folder that a stored manifest names is never written again" an '
+    "export for a matter whose id is not one folder name is refused, so such a matter could be "
+    "opened and then never exported. "
+    "It is no longer opened. "
+    "The id of a new matter is one folder name of 1 to 64 characters, made of the letters A to Z "
+    "and a to z, the digits, the hyphen, the underscore and the dot; it begins with a letter or "
+    "a digit and does not end with a dot. "
+    "`POST /pilot/api/matters` answers any other id 400 `pilot_error`, with a message that says "
+    "the rule and repeats nothing of the id, before the actor is looked up, and nothing is "
+    "written. "
+    "The rule asks more than one folder name, so that the folder is the same on every file "
+    "system the pilot runs on and its back-up is copied to: no separator of another platform (a "
+    "backslash, a colon), no space, no control character, no letter outside A to Z, which a file "
+    "system can store in two forms, no dot at the end, which some drop, no dot or hyphen at the "
+    "start, and no more than 64 characters. "
+    "A value that is not text is refused as well: a number was stored as text and broke the "
+    "event chain of the new matter, and a list or an object raised an error that nothing caught. "
+    ""
+    "An id of 300 characters opened a matter whose export failed with an error of the operating "
+    "system that nothing caught. "
+    "An id that differs from the id of a stored matter only in upper and lower case is answered "
+    "422 `invalid_command`, as an id that exists is, because the two would share one export "
+    "folder where the file system ignores case. "
+    "An id that is left out or empty is made by the service, as before. "
+    "Every way a matter is opened goes through `PilotService.create_matter`, which asks the "
+    "rule: the route, the script runner and `run-segment`. "
+    "The export guard asks the first part of the rule in the same place (`is_one_folder_name`), "
+    "as before. "
+    "A store written before 2026-12-01 keeps a matter it holds under another id, and its export "
+    "stays refused where the id is not one folder name. "
+    "The ids of the three scripts, of the room (`PM-UI-` and the time) and of the service (`PM-` "
+    "and eight characters) are taken as before, and no schema and no committed example changes. "
+    "A note of 2026-12-01 in [ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) "
+    "records the rule and its reasons and names the sentence of the note of 2026-11-30 that was "
+    "corrected in place. "
+    "The runbook says it in section 7 and in a row of section 9, and the API guide in the row on "
+    "400 `pilot_error` and in a paragraph on the id. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_matter_ids.py`."
+)
+
+
+def _notes_of(day: str) -> list[str]:
+    """The notes of ADR 0013 dated ``day``, each flattened, in their order."""
+
+    text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+    notes = text.split("\n## Alternatives rejected\n", 1)[0].split("\nNote (")[1:]
+    return [_flat("Note (" + note) for note in notes if note.startswith(day + "):")]
+
+
+class MatterIdRecordTest(unittest.TestCase):
+    """The owner's decision of 2026-12-01: a matter is opened only under one folder name."""
+
+    def test_the_record_says_which_id_a_new_matter_may_have(self) -> None:
+        note = _notes_of("2026-12-01")[0]
+        self.assertEqual(note.replace("- **", "**"), " ".join(NEW_MATTER_ID_NOTE))
+        # The sentence of the earlier note that the change made untrue is quoted in this
+        # note once, as what stood there, and the earlier note no longer says it.
+        self.assertEqual(note.count(THE_REACH_AS_IT_WAS), 1)
+        earlier = " ".join(_notes_of("2026-11-30"))
+        self.assertNotIn(THE_REACH_AS_IT_WAS, earlier)
+        self.assertIn("Until 2026-12-01 the API opened a matter under such an id", earlier)
+        # The note stands below every note of 2026-11-30.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        self.assertLess(
+            text.rindex("\nNote (2026-11-30):"), text.index("\nNote (2026-12-01): a matter is ")
+        )
+
+    def test_the_changelog_says_which_id_a_new_matter_may_have(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        entries = changed.strip().splitlines()
+        self.assertEqual(entries.count(NEW_MATTER_ID_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry of the
+        # change it builds on.
+        [earlier] = [
+            line
+            for line in entries
+            if line.startswith("- Pilot: a folder that a stored manifest names is never ")
+        ]
+        self.assertLess(entries.index(NEW_MATTER_ID_ENTRY), entries.index(earlier))
 
 
 if __name__ == "__main__":

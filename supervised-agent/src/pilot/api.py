@@ -167,7 +167,10 @@ class PilotApi:
             intake,
             name,
             document,
-            matter_id=body.get("matter_id") or None,
+            # Given as it was sent: the service refuses an id that is not one a new
+            # matter may have, a value that is not text among them, and makes the id
+            # where none or an empty one is given.
+            matter_id=body.get("matter_id"),
             stamp=Stamp(effort_minutes=_effort(body)),
         )
 

@@ -38,6 +38,7 @@ from tests.pilot_support import (
     REQUESTER,
     change_id,
     make_service,
+    opening_as_until_2026_12_01,
     revision,
     run_until,
     scenario,
@@ -529,16 +530,19 @@ def test_a_matter_whose_id_is_no_folder_name_gets_no_export_outside_the_export_r
     tmp_path,
 ) -> None:
     # The id of a matter is the first part of its export folder. An id that leads out of
-    # the export root, which the API accepts when a matter is opened, wrote its export
-    # beside the export root until 2026-11-30. The export is refused and nothing is written.
+    # the export root wrote its export beside the export root until 2026-11-30. The export
+    # is refused and nothing is written. Until 2026-12-01 the API opened a matter under
+    # such an id, and a store written before that day keeps it: the matter is opened here
+    # as it was opened then (tests/test_pilot_matter_ids.py holds that it no longer is).
     service = make_service(tmp_path)
     api = PilotApi(service)
-    status, opened, _ = api.handle(
-        "POST",
-        "/pilot/api/matters",
-        {"X-Pilot-Actor": REQUESTER},
-        {"scenario_id": "routine", "matter_id": ".."},
-    )
+    with opening_as_until_2026_12_01():
+        status, opened, _ = api.handle(
+            "POST",
+            "/pilot/api/matters",
+            {"X-Pilot-Actor": REQUESTER},
+            {"scenario_id": "routine", "matter_id": ".."},
+        )
     assert status == 201 and opened["matter"]["matter_id"] == ".."
     _do(api, REQUESTER, "..", "submit_intake")
     _do(api, OWNER, "..", "complete_triage")
@@ -569,16 +573,19 @@ def test_a_matter_whose_id_is_no_single_folder_name_gets_no_export_at_all(
     # service. A manifest names its folder by the last three parts of the path. For an id
     # with a slash that is not where the files would be, so nothing is written. The last
     # five ids lead to the folder of matter PM-A. They are refused as text: the path each
-    # resolves to is a folder directly under the export root.
+    # resolves to is a folder directly under the export root. Each matter is opened as a
+    # store written before 2026-12-01 holds it; since that day none is opened under such
+    # an id.
     service = make_service(tmp_path)
     script = scenario("routine")
-    service.create_matter(
-        REQUESTER,
-        PilotIntake.model_validate(script["intake"]),
-        script["document_name"],
-        build_synthetic_msa(script["document_variant"]),
-        matter_id=matter,
-    )
+    with opening_as_until_2026_12_01():
+        service.create_matter(
+            REQUESTER,
+            PilotIntake.model_validate(script["intake"]),
+            script["document_name"],
+            build_synthetic_msa(script["document_variant"]),
+            matter_id=matter,
+        )
     service.submit_intake(REQUESTER, matter, revision(service, matter))
     service.complete_triage(OWNER, matter, revision(service, matter))
     service.assign(
@@ -688,6 +695,14 @@ OWN_FOLDER = (
     "read.",
     "An export for a matter whose id is not one folder name, such as `..` or an id with a "
     "slash, is refused in the same place, and nothing is written.",
+    # Since 2026-12-01; tests/test_pilot_matter_ids.py runs these four.
+    "Since 2026-12-01 no matter is opened under such an id.",
+    "The id of a new matter is one folder name of 1 to 64 characters, made of the letters A "
+    "to Z and a to z, the digits, the hyphen, the underscore and the dot; it begins with a "
+    "letter or a digit and does not end with a dot, so that the folder is the same on every "
+    "file system the pilot runs on and its back-up is copied to.",
+    "The room and the scripts name their matters so.",
+    "A store written before that day keeps a matter it holds under another id (section 9).",
 )
 ROW = (
     'A matter view or the package route answers "a manifest of matter X cannot be read from '

@@ -160,9 +160,9 @@ that folder. A review on the same day found it.
 - **The guard.** The id itself is asked first: it has to be one folder name, and `.` and
   `..` are none. The export of a matter with another id is refused, and nothing is
   written.
-- **Reach.** The API opens a matter under such an id, as before. No route of the API
-  reaches a matter with a slash in its id afterwards, so such an export is asked on the
-  service and not over the API.
+- **Reach.** Until 2026-12-01 the API opened a matter under such an id (the note of that
+  day). No route of the API reaches a matter with a slash in its id afterwards, so such
+  an export is asked on the service and not over the API.
 - **Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds the five ids.
 
 Note (2026-11-30): what is said of an approval of a store written before that day that
@@ -200,6 +200,55 @@ it.
   same package after a later reopening, and an approval of today's recipe after which a
   comment was resolved and reopened. `supervised-agent/tests/test_export_gate.py` holds
   the gate's two wordings.
+
+Note (2026-12-01): a matter is opened only under an id that is one folder name. The owner
+decided it on 2026-12-01. The notes of 2026-11-30 refuse an export for a matter whose id
+is not one folder name. Such a matter could still be opened: the API took any text as the
+id of a new matter, and the matter could then never be exported.
+
+- **The rule.** The id of a new matter is one folder name of 1 to 64 characters, made of
+  the letters A to Z and a to z, the digits, the hyphen, the underscore and the dot. It
+  begins with a letter or a digit and does not end with a dot. An id that is left out or
+  empty is made by the service, as before (`PM-` and eight characters).
+- **Why it asks more than one folder name.** The folder has to be the same folder on
+  every file system the pilot runs on and its back-up is copied to. A backslash or a
+  colon is part of a folder name on one platform and separates folders or drives on
+  another. A control character cannot be shown in a report or typed again. A file system
+  can store a letter outside A to Z in two forms and take two spellings for one name. A
+  dot or a space at the end is dropped by some, so two ids would name one folder. A name
+  that begins with a dot is hidden, and one that begins with a hyphen reads as an option
+  on a command line. A file system limits the length of a folder name: an id of 300
+  characters opened a matter whose export then failed with an error of the operating
+  system that nothing caught, and 64 characters are well inside every such limit.
+- **Upper and lower case.** An id that differs from the id of a matter in the store only
+  in upper and lower case is refused as an id that exists is (422 `invalid_command`).
+  Where the file system ignores case the two would share one export folder, and the
+  export of one matter would be written over the files a manifest of the other names.
+- **One place.** `is_one_folder_name` in `supervised-agent/src/pilot/service.py` is what
+  the export guard asks of the id as text. `new_matter_id_problem` beside it asks that
+  and the rest of the rule of the id of a new matter. `PilotService.create_matter` is the
+  one way a matter is opened: the route of the API, the script runner and the command
+  line that runs a script all open a matter through it.
+- **The answer.** 400 `pilot_error`, the answer to a request body the route cannot take
+  as it is, with a message that says the rule and repeats nothing of the id. It is given
+  before the actor is looked up, and nothing is written. A value that is not text is
+  answered so too. Until this day a number was stored as text and broke the event chain
+  of the new matter, and a list or an object raised an error that nothing caught.
+- **A store written before 2026-12-01** keeps a matter it holds under another id. The
+  matter is listed, read and worked on as before. The export guard asks what it asked:
+  an export for a matter whose id is not one folder name stays refused, and a matter
+  whose id is one folder name, though not one a new matter may have, is exported as
+  before.
+- **Not refused.** A name that only Windows reserves, such as `CON` or `NUL`. The
+  runbook runs the pilot from a POSIX shell, where these are ordinary folder names.
+- **Corrected in place.** The note of 2026-11-30 on the id said under Reach: "The API
+  opens a matter under such an id, as before." It now says that the API did so until
+  2026-12-01.
+- **Unchanged.** The export guard, the folder of every export, every stored matter, the
+  ids of the three scripts and of the room, the state machine and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_matter_ids.py` holds each kind of id that
+  is refused, by every way a matter is opened, the ids that are taken, the rule on upper
+  and lower case and a store that already holds such a matter.
 
 ## Alternatives rejected
 

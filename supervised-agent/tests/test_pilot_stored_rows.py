@@ -472,6 +472,13 @@ def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
     assert _body_refused(api, opened, REQUESTER, not_base64) == (
         "document_base64 is not valid base64"
     )
+    # An id that is not one a new matter may have, since 2026-12-01. The service refuses
+    # it, for every way a matter is opened (tests/test_pilot_matter_ids.py).
+    for matter_id in ("..", "PM-A/B", "PM A", 7):
+        body = {"scenario_id": "routine", "matter_id": matter_id}
+        assert _body_refused(api, opened, REQUESTER, body) == (
+            f"no matter is opened under this id: {service_module.MATTER_ID_RULE}"
+        )
     loaded = "presence needs the revision you loaded (an integer)"
     for body in (
         {},
@@ -499,16 +506,21 @@ def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
         "`false` are not integers here) or whose `args` is not an object (a command without "
         "arguments may leave `args` out or send `null`); a matter opened with an unknown "
         "`scenario_id`, with `facts` "
-        "that do not map required fact names to text, or with a `document_base64` that is not "
-        "base64; or a presence check-in whose `revision` is not an integer from 0 to the "
+        "that do not map required fact names to text, with a `document_base64` that is not "
+        "base64, or with a `matter_id` that is not one a new matter may have; or a presence "
+        "check-in whose `revision` is not an integer from 0 to the "
         "matter's current revision. A command is answered so before the actor is looked up, "
         "and nothing is written |"
     )
-    # The plain error is raised where a body is read, in the API, and nowhere else.
+    # The plain error is raised where a body is read, in the API, and in the one place of
+    # the service that takes the id of a new matter, and nowhere else.
     api_source = Path(api_module.__file__).read_text(encoding="utf-8")
     service_source = Path(service_module.__file__).read_text(encoding="utf-8")
     assert api_source.count("raise PilotError(") == 5
-    assert service_source.count("raise PilotError(") == 0
+    assert service_source.count("raise PilotError(") == 1
+    assert "            if problem is not None:\n                raise PilotError(problem)\n" in (
+        service_source
+    )
     # What the server itself refuses before the API sees a body is said below the table.
     flat = " ".join(guide.split())
     assert (

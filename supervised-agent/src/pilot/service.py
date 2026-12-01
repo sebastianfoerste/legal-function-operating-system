@@ -117,6 +117,50 @@ PACKAGE_NOT_THE_ACCEPTED_ONE = (
     "The package stored for this matter cannot be opened: it is not the package whose "
     "delivery was accepted."
 )
+# What the id of a new matter has to be. The id is the first part of the folder the exports
+# of the matter are written into (``PilotService._export_folder``), so it is one folder
+# name, and one that is the same folder on every file system the pilot runs on and its
+# back-up is copied to. That asks more than ``is_one_folder_name``: no separator of another
+# platform (a backslash, a colon), no space, no control character, no letter outside A to
+# Z, which a file system can store in two forms, no dot at the end, which some drop, no
+# dot or hyphen at the start, and a length well inside what a folder name can have.
+MATTER_ID_RULE = (
+    "a matter id is one folder name of 1 to 64 characters, made of the letters A to Z and a "
+    "to z, the digits, the hyphen, the underscore and the dot; it begins with a letter or a "
+    "digit and does not end with a dot"
+)
+_NEW_MATTER_ID = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?")
+
+
+def is_one_folder_name(matter_id: str) -> bool:
+    """Whether the id of a matter is one folder name. The one place that asks.
+
+    The id is asked as text, before any path is resolved: ``.`` and ``..`` are no folder
+    name, and neither is an id with a path separator. ``PM-A/``, ``./PM-A`` and
+    ``x/../PM-A`` all resolve to the folder of matter ``PM-A``, so the path such an id
+    resolves to says nothing. The export guard asks this of the id of a stored matter, and
+    ``new_matter_id_problem`` asks it, and more, of the id of a matter that is opened.
+    """
+
+    return matter_id not in {".", ".."} and Path(matter_id).name == matter_id
+
+
+def new_matter_id_problem(matter_id: object) -> str | None:
+    """Why no matter is opened under ``matter_id``, or ``None`` where one may be.
+
+    Asked by ``PilotService.create_matter``, the one way a matter is opened, since
+    2026-12-01. Until then a matter was opened under any text and could then never be
+    exported where its id was not one folder name. The sentence says the rule and repeats
+    nothing of the id, which can be long or hold what cannot be shown.
+    """
+
+    if (
+        isinstance(matter_id, str)
+        and is_one_folder_name(matter_id)
+        and _NEW_MATTER_ID.fullmatch(matter_id)
+    ):
+        return None
+    return f"no matter is opened under this id: {MATTER_ID_RULE}"
 
 
 class PilotError(Exception):
@@ -647,7 +691,7 @@ class PilotService:
         ``x/../PM-A`` all resolve to the folder of matter ``PM-A``.
         """
 
-        if matter_id in {".", ".."} or Path(matter_id).name != matter_id:
+        if not is_one_folder_name(matter_id):
             return None
         try:
             root = self.export_root.resolve()
@@ -1689,7 +1733,26 @@ class PilotService:
         playbook: Playbook | None = None,
         stamp: Stamp | None = None,
     ) -> dict[str, Any]:
+        """Open a matter. The one way a matter is opened.
+
+        The route of the API, the script runner and the command line that runs a script
+        all open a matter here. An id that is given has to be one a new matter may have
+        (``new_matter_id_problem``); it is asked first, as text, before the actor is
+        looked up, and the answer is the one to a request that cannot be taken as it is
+        (``PilotError``). An id that is left out or empty is made here. A store written
+        before 2026-12-01 can hold a matter under another id and keeps it.
+
+        An id that differs from the id of a stored matter only in upper and lower case is
+        refused as an id that exists is. Where the file system ignores case the two would
+        share one export folder, and the export of one matter would be written over the
+        files a manifest of the other names.
+        """
+
         stamp = stamp or Stamp()
+        if matter_id is not None and matter_id != "":
+            problem = new_matter_id_problem(matter_id)
+            if problem is not None:
+                raise PilotError(problem)
         with self.store.transaction() as connection:
             actor = self._actor(connection, actor_id)
             if actor.role != "business_requester":
@@ -1701,6 +1764,17 @@ class PilotService:
                 "SELECT 1 FROM matters WHERE matter_id = ?", (matter_id,)
             ).fetchone():
                 raise InvalidCommandError(f"matter {matter_id} already exists")
+            other = connection.execute(
+                "SELECT matter_id FROM matters WHERE lower(matter_id) = lower(?) "
+                "ORDER BY matter_id LIMIT 1",
+                (matter_id,),
+            ).fetchone()
+            if other is not None:
+                raise InvalidCommandError(
+                    f"matter {other['matter_id']} already exists, and {matter_id} differs "
+                    "from it only in upper and lower case: the two would share one export "
+                    "folder where the file system ignores case"
+                )
             connection.execute(
                 "INSERT INTO matters (matter_id, title, state, current_version, revision, "
                 "created_at, updated_at) VALUES (?, ?, 'intake', 1, 1, ?, ?)",
