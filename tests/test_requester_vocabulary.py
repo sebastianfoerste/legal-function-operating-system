@@ -120,6 +120,35 @@ class RequesterVocabularyTests(unittest.TestCase):
             self.assertFalse(ended["waiting_on_you"])
             self.assertNotIn("accept delivery", ended["explanation"].lower())
 
+    def test_an_ended_delivery_names_a_change_only_where_the_service_names_one(self) -> None:
+        # ADR 0011, the note of 2026-11-30 on a delivery that ended without a change. The
+        # stage, the label and the next step are the ones of an ended delivery. Only the
+        # explanation differs: it names no cause. No other state reads the answer, and a
+        # delivery that stands does not read it either.
+        for state in _pilot_states():
+            standing = self.pilot.requester_status(state, changed_after_package=False)
+            self.assertEqual(standing, self.pilot.requester_status(state), state)
+            ended = self.pilot.requester_status(state, delivery_stands=False)
+            unnamed = self.pilot.requester_status(
+                state, delivery_stands=False, changed_after_package=False
+            )
+            if state != "ready_for_delivery":
+                self.assertEqual(unnamed, ended, state)
+                continue
+            self.assertEqual(
+                ended["explanation"],
+                "The package prepared earlier is no longer approved, because the matter "
+                "changed after it was prepared. Legal has to review the matter again before "
+                "a package is ready for you.",
+            )
+            self.assertEqual(
+                unnamed["explanation"],
+                "The package prepared earlier is no longer approved as the matter stands "
+                "now. Legal has to work on the matter again before a package is ready for "
+                "you.",
+            )
+            self.assertEqual({**unnamed, "explanation": ended["explanation"]}, ended)
+
     def test_an_approval_that_gives_no_package_is_shown_in_review_and_adds_no_stage(self) -> None:
         # ADR 0011, note of 2026-11-24. A matter can be approved while no package can be
         # prepared from the approval. Its requester then sees "In review", one of the six

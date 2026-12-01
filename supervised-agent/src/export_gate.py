@@ -105,6 +105,12 @@ class StatefulContext(BaseModel):
     assessment_version: int
     assessment_content_hash: str
     current_review_hash: str
+    # The reviewed state as the recipe before the current one gives it. The pilot's recipe
+    # did not count how often a comment was reopened until 2026-11-30. The caller gives
+    # this hash only where a decision that is bound to it was given under that recipe on
+    # the reviewed state as it is. Such a decision does not count either, and the detail
+    # says why.
+    earlier_review_hash: str | None = None
     open_blocking_items: list[str]
     required_decisions: list[RequiredDecision]
     matter_chain: AuditChainVerification
@@ -144,6 +150,15 @@ def _check_binding(context: ExportContext) -> tuple[CheckStatus, str]:
     return "pass", f"assessment is bound to version {stateful.current_version}"
 
 
+# What is said of a decision that is bound to ``StatefulContext.earlier_review_hash``.
+# Nothing in the matter has to have changed after such a decision, so it is not said to
+# predate a later change.
+BOUND_BY_THE_EARLIER_RECIPE = (
+    "is bound to the reviewed state as it was computed until 2026-11-30, without the count "
+    "of how often a comment was reopened; it has to be given again"
+)
+
+
 def _check_decisions(stateful: StatefulContext) -> tuple[CheckStatus, str]:
     problems: list[str] = []
     for decision in stateful.required_decisions:
@@ -161,7 +176,10 @@ def _check_decisions(stateful: StatefulContext) -> tuple[CheckStatus, str]:
             )
         elif decision.binds_review_hash and decision.review_hash != stateful.current_review_hash:
             problems.append(
-                f"{decision.requirement} predates a later change decision or comment resolution"
+                f"{decision.requirement} {BOUND_BY_THE_EARLIER_RECIPE}"
+                if decision.review_hash == stateful.earlier_review_hash
+                else f"{decision.requirement} predates a later change decision or comment "
+                "resolution"
             )
     if problems:
         return "fail", "; ".join(problems)

@@ -278,7 +278,13 @@ a comment written, resolved or reopened after the package was prepared (any chan
 state of a comment) or another final approver assigned in place of the one who approved
 ends the delivery. The route then answers 403
 `permission_denied` with a sentence that says why, and the stored manifest and its files
-are kept. A change to the state of a comment ends the delivery for good: the reviewed
+are kept. In two cases nothing has to have changed in the matter after the package was
+prepared, and the sentence names no cause: a package of a store written before 2026-11-30
+whose approval has to be given again, and a matter that is held because the store lost
+one of its comments while its reviewed state is the one the package was prepared on. It
+then reads "The package prepared earlier is no longer approved as the matter stands
+now.", and the explanation in `requester_status` begins with it. A change to the state of
+a comment ends the delivery for good: the reviewed
 state also counts how often a comment was reopened, so a comment put back into the state
 it had does not bring the delivery back, and a new final approval and a new
 `prepare_delivery` are needed. The earlier approver assigned again is the one step that

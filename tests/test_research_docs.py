@@ -806,6 +806,59 @@ THE_LIMIT_AS_IT_WAS = (
     "Whether `approve` should refuse such a matter is a change to the state machine that the "
     "owner decides separately.",
 )
+# The fourth note of 2026-11-30 in the same record, in full: a delivery that ended while
+# nothing has to have changed in the matter names no cause. A review of that day found that
+# two changes built on it told the requester of a change all the same. In the order of the
+# note. supervised-agent/tests/test_pilot_package_standing.py and test_pilot_comment_keys.py
+# pin the behaviour.
+NO_CAUSE_NOTE = (
+    "Note (2026-11-30): where a delivery ended and nothing has to have changed in the matter, "
+    "nobody is told that it changed.",
+    "The note of 2026-11-23 gave a `ready_for_delivery` matter whose delivery ended one "
+    "explanation, which says that the matter changed after the package was prepared.",
+    "That is true of the causes that note names.",
+    "Two changes built on 2026-11-30 added two causes of which it need not be true, and a "
+    "review on the same day found that the requester, the room and the package route were told "
+    "of a change all the same.",
+    "**A package of a store written before 2026-11-30.** The reviewed state now counts how "
+    "often a comment was reopened ([ADR 0013](0013-approval-bound-to-the-reviewed-state.md)).",
+    "Such a store can hold a package for a matter in which a comment had been reopened before "
+    "the package was prepared.",
+    "The package is bound to a hash without the count, so it is no longer offered and its "
+    "approval has to be given again, although nothing in the matter has to have changed.",
+    "**A comment the store lost.** The export gate holds a matter whose records name a comment "
+    "that the store does not hold for it.",
+    "Under the key the store had until 2026-11-30 the comment can have been lost before the "
+    "package was prepared, and the reviewed state is then the one the package was prepared on.",
+    "**What the requester is shown.** In both cases the stage is `in_review` (In review) and "
+    'the next step is "No action needed from you.", as the note of 2026-11-23 says.',
+    'The explanation names no cause: "The package prepared earlier is no longer approved as '
+    "the matter stands now.",
+    'Legal has to work on the matter again before a package is ready for you."',
+    "The room and the package route give its first sentence as the reason.",
+    "**How the service tells.** `PilotService._why_the_delivery_ended` gives the reason in one "
+    "place, and `requester_status` receives the answer as `changed_after_package` and does not "
+    "work it out again.",
+    "For a package of an older store it asks two things: the recipe in use until 2026-11-30 "
+    "gives the stored hash for the matter as it is, and no comment was reopened after the "
+    "package was prepared.",
+    "Where one was, the requester is told that the matter changed.",
+    "For a lost comment it asks that the reviewed state is the one the package was prepared "
+    "on.",
+    "**Every other ended delivery reads as before**, with the explanation of the note of "
+    "2026-11-23, among them a comment written, resolved or reopened after the package was "
+    "prepared and another final approver.",
+    "**The approved matter.** An `approved` matter of such a store reads the explanation of "
+    "the note of 2026-11-24, which names no cause, as before.",
+    "**Unchanged.** Which approval counts and which package is offered, the six stages, the "
+    "stored state, the state machine, `legal-workflow-controls.v1` and every schema.",
+    "Beside the explanations of the stages there are now three: the two of the earlier notes "
+    "and this one.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_standing.py` holds the package of "
+    "an older store, with and without a later reopening, and "
+    "`supervised-agent/tests/test_pilot_comment_keys.py` holds the matter that lost a comment.",
+    "`tests/test_requester_vocabulary.py` holds the explanation.",
+)
 # The note of 2026-11-30 in ADR 0010, which owns the pilot scope hold: `approve` asks the
 # scope and the listed matter documents (the owner's decision 1 of 2026-11-25). In the order
 # of the note.
@@ -910,8 +963,10 @@ APPROVAL_CONSEQUENCES = (
     "resolved again at B36).",
     "The dated rehearsal of 2026-10-06 keeps its files, and no committed file is regenerated "
     "with another content.",
-    "Unchanged: the stored state, the state machine, the export gate's checks and their "
-    "wording, the events, `legal-workflow-controls.v1` and every schema.",
+    # Corrected on 2026-11-30: until the third note of that day the sentence also named the
+    # wording of the gate's checks.
+    "Unchanged: the stored state, the state machine, the export gate's checks, the events, "
+    "`legal-workflow-controls.v1` and every schema.",
 )
 # The note of 2026-11-30 in ADR 0013, which records what a delivery manifest is bound to: a
 # folder that a stored manifest names is never written again (the owner's decision 4 of
@@ -986,6 +1041,55 @@ MATTER_ID_NOTE = (
     "No route of the API reaches a matter with a slash in its id afterwards, so such an "
     "export is asked on the service and not over the API.",
     "**Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds the five ids.",
+)
+# The third note of 2026-11-30 in ADR 0013, in full: what is said of an approval of a store
+# written before that day that no longer counts, and how the service tells it from one that a
+# later change ended. In the order of the note.
+# supervised-agent/tests/test_pilot_package_standing.py pins the behaviour.
+EARLIER_RECIPE_NOTE = (
+    "Note (2026-11-30): what is said of an approval of a store written before that day that no "
+    "longer counts.",
+    "The Consequences say that a final approval given on a matter in which a comment had been "
+    "reopened no longer counts, and that a package prepared from it is no longer offered.",
+    "Nothing in such a matter has to have changed after the approval.",
+    "As first built, the room, the package route and the requester's status named a change all "
+    'the same ("the matter changed after it was prepared"), and the export gate said that the '
+    'approval "predates a later change decision or comment resolution".',
+    "A review on the same day found it.",
+    "**What is said now.** For such a matter that is `ready_for_delivery`, the room and the "
+    'package route say "The package prepared earlier is no longer approved as the matter '
+    'stands now."',
+    "Its requester reads an explanation that begins with that sentence (ADR 0011, the note of "
+    "2026-11-30 on a delivery that ended without a change).",
+    'The export gate says of the approval that it "is bound to the reviewed state as it was '
+    "computed until 2026-11-30, without the count of how often a comment was reopened; it has "
+    'to be given again", also where the matter is `approved` or closed.',
+    "**How it is told apart.** `PilotService._bound_by_the_earlier_recipe` asks whether the "
+    "recipe in use until 2026-11-30 gives the stored hash for the matter as it is, and whether "
+    "no comment was reopened after the event that recorded the approval or the package.",
+    "Both recipes give one hash while no comment was ever reopened, so the hash alone does not "
+    "tell an approval of the earlier recipe from one of today's after which a comment was "
+    "resolved and reopened.",
+    "That second matter did change, and it is told so: the room says that the matter changed "
+    "after the package was prepared, and the gate that the approval predates a later change "
+    "decision or comment resolution.",
+    "**What does not change.** Which approval counts and which package is offered.",
+    "The earlier recipe is computed to choose a sentence and for nothing else.",
+    '**Corrected in place.** The Consequences said: "Unchanged: the stored state, the state '
+    "machine, the export gate's checks and their wording, the events, "
+    '`legal-workflow-controls.v1` and every schema."',
+    "The gate has the one new wording named here, and its checks are unchanged.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_standing.py` holds an approval, a "
+    "package and an accepted package as a store written before the change holds them, the same "
+    "package after a later reopening, and an approval of today's recipe after which a comment "
+    "was resolved and reopened.",
+    "`supervised-agent/tests/test_export_gate.py` holds the gate's two wordings.",
+)
+# What the Consequences of ADR 0013 said until that note. The note quotes it once, as what
+# stood there, and the Consequences no longer say it.
+THE_GATE_WORDING_AS_IT_WAS = (
+    "Unchanged: the stored state, the state machine, the export gate's checks and their "
+    "wording, the events, `legal-workflow-controls.v1` and every schema."
 )
 # F3 of the plan: the two states that show "In review" in one case each, where the spec says
 # it and where its acceptance says it.
@@ -1497,8 +1601,8 @@ class OwnerChoicesTest(unittest.TestCase):
             )
 
 
-def _dated_notes() -> tuple[str, str, str, str, str, str]:
-    """ADR 0011 up to its five dated notes, and each note, flattened.
+def _dated_notes() -> tuple[str, str, str, str, str, str, str]:
+    """ADR 0011 up to its six dated notes, and each note, flattened.
 
     The notes stand after the decision and its confirmation and before the alternatives,
     the oldest one first, and a later note of the same day below the earlier one. Each runs
@@ -1507,14 +1611,14 @@ def _dated_notes() -> tuple[str, str, str, str, str, str]:
 
     text = (ROOT / "docs" / "adr" / "0011-requester-vocabulary.md").read_text(encoding="utf-8")
     days = re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M)
-    assert days == ["2026-11-23", "2026-11-24", "2026-11-30", "2026-11-30", "2026-11-30"], days
+    assert days == ["2026-11-23", "2026-11-24"] + ["2026-11-30"] * 4, days
     before, after = text.split("\nNote (2026-11-23):", 1)
     assert "\nConfirmed: 2026-11-20," in before
     first, after = after.split("\nNote (2026-11-24):", 1)
-    second, third, fourth, after = after.split("\nNote (2026-11-30):")
-    fifth, rest = after.split("\n## ", 1)
+    second, third, fourth, fifth, after = after.split("\nNote (2026-11-30):")
+    sixth, rest = after.split("\n## ", 1)
     assert rest.startswith("Alternatives rejected\n"), rest[:40]
-    assert "\n## " not in first + second + third + fourth
+    assert "\n## " not in first + second + third + fourth + fifth
     return (
         _flat(before),
         _flat("Note (2026-11-23):" + first),
@@ -1522,6 +1626,7 @@ def _dated_notes() -> tuple[str, str, str, str, str, str]:
         _flat("Note (2026-11-30):" + third),
         _flat("Note (2026-11-30):" + fourth),
         _flat("Note (2026-11-30):" + fifth),
+        _flat("Note (2026-11-30):" + sixth),
     )
 
 
@@ -1545,7 +1650,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertTrue(note.startswith(sentences[0]))
 
     def test_the_vocabulary_record_says_what_the_requester_is_shown(self) -> None:
-        before, note, _, _, _, _ = _dated_notes()
+        before, note, _, _, _, _, _ = _dated_notes()
         self.assert_in_order(note, ENDED_DELIVERY_NOTE)
         # The note changes what one state shows. It adds no stage: Decision 1 stands.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1553,7 +1658,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("every other state shows the stage Decision 5 lists.", note)
 
     def test_the_vocabulary_record_says_what_an_approval_without_a_package_shows(self) -> None:
-        before, earlier, note, _, _, _ = _dated_notes()
+        before, earlier, note, _, _, _, _ = _dated_notes()
         self.assert_in_order(note, NO_PACKAGE_NOTE)
         # No stage is added for it either, and the earlier note keeps its own subject.
         self.assertIn("Every pilot state maps to one of the six", before)
@@ -1565,7 +1670,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
     def test_the_vocabulary_record_says_what_the_list_shows_for_an_unreadable_matter(
         self,
     ) -> None:
-        before, first, second, note, _, _ = _dated_notes()
+        before, first, second, note, _, _, _ = _dated_notes()
         self.assert_in_order(note, UNREADABLE_MATTER_NOTE)
         # No stage is added for it: the six stand, and the two earlier notes keep their
         # subjects. Each of them is older than the key this note names.
@@ -1577,7 +1682,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("the whole list stops", note)
 
     def test_the_vocabulary_record_says_that_an_ended_approval_stays_ended(self) -> None:
-        before, first, second, unreadable, note, _ = _dated_notes()
+        before, first, second, unreadable, note, _, _ = _dated_notes()
         self.assert_in_order(note, ENDED_APPROVAL_NOTE)
         # The note stands below the other note of its day and keeps to its own subject.
         self.assertNotIn("Cannot be read", note)
@@ -1593,7 +1698,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertEqual((first.count(corrected), second.count(corrected)), (1, 1))
 
     def test_the_vocabulary_record_says_that_its_known_limit_is_closed(self) -> None:
-        before, first, second, unreadable, ended, note = _dated_notes()
+        before, first, second, unreadable, ended, note, _ = _dated_notes()
         self.assert_in_order(note, CLOSED_LIMIT_NOTE)
         # The note stands below the other notes of its day and keeps to its own subject.
         self.assertNotIn("listed_documents_checked", before + first + second + unreadable + ended)
@@ -1611,6 +1716,21 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         )
         self.assertEqual((first.count(corrected), second.count(corrected)), (0, 3))
         self.assertEqual(note.count("**Corrected in place.** In the note of 2026-11-24,"), 1)
+
+    def test_the_vocabulary_record_says_when_an_ended_delivery_names_no_cause(self) -> None:
+        before, first, second, unreadable, ended, closed, note = _dated_notes()
+        self.assert_in_order(note, NO_CAUSE_NOTE)
+        # The note is held in full, so no sentence of it can be changed unseen.
+        self.assertEqual(note.replace("- **", "**"), " ".join(NO_CAUSE_NOTE))
+        # It stands below the other notes of its day and keeps to its own subject: the
+        # explanation that names no cause and the answer the status receives are its own.
+        earlier = before + first + second + unreadable + ended + closed
+        self.assertNotIn("changed_after_package", earlier)
+        self.assertNotIn("no longer approved as the matter stands now", earlier)
+        # The explanation of the note of 2026-11-23 stands as that note gives it.
+        self.assertIn(
+            "no longer approved, because the matter changed after it was prepared.", first
+        )
 
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
@@ -1757,21 +1877,38 @@ class ApprovalRecordTest(unittest.TestCase):
         # dated note of the record, and the decision above it is as it was.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         self.assertEqual(
-            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"] * 2
+            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"] * 3
         )
-        before, note, later = text.split("\nNote (2026-11-30):")
+        before, note, later, last = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
         self.assertNotIn("\n## ", note)
         self.assert_in_order(_flat("Note (2026-11-30):" + note), EXPORT_FOLDERS_NOTE)
         self.assertNotIn("delivery-2", before)
         # The note below it says how the id of a matter is asked, in full: every sentence
         # of it is held, so none can be changed unseen.
-        second, rest = later.split("\n## ", 1)
+        self.assertNotIn("\n## ", later)
+        second = _flat("Note (2026-11-30):" + later)
+        self.assert_in_order(second, MATTER_ID_NOTE)
+        self.assertEqual(second.replace("- **", "**"), " ".join(MATTER_ID_NOTE))
+        # The third note is not this test's subject; it ends the notes of the record.
+        self.assertTrue(last.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
+
+    def test_the_record_says_what_is_said_of_an_approval_of_an_older_store(self) -> None:
+        # The third dated note of the record, held in full: what the room, the route, the
+        # requester and the gate say of an approval that no longer counts although nothing
+        # in the matter has to have changed, and how the service tells it apart.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        before, _, _, last = text.split("\nNote (2026-11-30):")
+        third, rest = last.split("\n## ", 1)
         self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
-        self.assert_in_order(_flat("Note (2026-11-30):" + second), MATTER_ID_NOTE)
-        self.assertEqual(
-            _flat("Note (2026-11-30):" + second).replace("- **", "**"), " ".join(MATTER_ID_NOTE)
-        )
+        note = _flat("Note (2026-11-30):" + third)
+        self.assert_in_order(note, EARLIER_RECIPE_NOTE)
+        self.assertEqual(note.replace("- **", "**"), " ".join(EARLIER_RECIPE_NOTE))
+        # The sentence of the Consequences that the gate's new wording made untrue is quoted
+        # in the note once, as what stood there, and the Consequences no longer say it.
+        self.assertEqual(note.count(THE_GATE_WORDING_AS_IT_WAS), 1)
+        self.assertNotIn(THE_GATE_WORDING_AS_IT_WAS, _flat(before))
+        self.assertNotIn("_bound_by_the_earlier_recipe", before)
 
     def test_the_changelog_says_where_a_later_export_of_one_version_is_written(self) -> None:
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -1857,13 +1994,73 @@ class ApprovalRecordTest(unittest.TestCase):
             ),
         )
 
-    def test_the_changelog_says_what_an_event_that_names_no_comment_does(self) -> None:
-        # The entry on top of the fixes: a payload whose `comment_id` is no text stops no
-        # request. supervised-agent/tests/test_pilot_stored_rows.py pins the behaviour.
+    def test_the_changelog_says_when_an_ended_delivery_names_no_cause(self) -> None:
+        # The entry on top of the fixes, in full: where a delivery ended and nothing has to
+        # have changed in the matter, nobody is told that it changed.
+        # supervised-agent/tests/test_pilot_package_standing.py and test_pilot_comment_keys.py
+        # pin the behaviour.
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
         entry = fixed.strip().splitlines()[0]
+        self.assertEqual(
+            entry,
+            "- Pilot: where a delivery ended and nothing has to have changed in the matter, "
+            "nobody is told that it changed. "
+            "A matter that stays `ready_for_delivery` after its delivery ended showed one "
+            'reason in the room and on the package route, "The package prepared earlier is no '
+            'longer approved: the matter changed after it was prepared.", and its requester '
+            "read the same cause in the explanation. "
+            "Two changes of 2026-11-30 end a delivery although nothing in the matter has to "
+            "have changed after the package was prepared. "
+            'Since the entry "Pilot: a comment whose state changed after a final approval ends '
+            'that approval for good" a store written before that day can hold an approval and '
+            "a package that are bound without the count of reopened comments, for a matter in "
+            "which a comment had been reopened before. "
+            'Since the entry "Pilot: a comment belongs to its matter" the gate holds a matter '
+            "that lost a comment, which can have happened before its package was prepared. "
+            "In the first case, and in the second while the reviewed state is the one the "
+            'package was prepared on, the room and the route now say "The package prepared '
+            'earlier is no longer approved as the matter stands now.", and the requester reads '
+            '"In review" with the explanation "The package prepared earlier is no longer '
+            "approved as the matter stands now. "
+            'Legal has to work on the matter again before a package is ready for you." '
+            "For such an approval of an older store the export gate no longer says that it "
+            '"predates a later change decision or comment resolution". '
+            'It says that the approval "is bound to the reviewed state as it was computed '
+            "until 2026-11-30, without the count of how often a comment was reopened; it has "
+            'to be given again". '
+            "The service tells such a package or approval from one that a later change ended: "
+            "the recipe in use until 2026-11-30 gives the stored hash for the matter as it is, "
+            "and no comment was reopened after the package was prepared or the approval was "
+            "given. "
+            "Where one was, the room, the requester's explanation and the gate say what they "
+            "said before, and so they do for every other matter whose delivery ended. "
+            "Which approval counts and which package is offered does not change, and no stage, "
+            "state or schema changes. "
+            "Notes of 2026-11-30 in [ADR 0011](docs/adr/0011-requester-vocabulary.md) and [ADR "
+            "0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) record it, and the "
+            "second names the one sentence of that record that was corrected in place. "
+            "The runbook says it in section 7 and in two rows of section 9, and the API guide "
+            "where it describes the package route. "
+            "Tests: `supervised-agent/tests/test_pilot_package_standing.py` reads the room, "
+            "the route, the requester's status and list and the gate for an approval, a "
+            "package and an accepted package as a store written before the change holds them, "
+            "for the same package after a later reopening, and for an approval of today's "
+            "recipe after which a comment was resolved and reopened; "
+            "`supervised-agent/tests/test_pilot_comment_keys.py` reads them for a matter that "
+            "lost a comment; `supervised-agent/tests/test_export_gate.py` holds the gate's two "
+            "wordings and `tests/test_requester_vocabulary.py` the explanation.",
+        )
+
+    def test_the_changelog_says_what_an_event_that_names_no_comment_does(self) -> None:
+        # The second entry of the fixes, below the one that was built after it: a payload
+        # whose `comment_id` is no text stops no request.
+        # supervised-agent/tests/test_pilot_stored_rows.py pins the behaviour.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+        entry = fixed.strip().splitlines()[1]
         self.assertEqual(
             entry,
             "- Pilot: an event payload that holds a list or an object under `comment_id` no "

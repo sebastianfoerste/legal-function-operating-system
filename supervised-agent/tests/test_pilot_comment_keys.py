@@ -518,13 +518,24 @@ def test_a_prepared_package_is_no_longer_offered_once_a_comment_of_the_matter_is
     _replace_as_the_old_key_did(service, FIRST, SECOND, "c-001")
     view = _view(api, OWNER, FIRST)
     assert view["version"]["review_hash"] == reviewed
-    assert view["package"] == {
-        "may_open": False,
-        "reason": "The package prepared earlier is no longer approved: the matter changed "
-        "after it was prepared.",
-    }
+    # The reason names no cause. Under the old key the comment can have been lost before
+    # the package was prepared, so nobody is told that the matter changed after it. As
+    # first built on 2026-11-30 the reason read "the matter changed after it was prepared".
+    not_approved_now = (
+        "The package prepared earlier is no longer approved as the matter stands now."
+    )
+    assert view["package"] == {"may_open": False, "reason": not_approved_now}
     requester = _view(api, REQUESTER, FIRST)
+    assert requester["package"] == view["package"]
     assert requester["delivery"] == [] and requester["requester_status"]["label"] == "In review"
+    assert requester["requester_status"]["explanation"] == (
+        f"{not_approved_now} Legal has to work on the matter again before a package is ready "
+        "for you."
+    )
+    status, answer, _ = api.handle(
+        "GET", f"/pilot/api/matters/{FIRST}/package", {"X-Pilot-Actor": REQUESTER}
+    )
+    assert (status, answer["message"]) == (403, not_approved_now)
     status, answer = _post(
         api, REQUESTER, FIRST, "accept_delivery", note="Received, thank you all."
     )
@@ -668,6 +679,10 @@ LOST_COMMENT_ROW = (
     "A lost comment cannot be brought back: it is not in the file.",
     "No delivery package is prepared for the matter, and a package that was prepared and not "
     "yet accepted is no longer offered, because what the lost comment held open is not known.",
+    "Where the reviewed state is still the one the package was prepared on, the room and the "
+    'package route say "The package prepared earlier is no longer approved as the matter '
+    'stands now.", which names no cause, because the comment can have been lost before the '
+    "package was prepared.",
     "`approve` does not ask the export gate and is not refused for this reason.",
     "Preserve the store file and inform the pilot lead.",
     "The matter can be withdrawn and opened again as a new matter.",

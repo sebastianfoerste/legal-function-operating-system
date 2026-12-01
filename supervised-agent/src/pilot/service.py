@@ -108,6 +108,11 @@ PACKAGE_CHANGED = (
     "The package prepared earlier is no longer approved: the matter changed after it was "
     "prepared."
 )
+# Said where the service cannot say that the matter changed after the package was prepared
+# (``PilotService._why_the_delivery_ended``). It names no cause.
+PACKAGE_NOT_APPROVED_NOW = (
+    "The package prepared earlier is no longer approved as the matter stands now."
+)
 PACKAGE_NOT_THE_ACCEPTED_ONE = (
     "The package stored for this matter cannot be opened: it is not the package whose "
     "delivery was accepted."
@@ -277,20 +282,33 @@ def _reviewed_comment(comment: Comment) -> tuple[Any, ...]:
 
 
 def compute_review_hash(
-    content_hash: str, changes: list[StoredChange], comments: list[Comment]
+    content_hash: str,
+    changes: list[StoredChange],
+    comments: list[Comment],
+    *,
+    count_reopenings: bool = True,
 ) -> str:
     """The reviewed state a final approval and a delivery manifest are bound to.
 
     It covers the content hash of the version, the decision and final wording of every
     proposed change, and of every comment what ``_reviewed_comment`` gives. An answer to
     a comment is not part of it and ends nothing.
+
+    ``count_reopenings=False`` gives the hash of the recipe that was in use until
+    2026-11-30, which held of every comment its id, its state and its severity and no
+    count. Nothing is bound to it any more and nothing counts by it. It is computed only
+    to recognise an approval or a package of a store written before that day, so that
+    such a matter is not said to have changed (``PilotService._bound_by_the_earlier_recipe``).
     """
 
     payload = canonical(
         {
             "content_hash": content_hash,
             "changes": sorted((c.id, c.decision, c.final_text) for c in changes),
-            "comments": sorted(_reviewed_comment(c) for c in comments),
+            "comments": sorted(
+                _reviewed_comment(c) if count_reopenings else (c.comment_id, c.state, c.severity)
+                for c in comments
+            ),
         }
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -846,11 +864,12 @@ class PilotService:
         document_sha256 = hashlib.sha256(row["document_blob"]).hexdigest()
         return compute_content_hash(body.intake, body.playbook.content_hash(), document_sha256)
 
-    def _review_hash(self, ctx: _Ctx) -> str:
+    def _review_hash(self, ctx: _Ctx, *, count_reopenings: bool = True) -> str:
         return compute_review_hash(
             self._current_content_hash(ctx.body, ctx.version_row),
             self._changes(ctx.connection, ctx.matter_id, ctx.version),
             self._comments(ctx.connection, ctx.matter_id),
+            count_reopenings=count_reopenings,
         )
 
     # --------------------------------------------------------- access control
@@ -1419,6 +1438,22 @@ class PilotService:
             if s.status == "warning"
         ]
         current_hash = self._current_content_hash(body, row)
+        reviewed = compute_review_hash(current_hash, changes, comments)
+        required = self._required_decisions(ctx)
+        # Given to the gate only for a final approval that is not bound to the reviewed
+        # state as it is and was given under the earlier recipe, so that the gate does not
+        # say of it that it predates a later change. An approval that counts asks nothing.
+        earlier = next(
+            (
+                decision.review_hash
+                for decision in required
+                if decision.binds_review_hash
+                and decision.actor_id is not None
+                and decision.review_hash != reviewed
+                and self._bound_by_the_earlier_recipe(ctx, decision.review_hash, "approved")
+            ),
+            None,
+        )
         context = ExportContext(
             kind=kind,
             assessment=body.assessment,
@@ -1433,9 +1468,10 @@ class PilotService:
                 current_content_hash=current_hash,
                 assessment_version=body.version,
                 assessment_content_hash=body.assessed_content_hash,
-                current_review_hash=compute_review_hash(current_hash, changes, comments),
+                current_review_hash=reviewed,
+                earlier_review_hash=earlier,
                 open_blocking_items=open_items,
-                required_decisions=self._required_decisions(ctx),
+                required_decisions=required,
                 matter_chain=self.store.verify_chain(ctx.connection, ctx.matter_id),
             ),
         )
@@ -2688,7 +2724,7 @@ class PilotService:
         state, outcome = ctx.matter["state"], ctx.matter["closed_outcome"]
         if state == "ready_for_delivery":
             standing, _ = self._ev_delivery_manifest_current(ctx)
-            return (latest, None) if standing else (None, PACKAGE_CHANGED)
+            return (latest, None) if standing else (None, self._why_the_delivery_ended(ctx, latest))
         if state == "closed" and outcome == "delivered_locally_and_accepted":
             # A closed matter accepts no command, so the latest manifest is the one the
             # acceptance was checked against. The acceptance is recorded on a version and
@@ -2707,6 +2743,67 @@ class PilotService:
         if outcome == "withdrawn_without_delivery":
             return None, PACKAGE_WITHDRAWN
         return None, PACKAGE_CHANGED
+
+    def _why_the_delivery_ended(self, ctx: _Ctx, manifest: sqlite3.Row) -> str:
+        """The sentence for a matter that stays ready for delivery after its delivery ended.
+
+        ``PACKAGE_CHANGED`` names a cause: the matter changed after the package was
+        prepared. It is said where that is so, or where it was always said: a reviewed
+        state that is not the one the package was prepared on, another final approver, or
+        evidence that fails for another reason. A matter that got a new version is no
+        longer ready for delivery and is not asked here. In two cases the matter can be
+        exactly as it was when the package was prepared, and the sentence that names no
+        cause is said instead (``PACKAGE_NOT_APPROVED_NOW``):
+
+        - The package is bound to the reviewed state as it was computed until
+          2026-11-30, without the count of how often a comment was reopened, and by that
+          recipe the reviewed state is the one the package was prepared on. Only a store
+          written before that day holds such a package, for a matter in which a comment
+          had been reopened before the package was prepared. Its approval has to be given
+          again (ADR 0013), although nothing in the matter has to have changed.
+        - The reviewed state is the one the package was prepared on, and the export gate
+          holds the matter because its records name a comment that the store does not
+          hold for it (``_comments_not_in_store``). Under the key the store had until
+          2026-11-30 the comment can have been lost before the package was prepared.
+        """
+
+        if manifest["review_hash"] != self._review_hash(ctx):
+            earlier = self._bound_by_the_earlier_recipe(
+                ctx, manifest["review_hash"], "delivery_package_prepared"
+            )
+            return PACKAGE_NOT_APPROVED_NOW if earlier else PACKAGE_CHANGED
+        lost = self._comments_not_in_store(ctx.connection, ctx.matter_id, [ctx.body])
+        return PACKAGE_NOT_APPROVED_NOW if lost else PACKAGE_CHANGED
+
+    def _bound_by_the_earlier_recipe(self, ctx: _Ctx, stored: str | None, event_type: str) -> bool:
+        """Whether ``stored`` is a reviewed state of the recipe in use until 2026-11-30.
+
+        ``stored`` is the hash the standing final approval or the latest delivery manifest
+        is bound to, and it is not the reviewed state as it is now. The answer is yes
+        where two things hold. The earlier recipe gives ``stored`` for the matter as it
+        is, so every comment is in the state it had. And no comment was reopened after
+        the event that recorded the binding, the latest event of ``event_type``: an
+        approval that is not invalidated is the latest one, because every way back to a
+        state in which ``approve`` is open invalidates the approvals before it. The
+        second is needed because the two recipes give one hash while no comment was ever
+        reopened. A hash of today's recipe, bound while no count was above zero, also
+        equals the earlier recipe's once a comment was resolved and reopened afterwards,
+        and that matter did change. With both, the comments are as they were at the
+        binding, so the only reason left for the difference is the recipe. Where the
+        event is not found, the answer is no. Reads only.
+        """
+
+        if stored != self._review_hash(ctx, count_reopenings=False):
+            return False
+        # The types of the matter's events, the latest first.
+        later = [
+            row["event_type"]
+            for row in ctx.connection.execute(
+                "SELECT event_type FROM events WHERE matter_id = ? ORDER BY seq DESC",
+                (ctx.matter_id,),
+            )
+        ]
+        return event_type in later and "comment_reopened" not in later[: later.index(event_type)]
 
     def _obligations(
         self, ctx: _Ctx, changes: list[StoredChange], names: dict[str, str]
@@ -2938,8 +3035,8 @@ class PilotService:
                 if actor.role == "business_requester":
                     try:
                         ctx = self._context(connection, actor_id, row["matter_id"], Stamp())
-                        comments, _, standing, _ = self._read_for_view(ctx)
-                        status = self._requester_status(ctx, standing, comments)
+                        comments, _, standing, reason = self._read_for_view(ctx)
+                        status = self._requester_status(ctx, standing, comments, reason)
                         entry["requester_status_label"] = status["label"]
                     except (UnreadableRowError, MissingVersionError) as error:
                         if error.matter_id != row["matter_id"]:
@@ -2979,15 +3076,19 @@ class PilotService:
         return comments, manifests, standing, reason
 
     def _requester_status(
-        self, ctx: _Ctx, standing: sqlite3.Row | None, comments: list[Comment]
+        self,
+        ctx: _Ctx,
+        standing: sqlite3.Row | None,
+        comments: list[Comment],
+        reason: str | None,
     ) -> dict[str, Any]:
         """What the requester is told about the matter: stage, explanation and next step.
 
         The one place that puts together the facts ``requester_status`` needs. The matter
         view and the matter list both ask here, so the label in the list is the label of
-        the status in the view. ``standing`` is the caller's answer from
+        the status in the view. ``standing`` and ``reason`` are the caller's answer from
         ``_standing_package`` and ``comments`` are the matter's comments as the caller
-        read them; neither is worked out again. Reads only.
+        read them; none is worked out again. Reads only.
 
         Whether a package can be prepared now is decided here, once, and by asking: the
         transition ``prepare_delivery`` as the state machine lists it from the matter's
@@ -3013,6 +3114,9 @@ class PilotService:
             # The same answer as "package" in the matter view, so the status cannot tell
             # the requester to accept a delivery that the room no longer offers.
             delivery_stands=standing is not None,
+            # The explanation of a delivery that ended names the cause the room names, and
+            # none where the room names none.
+            changed_after_package=reason != PACKAGE_NOT_APPROVED_NOW,
             package_can_be_prepared=prepare is not None
             and all(item["ok"] for item in self._evidence(ctx, prepare.evidence)),
         )
@@ -3045,7 +3149,7 @@ class PilotService:
                     for m in manifests
                     if standing is not None and m["manifest_id"] == standing["manifest_id"]
                 ]
-                base["requester_status"] = self._requester_status(ctx, standing, comments)
+                base["requester_status"] = self._requester_status(ctx, standing, comments, reason)
                 base["view"] = "requester_summary"
                 return base
             changes = self._changes(connection, matter_id, ctx.version)

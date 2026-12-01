@@ -374,6 +374,49 @@ becomes an `approved` matter that can get no package.
   `supervised-agent/tests/test_pilot_package_standing.py` holds the requester's status,
   view and matter list for the matter of an older store.
 
+Note (2026-11-30): where a delivery ended and nothing has to have changed in the matter,
+nobody is told that it changed. The note of 2026-11-23 gave a `ready_for_delivery` matter
+whose delivery ended one explanation, which says that the matter changed after the package
+was prepared. That is true of the causes that note names. Two changes built on 2026-11-30
+added two causes of which it need not be true, and a review on the same day found that
+the requester, the room and the package route were told of a change all the same.
+
+- **A package of a store written before 2026-11-30.** The reviewed state now counts how
+  often a comment was reopened ([ADR 0013](0013-approval-bound-to-the-reviewed-state.md)).
+  Such a store can hold a package for a matter in which a comment had been reopened before
+  the package was prepared. The package is bound to a hash without the count, so it is no
+  longer offered and its approval has to be given again, although nothing in the matter
+  has to have changed.
+- **A comment the store lost.** The export gate holds a matter whose records name a
+  comment that the store does not hold for it. Under the key the store had until
+  2026-11-30 the comment can have been lost before the package was prepared, and the
+  reviewed state is then the one the package was prepared on.
+- **What the requester is shown.** In both cases the stage is `in_review` (In review) and
+  the next step is "No action needed from you.", as the note of 2026-11-23 says. The
+  explanation names no cause: "The package prepared earlier is no longer approved as the
+  matter stands now. Legal has to work on the matter again before a package is ready for
+  you." The room and the package route give its first sentence as the reason.
+- **How the service tells.** `PilotService._why_the_delivery_ended` gives the reason in
+  one place, and `requester_status` receives the answer as `changed_after_package` and
+  does not work it out again. For a package of an older store it asks two things: the
+  recipe in use until 2026-11-30 gives the stored hash for the matter as it is, and no
+  comment was reopened after the package was prepared. Where one was, the requester is
+  told that the matter changed. For a lost comment it asks that the reviewed state is the
+  one the package was prepared on.
+- **Every other ended delivery reads as before**, with the explanation of the note of
+  2026-11-23, among them a comment written, resolved or reopened after the package was
+  prepared and another final approver.
+- **The approved matter.** An `approved` matter of such a store reads the explanation of
+  the note of 2026-11-24, which names no cause, as before.
+- **Unchanged.** Which approval counts and which package is offered, the six stages, the
+  stored state, the state machine, `legal-workflow-controls.v1` and every schema. Beside
+  the explanations of the stages there are now three: the two of the earlier notes and
+  this one.
+- **Tests.** `supervised-agent/tests/test_pilot_package_standing.py` holds the package of
+  an older store, with and without a later reopening, and
+  `supervised-agent/tests/test_pilot_comment_keys.py` holds the matter that lost a
+  comment. `tests/test_requester_vocabulary.py` holds the explanation.
+
 ## Alternatives rejected
 
 - **Full alignment:** one stage module shared by the pilot and the core, with German
