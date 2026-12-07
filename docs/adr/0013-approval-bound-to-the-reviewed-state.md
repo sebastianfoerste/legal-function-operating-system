@@ -25,8 +25,8 @@ package is offered only while the reviewed state is the one it was prepared on. 
 written, resolved or reopened after the approval therefore ends it with no separate step,
 and the comment commands write nothing to the decision record. A proposed change is
 decided only in `review` and `revision_requested`. An approved matter gets there only
-through a revision request or a new version, and each of them cancels the final approval
-in the decision record.
+through a revision request, a new version or, since 2026-12-07, a reopened review, and
+each of them cancels the final approval in the decision record.
 
 Because the hash covered only the state of a comment, the opposite step brought an ended
 approval back. A note that was open at the approval could be resolved and reopened. A
@@ -66,9 +66,10 @@ The records described this as a way back, and tests pinned it.
   gets no package from that approval, whatever state the comment is put into afterwards.
   A `ready_for_delivery` matter in the same case no longer offers its package. The gate,
   `prepare_delivery`, `accept_delivery`, the package route, and the requester's status,
-  matter view and matter list all go by the one hash, so they give the same answer. A
-  reviewer requests a revision that names an open comment, the matter owner answers it and
-  submits the revision, and a new final approval and a new package follow.
+  matter view and matter list all go by the one hash, so they give the same answer.
+  Since 2026-12-07 a reviewer reopens the review with `reopen_review`, or requests a
+  revision that names an open comment where something has to be revised, and a new final
+  approval and a new package follow.
 - A specialist sign-off is not bound to the reviewed state. A comment's change of state
   did not end it before and does not end it now.
 - A store written before 2026-11-30: a final approval given on a matter in which a comment
@@ -297,6 +298,44 @@ followed a link inside a package folder to a file outside it.
   manifest for the acceptance, six commands on a matter with a row their answer cannot
   read, the command of an actor who reads no such row, each kind of listed name, a link
   out of the folder and one that stays in it, and a package file that is gone.
+
+Note (2026-12-07): a reviewer can reopen the review of an approved matter directly. The
+owner decided it on 2026-12-01, and [ADR 0014](0014-reopen-review.md) records the command,
+`reopen_review`. This record ends an approval for good once the state of a comment changed
+after it, and it named a revision request as the way to a new one. A revision request has
+to name an open comment and sends the matter through `revision_requested`, the matter
+owner's answer and `submit_revision`, and `resume_review`. Where nothing has to be
+revised, for example after a note was resolved once the approval was given, a reviewer had
+to reopen a comment or write one first.
+
+- **The way to a new approval.** A reviewer runs `reopen_review` with a reason, from
+  `approved` or from `ready_for_delivery`, and the matter is in `review`. The final
+  approval is given there, and `prepare_delivery` follows. No comment has to be open, and
+  the matter owner has nothing to answer or submit. A revision request stays the way
+  where something has to be revised.
+- **What does not change.** Which approval counts, what the reviewed state covers, and
+  that a comment's change of state ends an approval for good. `reopen_review` brings no
+  approval back. It cancels every final approval of the matter in the decision record, as
+  a revision request does, so every way back to a state in which `approve` is open still
+  cancels the approvals before it, and the approval that follows is a new one.
+- **The package.** A package that was prepared before the reopening stays stored and is
+  no longer offered. The room and the package route say "The package prepared earlier is
+  no longer approved: the review was reopened after it was prepared." The new package of
+  the same version is written into a folder of its own, as the first note of 2026-11-30
+  says.
+- **Corrected in place.** The Context said: "An approved matter gets there only through a
+  revision request or a new version, and each of them cancels the final approval in the
+  decision record." The Consequences said: "A reviewer requests a revision that names an
+  open comment, the matter owner answers it and submits the revision, and a new final
+  approval and a new package follow." Both now name the reopened review. The runbook said
+  in section 7 that from a matter that stays `ready_for_delivery` "a reviewer requests a
+  revision", and in three rows of section 9 that a reviewer runs `request_revision` on an
+  open comment and reopens or writes one where none is open. Each of these places now
+  gives `reopen_review` first and the revision request for a matter in which something
+  has to be revised.
+- **Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` holds a note resolved
+  after the approval, for an approved matter and for one that is ready for delivery, the
+  one command that leads to the new approval, and the package line.
 
 ## Alternatives rejected
 

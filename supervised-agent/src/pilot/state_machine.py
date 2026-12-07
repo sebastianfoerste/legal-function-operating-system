@@ -34,6 +34,7 @@ EVIDENCE: dict[str, str] = {
     "decision_authority_agreed": "The recorded decision authority covers the approval tier the parent approval matrix requires.",
     "reviewers_available": "An onboarded, available matter owner, final approver and every required specialist are assigned, with duties separated.",
     "revision_reason_recorded": "The request names at least one open comment and gives a reason.",
+    "reopening_reason_recorded": "A reason of at least 20 visible characters is recorded for reopening the review.",
     "revision_addressed": "Every comment named in the revision request has a response from the matter owner.",
     "changes_decided": "Every proposed change on the current version is accepted, rejected or amended.",
     "no_open_blockers": "No critical comment, clarification request or coverage gap is open.",
@@ -123,6 +124,11 @@ TRANSITIONS: tuple[Transition, ...] = (
         _REVIEWERS,
         ("revision_reason_recorded",),
     ),
+    # A reviewer reopens the review of an approved matter directly, where nothing has to be
+    # revised (the owner's decision of 2026-12-01; ADR 0014). It is open whether or not the
+    # approval still counts, to the roles that may request a revision, and it cancels the
+    # final approval as a revision request does. No comment has to be named.
+    Transition("approved", "review", "reopen_review", _REVIEWERS, ("reopening_reason_recorded",)),
     Transition(
         "approved",
         "ready_for_delivery",
@@ -136,6 +142,13 @@ TRANSITIONS: tuple[Transition, ...] = (
         "request_revision",
         _REVIEWERS,
         ("revision_reason_recorded",),
+    ),
+    Transition(
+        "ready_for_delivery",
+        "review",
+        "reopen_review",
+        _REVIEWERS,
+        ("reopening_reason_recorded",),
     ),
     Transition(
         "ready_for_delivery",

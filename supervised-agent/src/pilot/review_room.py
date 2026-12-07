@@ -423,6 +423,13 @@ function transitionControl(item, role) {
       {name: "comment_ids", label: "Open comments this revision concerns", kind: "checks", options: open.map((c) => [c.comment_id, c.comment_id + ": " + c.body.slice(0, 80)])},
       note("Reason for the revision", 20)], onsubmit: (v) => command("request_revision", {comment_ids: v.comment_ids, note: v.note})}, {primary: true});
   }
+  // Reopening the review of an approved matter: a reviewer types the reason, which is kept
+  // on the matter's chain. No comment is named and the page proposes no reason.
+  if (item.command === "reopen_review") {
+    return formButton(label, {title: "Reopen the review", submit: "Reopen the review", fields: [
+      {name: "reason", label: "Reason for reopening the review", kind: "textarea", min: 20, hint: "At least 20 visible characters. Saved in the matter history; the requester does not see it."}],
+      onsubmit: (v) => command("reopen_review", {reason: v.reason})});
+  }
   // Closing in triage: the reason is typed by the matter owner and shown to the requester as
   // written. The page proposes no reason and no original.
   if (item.command === "decline") {

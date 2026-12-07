@@ -551,10 +551,13 @@ ENDED_DELIVERY_NOTE = (
     "other state shows the stage Decision 5 lists, except `approved` in the one case the note "
     "of 2026-11-24 below adds.",
     # Why that stage: what the state machine leaves open.
-    "The state machine has two transitions from `ready_for_delivery`.",
+    # Corrected on 2026-12-07, when `reopen_review` was added (ADR 0014).
+    "The state machine has three transitions from `ready_for_delivery` (corrected on "
+    "2026-12-07; ADR 0014 says what stood here).",
     "`accept_delivery` is the requester's, and its evidence `delivery_manifest_current` fails.",
-    "The other is `request_revision`, for the matter owner, a specialist reviewer or the "
-    "final approver, and it leads to `revision_requested`, which is `in_review` already.",
+    "The other two are `request_revision` and, since 2026-12-07, `reopen_review`, for the "
+    "matter owner, a specialist reviewer or the final approver.",
+    "They lead to `revision_requested` and to `review`, which are `in_review` already.",
     "`approve` and `prepare_delivery` are not open from `ready_for_delivery`.",
     "`approved` would say that the review is approved and a package is being prepared, and "
     "neither is true.",
@@ -567,8 +570,9 @@ ENDED_DELIVERY_NOTE = (
     "A change to a comment has no way back (corrected on 2026-11-30; the note of that day on "
     "an approval that ended says what stood here).",
     "A comment written, resolved or reopened after the package was prepared cannot be taken "
-    "back, so after one a package is offered only after a revision request or a new version, "
-    "a review and a new approval.",
+    "back, so after one a package is offered only after a revision request, a reopened review "
+    "or a new version, a review and a new approval (corrected on 2026-12-07; ADR 0014 says "
+    "what stood here).",
     # What the matter list shows a requester, and every other role.
     "For a requester, each entry of `GET /pilot/api/matters` now also carries "
     "`requester_status_label`, the label of the status in their view of that matter, and the "
@@ -1115,8 +1119,9 @@ APPROVAL_CONTEXT = (
     "A comment written, resolved or reopened after the approval therefore ends it with no "
     "separate step, and the comment commands write nothing to the decision record.",
     "A proposed change is decided only in `review` and `revision_requested`.",
-    "An approved matter gets there only through a revision request or a new version, and each "
-    "of them cancels the final approval in the decision record.",
+    "An approved matter gets there only through a revision request, a new version or, since "
+    "2026-12-07, a reopened review, and each of them cancels the final approval in the "
+    "decision record.",
     "Because the hash covered only the state of a comment, the opposite step brought an ended "
     "approval back.",
     "A note that was open at the approval could be resolved and reopened.",
@@ -1167,8 +1172,9 @@ APPROVAL_CONSEQUENCES = (
     "A `ready_for_delivery` matter in the same case no longer offers its package.",
     "The gate, `prepare_delivery`, `accept_delivery`, the package route, and the requester's "
     "status, matter view and matter list all go by the one hash, so they give the same answer.",
-    "A reviewer requests a revision that names an open comment, the matter owner answers it "
-    "and submits the revision, and a new final approval and a new package follow.",
+    "Since 2026-12-07 a reviewer reopens the review with `reopen_review`, or requests a "
+    "revision that names an open comment where something has to be revised, and a new final "
+    "approval and a new package follow.",
     "A specialist sign-off is not bound to the reviewed state.",
     "A comment's change of state did not end it before and does not end it now.",
     "A store written before 2026-11-30: a final approval given on a matter in which a comment "
@@ -2219,7 +2225,7 @@ class ApprovalRecordTest(unittest.TestCase):
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30"] * 3 + ["2026-12-01"] * 2,
+            ["2026-11-30"] * 3 + ["2026-12-01"] * 2 + ["2026-12-07"],
         )
         before, note, later, last = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
@@ -2233,7 +2239,8 @@ class ApprovalRecordTest(unittest.TestCase):
         second = _flat("Note (2026-11-30):" + later)
         self.assert_in_order(second, MATTER_ID_NOTE)
         self.assertEqual(second.replace("- **", "**"), " ".join(MATTER_ID_NOTE))
-        # The third note and the notes of 2026-12-01 below it are not this test's subject.
+        # The third note and the notes of 2026-12-01 and 2026-12-07 below it are not this
+        # test's subject.
         # The notes end where the alternatives begin.
         self.assertTrue(last.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
 
@@ -2449,14 +2456,22 @@ class ApprovalRecordTest(unittest.TestCase):
                 title = (adr / name).read_text(encoding="utf-8").splitlines()[0]
                 self.assertTrue(title.startswith(f"# {number}. "), title)
         self.assertEqual(
-            rows[-1],
-            (
-                "0013",
-                APPROVAL_RECORD,
-                "A final approval is bound to the reviewed state, and a comment's change of "
-                "state ends it for good",
-                "Accepted",
-            ),
+            rows[-2:],
+            [
+                (
+                    "0013",
+                    APPROVAL_RECORD,
+                    "A final approval is bound to the reviewed state, and a comment's change "
+                    "of state ends it for good",
+                    "Accepted",
+                ),
+                (
+                    "0014",
+                    REOPEN_RECORD,
+                    "A reviewer reopens the review of an approved matter directly",
+                    "Accepted",
+                ),
+            ],
         )
 
     def test_the_changelog_says_what_changed_and_what_a_store_written_before_it_needs(
@@ -2711,6 +2726,260 @@ NEW_MATTER_ID_ENTRY = (
 )
 
 
+# ADR 0014, which records the owner's decision of 2026-12-01 on `reopen_review`, built on
+# 2026-12-07. The tuples hold the record in full, part by part and in its order, then the
+# note of that day in ADR 0013 and the changelog entry.
+REOPEN_RECORD = "0014-reopen-review.md"
+REOPEN_HEADER = (
+    "Status: Accepted Date: 2026-12-07 Records the owner's decision of 2026-12-01: one new "
+    "command, `reopen_review`, from `approved` and from `ready_for_delivery` to `review`.",
+    "Built on 2026-12-07.",
+    "Follows [ADR 0013](0013-approval-bound-to-the-reviewed-state.md), which ends a final "
+    "approval for good once the state of a comment changed after it.",
+)
+REOPEN_CONTEXT = (
+    "Since 2026-11-30 a comment written, resolved or reopened after a final approval ends that "
+    "approval for good, and a package prepared from it (ADR 0013).",
+    "`approve` is open from `review` alone.",
+    "Without a new version, the only way back to `review` was a revision request: "
+    "`request_revision` has to name an open comment and moves the matter to `revision_requested`, "
+    "the matter owner answers the comment and runs `submit_revision`, and a reviewer runs "
+    "`resume_review`.",
+    "Where nothing has to be revised, that is four commands before the approval can be given "
+    "again, and a comment has to be open for them.",
+    "A note that was open at the approval and was resolved afterwards is the plain case.",
+    "The approval ended and no comment is open, so a reviewer had to reopen the note or write a "
+    "new comment only to have something a revision request could name.",
+    "The runbook recorded this as the way to go.",
+)
+REOPEN_DECISION = (
+    "**One command.** `reopen_review` moves a matter from `approved` and from "
+    "`ready_for_delivery` to `review`.",
+    "No state is added.",
+    "**Who.** The roles that may request a revision: the matter owner, a specialist reviewer and "
+    "the final approver, each on a matter they are assigned to.",
+    "**A reason.** At least 20 visible characters, asked as a new piece of evidence, "
+    "`reopening_reason_recorded`.",
+    "It is counted as the reasons of the triage verbs and of a withdrawal are: a run of "
+    "whitespace counts as one character, and invisible characters are not counted.",
+    "The reason is kept as typed, with runs of whitespace collapsed to one space.",
+    "A value that is not text counts as no reason.",
+    "A reason that is too short is answered 409 `transition_blocked` with the count.",
+    "**Whether or not the approval still counts.** The command asks nothing about the approval or "
+    "the package.",
+    "A reviewer may have another reason to look again before delivery.",
+    "**The approval, the sign-offs and the package.** The command does to them what "
+    "`request_revision` does.",
+    'Every final approval of the matter is cancelled in the decision record, with "review '
+    'reopened by" and the actor as the reason.',
+    "So every way back to a state in which `approve` is open still cancels the approvals before "
+    "it.",
+    "The assessment of the version gets a review decision in the same step and is no longer "
+    "approved or exportable.",
+    "It reads `needs_review`, where a revision request writes `revision_requested`, because no "
+    "revision was requested.",
+    "A specialist sign-off is left as it is: it is bound to the version and its content, which do "
+    "not change.",
+    "A package that was prepared stays stored with its files and is no longer offered.",
+    "**One event.** `review_reopened`, with the actor, the role and the reason as its note, and "
+    "in its payload the version, the state the matter left and the number of approvals cancelled.",
+    "Nothing else changes: no version, no comment and no assignment, and no row is added to the "
+    "decision record.",
+    "**From `review` the existing commands apply.** A comment is written or resolved, a change is "
+    "decided again, a specialist signs off, a revision is requested or the final approval is "
+    "given.",
+    "After the approval `prepare_delivery` writes the new package into a folder of its own "
+    "(`delivery-2` for the second package of a version).",
+    "**Not open elsewhere.** The command is refused in every other state.",
+    "A closed matter accepts no command, so a delivery that was accepted is not reopened.",
+    '**What is shown.** The requester reads "In review" with the explanation of that stage, and '
+    "does not read the reason.",
+    "The room offers the command where it offers `request_revision`, with a form for the reason.",
+    "Where the review was reopened after a package was prepared, the room and the package route "
+    'say "The package prepared earlier is no longer approved: the review was reopened after it '
+    'was prepared." That sentence is said where the reopening is what took the matter out of the '
+    "delivery of its latest package.",
+    "Where a revision request or a new version did, the sentence on a matter that changed stays.",
+    "**The parent ledger and the shared contract.** No event type and no value is added to a v1 "
+    "format.",
+    "The parent's service-event ledger has no event for a revision request or a resumed review: "
+    "its lifecycle has no way back from an approval, so such a cycle is folded into the working "
+    "state and the approval is reported once, at the latest final approval.",
+    "The reopening is carried in the same way, by no event, and its effort travels with the next "
+    "reported event.",
+    "In `legal-workflow-controls.v1` a revision request and a resumed review are audit events "
+    "with the pilot's event type, which the schema takes as any text, and the reopening is one "
+    "more.",
+    "The review state follows the pilot state: `pending_review` after the reopening and "
+    "`approved` after the new approval.",
+)
+REOPEN_CONSEQUENCES = (
+    "Where nothing has to be revised, one command leads to a new approval: a reviewer runs "
+    "`reopen_review`, the final approver approves, and the matter owner prepares the new package.",
+    "No comment has to be reopened or written for it.",
+    "`request_revision` is unchanged.",
+    "It stays the way where the matter owner has to answer a comment before the review goes on.",
+    "Until the new approval is given, the parent outcome view still shows the request as "
+    "approved, from the approval that was cancelled, as it does after a revision request on an "
+    "approved matter.",
+    "The parent's own `reopened` follows a completed request only and is not used, so the "
+    "parent's reopen count stays zero.",
+    "The pilot's measures count the effort after a reopening as review effort and count no "
+    "revision.",
+    "No scenario script uses the command.",
+    "The three scripts and the dated rehearsal of 2026-10-06 are unchanged, and a fresh rehearsal "
+    "passes the same checks with the same steps.",
+    "Corrected in place in other records, because the command made them untrue.",
+    '[ADR 0010](0010-triage-verbs.md) said under Consequences: "The blocked-matter test now tries '
+    '19 commands as each actor".',
+    "It now says that the test tried 19 then and tries 20 since 2026-12-07.",
+    'In [ADR 0011](0011-requester-vocabulary.md), the note of 2026-11-23 said under "Why '
+    '`in_review`": "The state machine has two transitions from `ready_for_delivery`." and "The '
+    "other is `request_revision`, for the matter owner, a specialist reviewer or the final "
+    'approver, and it leads to `revision_requested`, which is `in_review` already." The same note '
+    'said under "The status follows the delivery, not a stored flag" that after a change to a '
+    'comment "a package is offered only after a revision request or a new version, a review and a '
+    'new approval".',
+    "Both places now name the reopened review as well.",
+    "The note of 2026-12-07 in ADR 0013 names the sentences of that record and of the runbook "
+    "that were corrected.",
+    "Tests: `supervised-agent/tests/test_pilot_reopen_review.py` holds the command over the API "
+    "from both states for each role, the reason, the approval, the sign-offs and the package, a "
+    "new approval and a new package, every other state, the transition table, the parent outcome "
+    "view and the contract.",
+    "The form is in `supervised-agent/tests/test_review_room_browser.py`, and "
+    "`tests/test_research_docs.py` pins this record and its row in the index.",
+)
+REOPEN_ALTERNATIVES = (
+    "**Open `approve` from `approved` and `ready_for_delivery`.** A new approval would then be "
+    "given beside one that still stands in the decision record.",
+    "The rule that every way back to a state in which `approve` is open cancels the earlier "
+    "approval would no longer hold, and the service relies on it to tell which approval is the "
+    "latest.",
+    "**A revision request that names no comment.** The matter would still pass through "
+    "`revision_requested` and wait for the matter owner to submit a revision in which nothing was "
+    "revised.",
+    "**Report the reopening to the parent ledger as `reopened`.** The parent allows that event "
+    "only after `completed` and counts it as a completed request that was reopened.",
+    "A pilot matter whose review is reopened was not completed.",
+    "**Write `revision_requested` on the assessment**, as a revision request does.",
+    "The assessment would say that a revision was requested when none was.",
+)
+REOPENED_REVIEW_NOTE = (
+    "Note (2026-12-07): a reviewer can reopen the review of an approved matter directly.",
+    "The owner decided it on 2026-12-01, and [ADR 0014](0014-reopen-review.md) records the "
+    "command, `reopen_review`.",
+    "This record ends an approval for good once the state of a comment changed after it, and it "
+    "named a revision request as the way to a new one.",
+    "A revision request has to name an open comment and sends the matter through "
+    "`revision_requested`, the matter owner's answer and `submit_revision`, and `resume_review`.",
+    "Where nothing has to be revised, for example after a note was resolved once the approval was "
+    "given, a reviewer had to reopen a comment or write one first.",
+    "**The way to a new approval.** A reviewer runs `reopen_review` with a reason, from "
+    "`approved` or from `ready_for_delivery`, and the matter is in `review`.",
+    "The final approval is given there, and `prepare_delivery` follows.",
+    "No comment has to be open, and the matter owner has nothing to answer or submit.",
+    "A revision request stays the way where something has to be revised.",
+    "**What does not change.** Which approval counts, what the reviewed state covers, and that a "
+    "comment's change of state ends an approval for good.",
+    "`reopen_review` brings no approval back.",
+    "It cancels every final approval of the matter in the decision record, as a revision request "
+    "does, so every way back to a state in which `approve` is open still cancels the approvals "
+    "before it, and the approval that follows is a new one.",
+    "**The package.** A package that was prepared before the reopening stays stored and is no "
+    "longer offered.",
+    'The room and the package route say "The package prepared earlier is no longer approved: the '
+    'review was reopened after it was prepared." The new package of the same version is written '
+    "into a folder of its own, as the first note of 2026-11-30 says.",
+    '**Corrected in place.** The Context said: "An approved matter gets there only through a '
+    "revision request or a new version, and each of them cancels the final approval in the "
+    'decision record." The Consequences said: "A reviewer requests a revision that names an open '
+    "comment, the matter owner answers it and submits the revision, and a new final approval and "
+    'a new package follow." Both now name the reopened review.',
+    'The runbook said in section 7 that from a matter that stays `ready_for_delivery` "a reviewer '
+    'requests a revision", and in three rows of section 9 that a reviewer runs `request_revision` '
+    "on an open comment and reopens or writes one where none is open.",
+    "Each of these places now gives `reopen_review` first and the revision request for a matter "
+    "in which something has to be revised.",
+    "**Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` holds a note resolved after "
+    "the approval, for an approved matter and for one that is ready for delivery, the one command "
+    "that leads to the new approval, and the package line.",
+)
+REOPEN_ENTRY = (
+    "- Pilot: a reviewer reopens the review of an approved matter directly ([ADR "
+    "0014](docs/adr/0014-reopen-review.md)). The owner decided it on 2026-12-01 and it was built "
+    'on 2026-12-07. Since the entry "Pilot: a comment whose state changed after a final approval '
+    'ends that approval for good" a comment written, resolved or reopened after a final approval '
+    "ends that approval for good, and a package prepared from it. The only way to a new approval "
+    "was `request_revision`, which has to name an open comment and sends the matter through "
+    "`revision_requested`, the matter owner's answer and `submit_revision`, and `resume_review`. "
+    "Where nothing had to be revised, for example after a note was resolved once the approval was "
+    "given, a reviewer had to reopen a comment or write one first. One new command, "
+    "`reopen_review`, moves a matter from `approved` and from `ready_for_delivery` to `review`. "
+    "It is open to the roles that may request a revision (the matter owner, a specialist reviewer "
+    "and the final approver, each on a matter they are assigned to), whether or not the approval "
+    "still counts: a reviewer may have another reason to look again before delivery. It needs a "
+    "reason of at least 20 visible characters, counted as the reasons of the triage verbs and of "
+    "a withdrawal are, as a new piece of evidence, `reopening_reason_recorded`. It does to the "
+    "final approval, to the specialist sign-offs and to a prepared package what "
+    "`request_revision` does: every final approval of the matter is cancelled in the decision "
+    "record, the assessment of the version is no longer approved or exportable and reads "
+    "`needs_review`, a specialist sign-off is left as it is, and a package that was prepared "
+    "stays stored and is no longer offered. It writes one event, `review_reopened`, with the "
+    "actor and the reason, and changes nothing else: no version, no comment, no assignment and no "
+    "new row of the decision record. From `review` the existing commands apply: comments, change "
+    "decisions, sign-offs, `approve`, and `prepare_delivery` into a folder of its own. The "
+    "command is refused in every other state, and a closed matter accepts no command, so a "
+    'delivery that was accepted is not reopened. The requester reads "In review" and does not '
+    "read the reason. The review room offers the command with a form for the reason where it "
+    "offers `request_revision`. Where the reopening took the matter out of the delivery of its "
+    'latest package, the room and the package route say "The package prepared earlier is no '
+    'longer approved: the review was reopened after it was prepared." No event type and no value '
+    "is added to a v1 format. The parent's service-event ledger carries the reopening as it "
+    "carries a revision request and a resumed review, by no event: the effort travels with the "
+    "next reported event and the approval is reported once, at the latest final approval. Until "
+    "the new approval is given the parent outcome view still shows the request as approved, as it "
+    "does after a revision request on an approved matter. `legal-workflow-controls.v1` carries "
+    "the reopening as one more audit event, with the review state of the pilot state. No scenario "
+    "script uses the command, so a fresh rehearsal passes the same 27 checks with the same steps "
+    "as the dated rehearsal of 2026-10-06, and no committed file changes. A note of 2026-12-07 in "
+    "[ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) corrects in place what "
+    "that record and the runbook said about the way to a new approval, and ADR 0014 names the "
+    "sentences of [ADR 0010](docs/adr/0010-triage-verbs.md) and [ADR "
+    "0011](docs/adr/0011-requester-vocabulary.md) that were corrected. The runbook (the "
+    "transition table, the evidence table and a paragraph in section 4, sections 5 and 7 and "
+    "three rows of section 9), `supervised-agent/docs/API.md`, the capability record, the case "
+    "study and the adaptation plan say the same. Tests: "
+    "`supervised-agent/tests/test_pilot_reopen_review.py` holds the command over the API from "
+    "both states for each role, the reason, the approval, the sign-offs and the package, a new "
+    "approval and a new package, every other state, the transition table, the parent outcome view "
+    "and the contract; the form is in `supervised-agent/tests/test_review_room_browser.py`; the "
+    "blocked-matter test in `supervised-agent/tests/test_pilot_workflow.py` tries 20 commands as "
+    "each actor; `supervised-agent/tests/test_pilot_package_standing.py` holds the approval of an "
+    "older store that is given again; the records are held in `tests/test_research_docs.py`."
+)
+# What the earlier records said before `reopen_review` made it untrue. Each is quoted once
+# in the record that names the correction, and the record it stood in no longer says it.
+THE_WAY_TO_REVIEW_AS_IT_WAS = (
+    "An approved matter gets there only through a revision request or a new version, and "
+    "each of them cancels the final approval in the decision record."
+)
+THE_WAY_TO_A_NEW_APPROVAL_AS_IT_WAS = (
+    "A reviewer requests a revision that names an open comment, the matter owner answers it "
+    "and submits the revision, and a new final approval and a new package follow."
+)
+THE_BLOCKED_MATTER_COUNT_AS_IT_WAS = (
+    "The blocked-matter test now tries 19 commands as each actor"
+)
+THE_TRANSITIONS_AS_THEY_WERE = (
+    "The state machine has two transitions from `ready_for_delivery`.",
+    "The other is `request_revision`, for the matter owner, a specialist reviewer or the "
+    "final approver, and it leads to `revision_requested`, which is `in_review` already.",
+    "a package is offered only after a revision request or a new version, a review and a new "
+    "approval",
+)
+
+
 def _notes_of(day: str) -> list[str]:
     """The notes of ADR 0013 dated ``day``, each flattened, in their order."""
 
@@ -2888,7 +3157,7 @@ class CommandsAndListedFilesRecordTest(unittest.TestCase):
         self.assertEqual(
             notes[1].replace("- **", "**"), " ".join(COMMANDS_AND_LISTED_FILES_NOTE)
         )
-        # It is the last note of the record, below the one on the id of a new matter.
+        # It is the last note of its day, below the one on the id of a new matter.
         self.assertTrue(notes[0].startswith("Note (2026-12-01): a matter is opened only "))
 
     def test_the_changelog_says_both(self) -> None:
@@ -2901,6 +3170,145 @@ class CommandsAndListedFilesRecordTest(unittest.TestCase):
         # by their text and not by their place, so a later entry can stand on top of them.
         for entry in (NOTHING_WRITTEN_ENTRY, LISTED_FILES_ENTRY):
             self.assertLess(fixed.index(entry), fixed.index(EFFORT_ENTRY))
+
+
+class ReopenReviewRecordTest(unittest.TestCase):
+    """ADR 0014: a reviewer reopens the review of an approved matter directly.
+
+    supervised-agent/tests/test_pilot_reopen_review.py pins the behaviour. These pin the
+    record of it, the note in ADR 0013, the sentences of the earlier records that were
+    corrected in place, and the changelog entry.
+    """
+
+    def test_the_record_is_held_in_full(self) -> None:
+        text = (ROOT / "docs" / "adr" / REOPEN_RECORD).read_text(encoding="utf-8")
+        self.assertTrue(
+            text.startswith(
+                "# 0014. A reviewer reopens the review of an approved matter directly\n\n"
+                "- Status: Accepted\n- Date: 2026-12-07\n"
+            )
+        )
+        self.assertEqual(
+            re.findall(r"^## (.+)$", text, re.M),
+            ["Context", "Decision", "Consequences", "Alternatives rejected"],
+        )
+        header = text.split("\n## Context\n", 1)[0].split("\n", 1)[1]
+        self.assertEqual(_prose(header), " ".join(REOPEN_HEADER))
+        self.assertEqual(_prose(_section(text, "Context")), " ".join(REOPEN_CONTEXT))
+        decision = _section(text, "Decision")
+        self.assertEqual(
+            re.findall(r"^(\d+)\. ", decision, re.M), [str(n) for n in range(1, 11)]
+        )
+        self.assertEqual(_prose(decision), " ".join(REOPEN_DECISION))
+        self.assertEqual(_prose(_section(text, "Consequences")), " ".join(REOPEN_CONSEQUENCES))
+        self.assertEqual(
+            _prose(text.split("\n## Alternatives rejected\n", 1)[1]),
+            " ".join(REOPEN_ALTERNATIVES),
+        )
+        # The record has no dated note: it is the record of the day it was built.
+        self.assertEqual(re.findall(r"^Note \(", text, re.M), [])
+        # The sentence the room and the route say is the one the service holds.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        said = (
+            "The package prepared earlier is no longer approved: the review was reopened "
+            "after it was prepared."
+        )
+        self.assertIn(f'"{said}"', _flat(text))
+        # The constant is written over two lines; joined, it is the sentence.
+        self.assertIn(f'"{said}"', re.sub(r'"\n\s+"', "", service))
+
+    def test_the_approval_record_says_that_a_reviewer_can_reopen_the_review(self) -> None:
+        # The note of 2026-12-07 in ADR 0013 is the last note of that record, held in full.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        [note] = _notes_of("2026-12-07")
+        self.assertEqual(note.replace("- **", "**"), " ".join(REOPENED_REVIEW_NOTE))
+        self.assertLess(text.rindex("\nNote (2026-12-01):"), text.index("\nNote (2026-12-07):"))
+        after = text.split("\nNote (2026-12-07):", 1)[1]
+        self.assertTrue(
+            after.split("\n## ", 1)[1].startswith("Alternatives rejected\n"), after[-200:]
+        )
+        # The two sentences of the record that the command made untrue are quoted in the
+        # note once each, as what stood there, and the record no longer says them.
+        before = _flat(text.split("\nNote (2026-12-07):", 1)[0])
+        for sentence in (THE_WAY_TO_REVIEW_AS_IT_WAS, THE_WAY_TO_A_NEW_APPROVAL_AS_IT_WAS):
+            with self.subTest(sentence):
+                self.assertEqual(note.count(sentence), 1)
+                self.assertNotIn(sentence, before)
+        self.assertIn("a new version or, since 2026-12-07, a reopened review", before)
+        self.assertIn("Since 2026-12-07 a reviewer reopens the review with", before)
+
+    def test_the_other_records_were_corrected_in_place(self) -> None:
+        # ADR 0014 names the sentences of ADR 0010 and ADR 0011 that the command made
+        # untrue. Each is quoted there once, and the record it stood in no longer says it.
+        record = _flat((ROOT / "docs" / "adr" / REOPEN_RECORD).read_text(encoding="utf-8"))
+        triage = _flat(
+            (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        )
+        self.assertEqual(record.count(THE_BLOCKED_MATTER_COUNT_AS_IT_WAS), 1)
+        self.assertNotIn(THE_BLOCKED_MATTER_COUNT_AS_IT_WAS, triage)
+        self.assertIn(
+            "The blocked-matter test then tried 19 commands as each actor, and tries 20 since "
+            "2026-12-07 with `reopen_review` ([ADR 0014](0014-reopen-review.md)):",
+            triage,
+        )
+        before, first, *later = _dated_notes()
+        for sentence in THE_TRANSITIONS_AS_THEY_WERE:
+            with self.subTest(sentence):
+                self.assertEqual(record.count(sentence), 1)
+                self.assertNotIn(sentence, first)
+        corrected = "(corrected on 2026-12-07; ADR 0014 says what stood here)"
+        self.assertEqual(first.count(corrected), 2)
+        self.assertEqual(sum(note.count(corrected) for note in (before, *later)), 0)
+        # The plan and the case study give the count of commands as it is.
+        plan = _flat((RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "The blocked-matter test then tried 19 commands as each actor, and tries 20 since "
+            "`reopen_review` was added on 2026-12-07 ([ADR 0014](../adr/0014-reopen-review.md)).",
+            plan,
+        )
+        study = (
+            ROOT / "supervised-agent" / "docs" / "pilot" / "CASE_STUDY.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("tries 20 commands as each of six actors.", study)
+
+    def test_the_changelog_says_that_a_reviewer_reopens_the_review(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        entries = added.strip().splitlines()
+        # New entries go on top of their subsection.
+        self.assertEqual(entries[0], REOPEN_ENTRY)
+        # Two entries said what the command made untrue. Each now names this entry.
+        name = 'the entry "Pilot: a reviewer reopens the review of an approved matter directly"'
+        [ended] = [
+            line
+            for line in unreleased.splitlines()
+            if line.startswith("- Pilot: a comment whose state changed after a final approval ")
+        ]
+        self.assertEqual(
+            ended.count(
+                "and `resume_review`, the approval and the package follow, or a reviewer runs "
+                f"`reopen_review` and the approval and the package follow ({name})."
+            ),
+            1,
+        )
+        [told] = [
+            line
+            for line in unreleased.splitlines()
+            if line.startswith(
+                "- Pilot: the requester is no longer told to accept a delivery that has ended. "
+            )
+        ]
+        self.assertEqual(
+            told.count(
+                "acceptance is refused, and the transitions left to anyone but the requester "
+                f"are a reviewer's: a revision request and, since {name}, `reopen_review`."
+            ),
+            1,
+        )
+        self.assertNotIn("the one transition left to anyone but the requester", told)
 
 
 if __name__ == "__main__":

@@ -288,10 +288,10 @@ name stays refused.
 
 The package is served only while its delivery stands: the matter is `ready_for_delivery`
 and the evidence `delivery_manifest_current` passes, or the matter is `closed` with the
-outcome `delivered_locally_and_accepted`. A withdrawal, a revision request, a new version,
-a comment written, resolved or reopened after the package was prepared (any change to the
-state of a comment) or another final approver assigned in place of the one who approved
-ends the delivery. The route then answers 403
+outcome `delivered_locally_and_accepted`. A withdrawal, a revision request, a reopened
+review, a new version, a comment written, resolved or reopened after the package was
+prepared (any change to the state of a comment) or another final approver assigned in
+place of the one who approved ends the delivery. The route then answers 403
 `permission_denied` with a sentence that says why, and the stored manifest and its files
 are kept. In two cases nothing has to have changed in the matter after the package was
 prepared, and the sentence names no cause: a package of a store written before 2026-11-30
@@ -362,6 +362,25 @@ that lists none. A matter amended after triage to list a document moves to `revi
 `approve` then fails both `pilot_scope_met` and `listed_documents_checked`. A version
 built before that day keeps the exclusions it was built with, so `approve` refuses it
 with `listed_documents_checked` alone. The owner decided the change on 2026-12-01.
+
+`reopen_review` takes `{"reason"}` and moves a matter from `approved` or from
+`ready_for_delivery` to `review`. It exists since 2026-12-07; the owner decided it on
+2026-12-01. It is open to the matter owner, a specialist reviewer and the final approver
+of the matter, whether or not the approval still counts. The reason needs at least 20
+visible characters: a shorter one is answered 409 `transition_blocked` with the evidence
+`reopening_reason_recorded`, and a command without `reason` 422 `invalid_command`. The
+command cancels every final approval of the matter in the decision record, with
+"review reopened by" and the actor as `invalidated_reason`. It leaves the specialist
+sign-offs, and it records a review decision on the assessment, whose `review_state` is
+then `needs_review`. It writes one event, `review_reopened`, and no version, comment or
+assignment. A package that was prepared is no longer offered: `package` is
+`{"may_open": false, "reason": "The package prepared earlier is no longer approved: the
+review was reopened after it was prepared."}`, and the package route answers 403 with
+that sentence. The requester's `requester_status` has the stage `in_review` and does not
+carry the reason. From `review` the existing commands apply, and `approve` and
+`prepare_delivery` give a new approval and a new package. In every other state the
+command is answered 409 `transition_blocked`, or 403 `permission_denied` to an actor who
+is not on the matter in one of the three roles.
 
 `package` is the answer to whether a package may be opened. The lists of manifests in the
 matter view do not say it. In a requester's view, `delivery` holds the manifest of the

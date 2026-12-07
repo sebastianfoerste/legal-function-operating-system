@@ -164,7 +164,8 @@ Four constraints shape it here:
   shows who snoozed, when, why and until when, and how it ended.
 - No scenario script uses the new verbs. The three scripts and the dated rehearsal of
   2026-10-06 are unchanged, and `make demo` writes the same core examples.
-- The blocked-matter test now tries 19 commands as each actor: `answer_snooze` and
+- The blocked-matter test then tried 19 commands as each actor, and tries 20 since
+  2026-12-07 with `reopen_review` ([ADR 0014](0014-reopen-review.md)): `answer_snooze` and
   `end_snooze` are refused like the rest, and the three triage verbs are tested apart, as
   legitimate ways to close or pause that matter.
 - Known and out of scope:

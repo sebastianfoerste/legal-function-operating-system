@@ -108,6 +108,12 @@ PACKAGE_CHANGED = (
     "The package prepared earlier is no longer approved: the matter changed after it was "
     "prepared."
 )
+# Said where the matter left the delivery of that package by ``reopen_review``: nothing in
+# the matter has to have changed (``PilotService._left_by_reopening``).
+PACKAGE_REVIEW_REOPENED = (
+    "The package prepared earlier is no longer approved: the review was reopened after it was "
+    "prepared."
+)
 # Said where the service cannot say that the matter changed after the package was prepared
 # (``PilotService._why_the_delivery_ended``). It names no cause.
 PACKAGE_NOT_APPROVED_NOW = (
@@ -1366,6 +1372,17 @@ class PilotService:
             return False, f"not an open comment on this matter: {', '.join(unknown)}"
         return True, f"{len(comment_ids)} open comment(s) named"
 
+    def _ev_reopening_reason_recorded(self, ctx: _Ctx) -> tuple[bool, str]:
+        """The reason ``reopen_review`` needs, counted as the reasons of the triage verbs
+        and of a withdrawal are: only the characters a reader sees. A value that is not
+        text counts as no reason."""
+
+        reason = ctx.extra.get("reason")
+        seen = _visible_length(reason) if isinstance(reason, str) else 0
+        if seen < 20:
+            return False, f"the reason has {seen} visible characters; at least 20 are needed"
+        return True, "reason recorded"
+
     def _ev_revision_addressed(self, ctx: _Ctx) -> tuple[bool, str]:
         request = ctx.connection.execute(
             "SELECT payload, created_at FROM decisions WHERE matter_id = ? AND kind = "
@@ -2516,6 +2533,57 @@ class PilotService:
             actor_id, matter_id, expected_revision, "request_revision", handler, stamp
         )
 
+    def reopen_review(self, actor_id, matter_id, expected_revision, *, reason, stamp=None):
+        """Reopen the review of an approved matter directly. A reviewer types the reason.
+
+        From ``approved`` and from ``ready_for_delivery`` to ``review``, for the roles that
+        may request a revision, whether or not the approval still counts (ADR 0014, the
+        owner's decision of 2026-12-01). It is the way to a new approval where nothing has
+        to be revised: no comment is named, and no revision is requested, answered or
+        submitted.
+
+        It does to the final approval what ``request_revision`` does. Every final approval
+        of the matter is cancelled in the decision record, so no way back to a state in
+        which ``approve`` is open leaves an earlier approval standing
+        (``_bound_by_the_earlier_recipe`` relies on that). The assessment of the version
+        gets a review decision in the same step, so it is not left approved or exportable
+        once its approval is cancelled; it reads ``needs_review``, because no revision was
+        requested. A specialist sign-off is left as it is, as a revision request leaves it:
+        it is bound to the version and its content, which do not change here. A package
+        that was prepared stays stored and is no longer offered. One event records the
+        actor and the reason. Nothing else changes: no version, no comment, no assignment
+        and no row of the decision record is added.
+        """
+
+        def handler(ctx: _Ctx) -> None:
+            ctx.extra["reason"] = reason
+            left = ctx.matter["state"]
+            self._transition(ctx, "reopen_review")
+            text = " ".join(str(reason).split())
+            withdrawn = self._invalidate(
+                ctx, ("final_approval",), f"review reopened by {ctx.actor.actor_id}"
+            )
+            ctx.body.assessment = apply_review_decision(
+                ctx.body.assessment,
+                ReviewDecision(
+                    reviewer=f"{ctx.actor.display_name} [{ctx.actor.actor_id}, simulated role]",
+                    state="needs_review",
+                    note=f"Review reopened: {text}",
+                ),
+                decided_at=ctx.now,
+            )
+            self._save_body(ctx)
+            self._event(
+                ctx,
+                "review_reopened",
+                text,
+                {"from_state": left, "approvals_withdrawn": withdrawn},
+            )
+
+        return self._execute(
+            actor_id, matter_id, expected_revision, "reopen_review", handler, stamp
+        )
+
     def submit_revision(self, actor_id, matter_id, expected_revision, *, note, stamp=None):
         def handler(ctx: _Ctx) -> None:
             text = _require_text(note, 20, "revision note")
@@ -2831,6 +2899,7 @@ class PilotService:
         "decide_change",
         "specialist_signoff",
         "request_revision",
+        "reopen_review",
         "submit_revision",
         "resume_review",
         "approve",
@@ -2890,11 +2959,12 @@ class PilotService:
         A package is offered only while its delivery stands: while the matter is ready
         for delivery and the evidence ``accept_delivery`` needs holds (asked here, not
         restated, so the two cannot drift apart), and after the requester accepted that
-        delivery. A withdrawal, a revision request, a new version, a comment written,
-        resolved or reopened after the package was prepared, or another final approver
-        in place of the one who approved ends it. A change to a comment ends it for good
-        (``_reviewed_comment``); the earlier approver assigned again brings it back. The
-        stored manifest and its files stay where they are, for the audit trail.
+        delivery. A withdrawal, a revision request, a reopened review, a new version, a
+        comment written, resolved or reopened after the package was prepared, or another
+        final approver in place of the one who approved ends it. A change to a comment
+        ends it for good (``_reviewed_comment``); the earlier approver assigned again
+        brings it back. The stored manifest and its files stay where they are, for the
+        audit trail.
         ``(None, None)`` means that no package was ever prepared.
         """
 
@@ -2922,7 +2992,35 @@ class PilotService:
             return None, PACKAGE_NOT_THE_ACCEPTED_ONE
         if outcome == "withdrawn_without_delivery":
             return None, PACKAGE_WITHDRAWN
+        if self._left_by_reopening(ctx):
+            return None, PACKAGE_REVIEW_REOPENED
         return None, PACKAGE_CHANGED
+
+    @staticmethod
+    def _left_by_reopening(ctx: _Ctx) -> bool:
+        """Whether the matter left the delivery of its latest package by ``reopen_review``.
+
+        Asked for a matter that is not ready for delivery and not closed. Three commands
+        take a matter out of ``ready_for_delivery`` while it stays open: a revision
+        request, an amendment that makes a new version, and ``reopen_review``. The answer
+        is yes where the first of their events after the latest package was prepared is
+        the reopening. ``PACKAGE_CHANGED`` says that the matter changed after the package
+        was prepared, and a reopening changes nothing in the matter, so that sentence is
+        not said of it. Where a revision request or a new version came first, the matter
+        did change before any reopening, and the sentence stays as it was. Reads only.
+        """
+
+        after = [
+            row["event_type"]
+            for row in ctx.connection.execute(
+                "SELECT event_type FROM events WHERE matter_id = ? AND seq > (SELECT MAX(seq) "
+                "FROM events WHERE matter_id = ? AND event_type = 'delivery_package_prepared') "
+                "ORDER BY seq",
+                (ctx.matter_id, ctx.matter_id),
+            )
+        ]
+        left = {"revision_requested", "matter_amended", "review_reopened"}
+        return next((name for name in after if name in left), None) == "review_reopened"
 
     def _why_the_delivery_ended(self, ctx: _Ctx, manifest: sqlite3.Row) -> str:
         """The sentence for a matter that stays ready for delivery after its delivery ended.
@@ -3352,6 +3450,7 @@ class PilotService:
         # meaningful when that caller attempts the command.
         skipped = {
             "revision_reason_recorded",
+            "reopening_reason_recorded",
             "acceptance_recorded",
             "closure_reason_recorded",
             "duplicate_original_visible",

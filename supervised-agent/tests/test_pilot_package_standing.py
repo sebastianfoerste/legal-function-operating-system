@@ -572,10 +572,12 @@ def test_the_requester_is_not_told_to_accept_a_delivery_that_has_ended(tmp_path,
     # A reviewer's view has no requester status, as before.
     assert "requester_status" not in _view(api, OWNER, matter)
 
-    # The status says what the workflow does. Acceptance is refused, and the one transition
-    # the state leaves open to anyone else is a revision request by a reviewer in legal.
+    # The status says what the workflow does. Acceptance is refused, and the transitions
+    # the state leaves open to anyone else are for a reviewer in legal: a revision request
+    # and, since 2026-12-07, reopening the review (test_pilot_reopen_review.py).
     allowed = {item["command"]: item for item in _view(api, OWNER, matter)["allowed"]}
-    assert sorted(allowed) == ["accept_delivery", "request_revision"]
+    assert sorted(allowed) == ["accept_delivery", "reopen_review", "request_revision"]
+    assert allowed["reopen_review"]["roles"] == allowed["request_revision"]["roles"]
     assert allowed["request_revision"]["roles"] == [
         "matter_owner",
         "specialist_reviewer",
@@ -2160,7 +2162,7 @@ def _why_no_package_can_be_prepared(api: PilotApi, matter: str) -> str:
     """`prepare_delivery` is refused for the matter owner. The gate's reason, as legal reads it."""
 
     allowed = {item["command"]: item for item in _view(api, OWNER, matter)["allowed"]}
-    assert sorted(allowed) == ["prepare_delivery", "request_revision"]
+    assert sorted(allowed) == ["prepare_delivery", "reopen_review", "request_revision"]
     [evidence] = allowed["prepare_delivery"]["evidence"]
     assert (evidence["name"], evidence["ok"]) == ("export_gate_passes", False)
     status, answer = _post(api, OWNER, matter, "prepare_delivery")
@@ -2617,6 +2619,50 @@ def test_an_approval_given_before_the_change_on_a_reopened_comment_no_longer_cou
     _do(api, OWNER, matter, "prepare_delivery")
     assert _told(api, matter) == TOLD_READY
     assert _stored_review_hashes(service, matter) == [_reviewed(api, matter)] * 2
+
+
+@pytest.mark.parametrize("last_step", ["B42", "B44"], ids=["approved", "ready for delivery"])
+def test_an_approval_of_an_older_store_is_given_again_after_the_review_is_reopened(
+    tmp_path, last_step: str
+) -> None:
+    # Since 2026-12-07 a reviewer reopens the review directly (ADR 0014). Nothing has to be
+    # revised in such a matter, so no revision is requested: one command, and the approval
+    # is given again on the matter as it stands.
+    api, service = _a_room(tmp_path)
+    matter = run_until(service, "specialist-revision", last_step)
+    _as_stored_before_the_change(service, matter)
+    assert _final_approval_in_the_gate(api, matter) == f"fail: {BOUND_EARLIER}"
+    was_ready = state(service, matter) == "ready_for_delivery"
+    if was_ready:
+        assert _view(api, OWNER, matter)["package"]["reason"] == NOT_APPROVED_NOW
+    _do(
+        api,
+        APPROVER_GC,
+        matter,
+        "reopen_review",
+        reason="The approval has to be given again on the matter as it stands.",
+    )
+    assert state(service, matter) == "review"
+    assert _told(api, matter) == TOLD_IN_REVIEW
+    # The package line names the reopening, which says nothing of a change to the matter.
+    assert _view(api, OWNER, matter)["package"] == {
+        "may_open": False,
+        "reason": (
+            "The package prepared earlier is no longer approved: the review was reopened "
+            "after it was prepared."
+            if was_ready
+            else None
+        ),
+    }
+    _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
+    assert _told(api, matter) == TOLD_APPROVED
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _told(api, matter) == TOLD_READY
+    # The new approval and the new package are bound to the reviewed state as it is
+    # computed now. The package of the older store keeps the hash it was stored with.
+    bound = _stored_review_hashes(service, matter)
+    assert (bound[0], bound[-1]) == (_reviewed(api, matter),) * 2
+    assert len(bound) == (3 if was_ready else 2)
 
 
 def test_a_package_prepared_before_the_change_on_a_reopened_comment_is_no_longer_offered(
@@ -3163,10 +3209,10 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
     assert (stage, label, TOLD_READY[1]) == ("in_review", "In review", "Ready for you")
     for sentence in (
         # What ends a delivery, and what does not.
-        "A withdrawal, a revision request, an amendment or restore that makes a new version, "
-        "a comment written, resolved or reopened after the package was prepared (any change "
-        "to the state of a comment), and the assignment of another final approver in place of "
-        "the one who approved each end it.",
+        "A withdrawal, a revision request, a reopened review, an amendment or restore that "
+        "makes a new version, a comment written, resolved or reopened after the package was "
+        "prepared (any change to the state of a comment), and the assignment of another final "
+        "approver in place of the one who approved each end it.",
         "An answer to a comment changes no comment's state and ends nothing.",
         # The stage, the explanation and the next step.
         "The requester's status goes by the same answer.",
@@ -3184,8 +3230,10 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
         "before the package was prepared, and a matter that is held because the store lost "
         "one of its comments while its reviewed state is still the one the package was "
         "prepared on (section 9 has a row on each).",
-        "The state itself does not change, and from there a reviewer requests a revision, "
-        "because `approve` and `prepare_delivery` are not open from that state.",
+        # Since 2026-12-07 the review is reopened directly (test_pilot_reopen_review.py).
+        "The state itself does not change, and from there a reviewer reopens the review with "
+        "`reopen_review`, or requests a revision where something has to be revised, because "
+        "`approve` and `prepare_delivery` are not open from that state.",
         # The matter list and the delivery list.
         "A reviewer's matter list still shows the pilot state, `ready for delivery`.",
         "The requester's matter list shows the label of their status instead, here "
@@ -3221,7 +3269,8 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
         "matter is still open, complete the review, obtain a new final approval and run "
         "`prepare_delivery` again. While the matter is still `ready_for_delivery`, its "
         f'requester reads "{label}", in the status and in their matter list; a reviewer starts '
-        "with `request_revision`. After the new final approval the requester reads "
+        "with `reopen_review`, or with `request_revision` where something has to be revised. "
+        "After the new final approval the requester reads "
         f'"{TOLD_APPROVED[1]}", if a package can be prepared from it (the row above), and '
         f'"{TOLD_READY[1]}" once the new package is prepared. A withdrawn matter stays closed. |'
     )
@@ -3285,10 +3334,13 @@ def test_the_runbook_says_what_a_requester_is_shown_while_an_approval_gives_no_p
         "resolved or reopened after the approval cannot be taken back: since 2026-11-30 "
         "putting it back into the state it had at the approval does not bring the approval "
         "back. A new approver cannot approve from `approved` either. In both cases a reviewer "
-        "runs `request_revision` on an open comment, the matter owner answers it and runs "
-        "`submit_revision`, and after `resume_review` and a new final approval "
-        "`prepare_delivery` passes. Where no comment is open, a reviewer reopens one or writes "
-        "one first. Since 2026-11-30 `approve` refuses a matter under a pilot scope hold or "
+        "runs `reopen_review` with a reason, and after a new final approval `prepare_delivery` "
+        "passes. No comment has to be open for it. Where something has to be revised, a "
+        "reviewer runs `request_revision` on an open comment instead, the matter owner answers "
+        "it and runs `submit_revision`, and `resume_review` and the final approval follow. "
+        "Until 2026-12-07 the revision request was the only way, and a reviewer reopened or "
+        "wrote a comment first where none was open. "
+        "Since 2026-11-30 `approve` refuses a matter under a pilot scope hold or "
         "with an unchecked listed matter document (the row above). A store written before "
         "that day can hold a matter that was approved all the same: `no_unresolved_blockers` "
         "then names the hold, or `assessment_approved` fails although the matter is approved. "
@@ -3308,9 +3360,10 @@ def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
     _, label, _, action, _ = TOLD_ENDED
     for sentence in (
         # What ends a delivery, and the three answers of `package`.
-        "A withdrawal, a revision request, a new version, a comment written, resolved or "
-        "reopened after the package was prepared (any change to the state of a comment) or "
-        "another final approver assigned in place of the one who approved ends the delivery.",
+        "A withdrawal, a revision request, a reopened review, a new version, a comment "
+        "written, resolved or reopened after the package was prepared (any change to the state "
+        "of a comment) or another final approver assigned in place of the one who approved "
+        "ends the delivery.",
         "The route then answers 403 `permission_denied` with a sentence that says why, and the "
         "stored manifest and its files are kept.",
         # Where nothing has to have changed in the matter, the sentence names no cause.
@@ -3401,8 +3454,7 @@ APPROVAL_OF_AN_OLDER_STORE = (
     "matter changed after it was prepared, and where one was reopened after the approval, "
     f'"Export eligibility" says that the approval "{PREDATES_A_CHANGE}", as for every other '
     "matter.",
-    "The approval has to be given again: a reviewer runs `request_revision` on an open "
-    "comment, the matter owner answers it and runs `submit_revision`, and `resume_review`, a "
+    "The approval has to be given again: a reviewer runs `reopen_review` with a reason, and a "
     "new final approval and `prepare_delivery` follow.",
     "A package that was accepted stays open, and a matter in which no comment was ever "
     "reopened is not affected.",

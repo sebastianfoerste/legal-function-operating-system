@@ -136,10 +136,12 @@ question to the requester still replaces that next step, as it does in every sta
 every other state shows the stage Decision 5 lists, except `approved` in the one case the
 note of 2026-11-24 below adds.
 
-- **Why `in_review`.** The state machine has two transitions from `ready_for_delivery`.
+- **Why `in_review`.** The state machine has three transitions from `ready_for_delivery`
+  (corrected on 2026-12-07; ADR 0014 says what stood here).
   `accept_delivery` is the requester's, and its evidence `delivery_manifest_current`
-  fails. The other is `request_revision`, for the matter owner, a specialist reviewer or
-  the final approver, and it leads to `revision_requested`, which is `in_review` already.
+  fails. The other two are `request_revision` and, since 2026-12-07, `reopen_review`, for
+  the matter owner, a specialist reviewer or the final approver. They lead to
+  `revision_requested` and to `review`, which are `in_review` already.
   `approve` and `prepare_delivery` are not open from `ready_for_delivery`. As in every
   open state, the requester or the matter owner can withdraw the matter or amend it, and
   a substantive amendment makes a new version that is reviewed again. A package can be
@@ -158,7 +160,8 @@ note of 2026-11-24 below adds.
   no way back (corrected on 2026-11-30; the note of that day on an approval that ended
   says what stood here). A comment written, resolved or reopened after the package was
   prepared cannot be taken back, so after one a package is offered only after a revision
-  request or a new version, a review and a new approval.
+  request, a reopened review or a new version, a review and a new approval (corrected on
+  2026-12-07; ADR 0014 says what stood here).
 - **The matter list says the same.** The list in the room showed every reader the pilot
   state, so a requester read `ready for delivery` in the list beside "Status: In review".
   For a requester, each entry of `GET /pilot/api/matters` now also carries

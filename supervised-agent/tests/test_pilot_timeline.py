@@ -131,6 +131,9 @@ def test_every_event_type_the_service_writes_is_classified_on_purpose() -> None:
         "snooze_answered": "command",
         "snooze_ended": "command",
     }
+    # Reopening a review is a command as well. It cancels the final approval, which the
+    # decision record keeps on the approval's own row, and adds no row of its own.
+    assert EVENT_CLASSES["review_reopened"] == EVENT_CLASSES["review_resumed"] == "command"
     assert set(EVENT_CLASSES.values()) == {key for key, _, _ in LEGEND}
     assert event_class("not_a_known_type") == "command"  # a tampered type still renders
 

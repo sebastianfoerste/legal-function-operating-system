@@ -877,8 +877,10 @@ def test_the_evidence_is_the_rule_the_review_decision_applies(tmp_path, listed) 
 
 # -- the transition table --------------------------------------------------------------
 
-# Every transition and the evidence it names. Only `approve` changed on 2026-11-30, and
-# none changed on 2026-12-07: the triage hold is one more exclusion under `pilot_scope_met`.
+# Every transition and the evidence it names. Only `approve` changed on 2026-11-30. The
+# triage hold of 2026-12-07 changed none: it is one more exclusion under `pilot_scope_met`.
+# `reopen_review` was added on the same day, from the two approved states
+# (test_pilot_reopen_review.py).
 TABLE = {
     ("intake", "submit_intake"): ("intake_complete",),
     ("triage", "complete_triage"): (
@@ -895,8 +897,10 @@ TABLE = {
     ("revision_requested", "submit_revision"): ("revision_addressed",),
     ("revised", "resume_review"): ("assessment_current",),
     ("approved", "request_revision"): ("revision_reason_recorded",),
+    ("approved", "reopen_review"): ("reopening_reason_recorded",),
     ("approved", "prepare_delivery"): ("export_gate_passes",),
     ("ready_for_delivery", "request_revision"): ("revision_reason_recorded",),
+    ("ready_for_delivery", "reopen_review"): ("reopening_reason_recorded",),
     ("ready_for_delivery", "accept_delivery"): ("delivery_manifest_current", "acceptance_recorded"),
 }
 
