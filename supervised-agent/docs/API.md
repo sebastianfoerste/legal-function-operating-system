@@ -351,6 +351,18 @@ before the command is sent. A store written before that day can hold a matter th
 approved in such a case. It stays `approved`, with the stage `in_review` for its
 requester, until it is amended, sent back with `request_revision` or withdrawn.
 
+`complete_triage` answers 409 `transition_blocked` for a matter that lists a matter
+document (`documents` in the `matter` of the intake). Since 2026-12-07 a listed matter
+document is a charter exclusion of the pilot, which is given no folder to check such a
+document in. A reviewer's view carries the exclusion in `version.scope_exclusions`, and
+`pilot_scope_met` fails with it as its `detail`: "a listed matter document is outside the
+pilot, which does not check listed documents". `decline` and `withdraw` close such a
+matter, and `amend_matter` with `{"matter_fields": {"documents": []}}` makes a version
+that lists none. A matter amended after triage to list a document moves to `revised`, and
+`approve` then fails both `pilot_scope_met` and `listed_documents_checked`. A version
+built before that day keeps the exclusions it was built with, so `approve` refuses it
+with `listed_documents_checked` alone. The owner decided the change on 2026-12-01.
+
 `package` is the answer to whether a package may be opened. The lists of manifests in the
 matter view do not say it. In a requester's view, `delivery` holds the manifest of the
 package that may be opened now and nothing else: one manifest while `package.may_open` is

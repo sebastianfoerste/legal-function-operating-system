@@ -28,7 +28,8 @@ EVIDENCE: dict[str, str] = {
     "intake_complete": "Every required fact, the instructions and a readable source document are present.",
     "assessment_current": "The assessment was made over the current matter version.",
     "sources_usable": "Every source reference passes the source boundary without a blocker or warning.",
-    "pilot_scope_met": "The parent routing decision places the matter inside the pilot charter.",
+    "pilot_scope_met": "The parent routing decision places the matter inside the pilot charter, "
+    "and the intake lists no matter document.",
     "listed_documents_checked": "Every matter document the intake lists was checked against its recorded hash.",
     "decision_authority_agreed": "The recorded decision authority covers the approval tier the parent approval matrix requires.",
     "reviewers_available": "An onboarded, available matter owner, final approver and every required specialist are assigned, with duties separated.",
@@ -60,6 +61,9 @@ _REVIEWERS: tuple[Role, ...] = ("matter_owner", "specialist_reviewer", "final_ap
 
 TRANSITIONS: tuple[Transition, ...] = (
     Transition("intake", "triage", "submit_intake", ("business_requester",), ("intake_complete",)),
+    # The pilot scope hold. Since 2026-12-07 a listed matter document is one of the charter
+    # exclusions it asks, so a matter that lists one does not leave triage (the owner's
+    # decision of 2026-12-01; ADR 0010, note of 2026-12-07).
     Transition(
         "triage",
         "assignment",

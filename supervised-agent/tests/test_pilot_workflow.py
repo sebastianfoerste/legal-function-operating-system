@@ -1031,6 +1031,11 @@ def test_no_actor_and_no_command_moves_the_blocked_matter(tmp_path) -> None:
         "pilot_scope_met",
         "decision_authority_agreed",
     }
+    # One charter exclusion holds it. The script lists no matter document, so the exclusion
+    # of 2026-12-07 for a listed document is not counted here.
+    assert view["version"]["scope_exclusions"] == [
+        "a request for uncapped liability is outside the pilot"
+    ]
     assert "confidential" in json.dumps(
         view["allowed"]
     ) and "internal-pricing-memo" not in json.dumps(view["allowed"])

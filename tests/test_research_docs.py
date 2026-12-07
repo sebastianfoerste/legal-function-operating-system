@@ -942,7 +942,7 @@ SCOPE_AT_APPROVAL_NOTE = (
     "requester.",
     "The other way out is a withdrawal.",
     "**Nothing else in the state machine changes.** No state and no transition is added, and "
-    "`complete_triage` asks what it asked.",
+    "`complete_triage` asked what it asked until 2026-12-07 (the note of that day).",
     "Change decisions, specialist sign-offs, comments, `request_revision` and `resume_review` "
     "stay open on such a matter.",
     "**The shared contract is unchanged.** A matter under a scope hold is reported `blocked` "
@@ -970,6 +970,125 @@ SCOPE_AT_APPROVAL_NOTE = (
     "inside the scope, and the transition table.",
     "The matter of an older store is in "
     "`supervised-agent/tests/test_pilot_package_standing.py`.",
+)
+# The note of 2026-12-07 in ADR 0010: triage holds a matter that lists a matter document
+# (the owner's decision of 2026-12-01). The note in full, in its order.
+LISTED_DOCUMENT_EXCLUSION = (
+    "a listed matter document is outside the pilot, which does not check listed documents"
+)
+THE_TRIAGE_SENTENCE_AS_IT_WAS = (
+    "No state and no transition is added, and `complete_triage` asks what it asked."
+)
+TRIAGE_HOLD_NOTE = (
+    "Note (2026-12-07): triage holds a matter that lists a matter document.",
+    "The owner decided it on 2026-12-01.",
+    "A request can list matter documents by their hash.",
+    "The pilot is given no folder to check them in, so the record of each reads "
+    "`not_checked`, and since 2026-11-30 `approve` refuses such a matter "
+    "(`listed_documents_checked`, the note of that day).",
+    "The matter still passed triage and assignment and went through the whole review before "
+    "it was refused.",
+    "**The rule.** A listed matter document is one more exclusion of the pilot's scope, "
+    "beside a contract value above EUR 1m, a request for uncapped liability, a transfer of "
+    "personal data outside the EEA and a referral out by the parent rules.",
+    f'It is worded "{LISTED_DOCUMENT_EXCLUSION}".',
+    "`pilot_scope_exclusions` in `supervised-agent/src/pilot/parent_bridge.py` asks it of the "
+    "intake, in the one place that words the others.",
+    "**At triage.** `complete_triage` refuses a matter that lists a document, with "
+    "`pilot_scope_met` as the failing evidence and the exclusion as its detail (409 "
+    "`transition_blocked`).",
+    "The matter owner can decline the matter with a reason, the requester can withdraw it, "
+    "and an amendment that removes the listed document lifts the hold: the new version lists "
+    "no document and passes triage where nothing else holds it.",
+    "**After triage.** A matter amended after triage to list a document is held as the other "
+    "exclusions hold one.",
+    "It moves to `revised`, the export gate holds a package on the exclusion, and `approve` "
+    "is refused.",
+    "`approve` keeps `listed_documents_checked` as it is, so for such a matter both pieces of "
+    "evidence fail.",
+    "**The shared contract** reports a matter that lists a document as `blocked`, as it "
+    "reports every matter under a scope hold (Decision 9).",
+    "Until 2026-12-07 a listed document alone did not make a matter `blocked`.",
+    "No schema changes and no value is added.",
+    '**The requester** reads the stage of the state, as for the other exclusions: "Received '
+    'by legal" in triage, and "In review" once an amendment after triage lists a document.',
+    "No cause is shown to them.",
+    "**A version built before 2026-12-07** keeps the exclusions it was built with.",
+    "A store written before that day can hold a matter that lists a document and passed "
+    "triage.",
+    "It goes on as it did, and `approve` refuses it with `listed_documents_checked` alone.",
+    "Its next version is built with the exclusion.",
+    "**The scripts.** None of the three scenario scripts lists a matter document, so their "
+    "steps and the dated rehearsal of 2026-10-06 are unchanged.",
+    f'**Corrected in place.** The note of 2026-11-30 said: "{THE_TRIAGE_SENTENCE_AS_IT_WAS}"',
+    "It now says that `complete_triage` asked what it asked until 2026-12-07.",
+    "The changelog entry of that change said the same in the words \"`complete_triage` asks "
+    'what it asked" and is corrected in the same way.',
+    "The evidence `pilot_scope_met` was described as \"The parent routing decision places the "
+    'matter inside the pilot charter."',
+    'Its description now ends ", and the intake lists no matter document."',
+    "**Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds a matter opened "
+    "with a listed document and one amended to list it, in triage and after it, the refusal "
+    "of `complete_triage` and of `approve` with the exclusion named, the decline, the "
+    "withdrawal, the amendment that lifts the hold, the requester's status in each state, a "
+    "version built before that day, and the scripts.",
+)
+# The changelog entry of that change, in full.
+TRIAGE_HOLD_ENTRY = (
+    "- Pilot: triage holds a matter that lists a matter document. The owner decided it on "
+    "2026-12-01 and it was built on 2026-12-07. "
+    "A request can list matter documents by their hash (`documents` in the `matter` of the "
+    "intake). "
+    "The pilot is given no folder to check them in, so the record of each reads "
+    '`not_checked`, and since the entry "Pilot: a final approval is refused where no delivery '
+    'package could follow it" `approve` refuses such a matter with '
+    "`listed_documents_checked`. "
+    "The matter still passed triage and assignment and went through the whole review before "
+    "it was refused. "
+    "A listed matter document is now one more exclusion of the pilot's scope, beside a "
+    "contract value above EUR 1m, a request for uncapped liability, a transfer of personal "
+    "data outside the EEA and a referral out by the parent rules: `pilot_scope_exclusions` in "
+    f'`supervised-agent/src/pilot/parent_bridge.py` adds "{LISTED_DOCUMENT_EXCLUSION}" for an '
+    "intake that lists one. "
+    "`complete_triage` therefore refuses the matter (409 `transition_blocked`) with "
+    "`pilot_scope_met` as the failing evidence and the exclusion as its detail, and the "
+    "matter owner reads it in the room before the command. "
+    "The matter owner can decline the matter with a reason, the requester can withdraw it, "
+    "and an amendment that removes the listed document lifts the hold. "
+    "A matter amended after triage to list a document moves to `revised` and is held as the "
+    "other exclusions hold one: the export gate holds a package on the exclusion, and "
+    "`approve`, which keeps `listed_documents_checked` as it is, fails both pieces of "
+    "evidence. "
+    "The shared contract reports such a matter as `blocked`, as it reports every matter "
+    "under a scope hold; until this change a listed document alone left it `pending_review`. "
+    "No schema changes and no value is added. "
+    'The requester reads the stage of the state, "Received by legal" in triage and "In '
+    'review" after an amendment that follows triage, and no cause. '
+    "A version built before this change keeps the exclusions it was built with: a store "
+    "written before it can hold a matter that lists a document and passed triage, which goes "
+    "on as it did and whose approval is refused with `listed_documents_checked` alone, and "
+    "its next version is built with the exclusion. "
+    "None of the three scenario scripts lists a matter document, so a fresh rehearsal passes "
+    "the same 27 checks with the same steps as the dated rehearsal of 2026-10-06, and no "
+    "committed file changes. "
+    'The description of `pilot_scope_met` now ends ", and the intake lists no matter '
+    'document." '
+    'The entry "Pilot: a final approval is refused where no delivery package could follow it" '
+    "said that `complete_triage` asks what it asked; it now says that it did so until "
+    "2026-12-07. "
+    "A note of 2026-12-07 in [ADR 0010](docs/adr/0010-triage-verbs.md), which owns the scope "
+    "hold, records the rule and names the sentence of its note of 2026-11-30 that was "
+    "corrected in place. "
+    "The pilot charter (the table of eligible matters and the list of exclusions), the "
+    "runbook (the evidence table and two paragraphs in section 4, and two rows of section 9), "
+    "`supervised-agent/docs/API.md` and the capability record say the same. "
+    "Tests: `supervised-agent/tests/test_pilot_approval_scope.py` holds the matter opened "
+    "with a listed document and the one amended to list it, in triage and after it, the "
+    "refusals with the exclusion named, the decline, the withdrawal, the amendment that lifts "
+    "the hold, the requester's status in each state, a version built before the change and "
+    "the scripts; `supervised-agent/tests/test_pilot_package_standing.py` builds the matter "
+    "of an older store as it was built then; the ADR note and this entry are held in "
+    "`tests/test_research_docs.py`."
 )
 # ADR 0013, which records what a final approval is bound to and the owner's decision 5 of
 # 2026-11-25. The tuples below hold the record in full, part by part and in its order.
@@ -1889,18 +2008,68 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
 
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
-        # decision and its confirmation and before the alternatives, as the only dated note.
+        # decision and its confirmation, as the first dated note. The note of 2026-12-07
+        # follows it and stands before the alternatives.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"])
+        self.assertEqual(
+            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30", "2026-12-07"]
+        )
         before, after = text.split("\nNote (2026-11-30):", 1)
         self.assertIn("\nConfirmed: 2026-11-20,", before)
-        note, rest = after.split("\n## ", 1)
+        notes, rest = after.split("\n## ", 1)
         self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        note = notes.split("\nNote (2026-12-07):", 1)[0]
         self.assert_in_order(_flat("Note (2026-11-30):" + note), SCOPE_AT_APPROVAL_NOTE)
         # In full: what a matter inside the scope keeps is held with the rest.
         self.assertEqual(_prose("Note (2026-11-30):" + note), " ".join(SCOPE_AT_APPROVAL_NOTE))
         # The decision itself is as it was: the note adds no state and no triage verb.
         self.assertNotIn("listed_documents_checked", before)
+
+    def test_the_triage_record_says_that_triage_holds_a_listed_document(self) -> None:
+        # The note of 2026-12-07 records the owner's decision of 2026-12-01. It is the last
+        # dated note of the record and is held in full.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        earlier, after = text.split("\nNote (2026-12-07):", 1)
+        note, rest = after.split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assert_in_order(_flat("Note (2026-12-07):" + note), TRIAGE_HOLD_NOTE)
+        self.assertEqual(_prose("Note (2026-12-07):" + note), " ".join(TRIAGE_HOLD_NOTE))
+        # The sentence of the earlier note that the change made untrue is quoted in this
+        # note once, as what stood there, and the earlier note no longer says it. The note
+        # of 2026-11-30 says in its place since when it is no longer so.
+        self.assertEqual(_flat(note).count(THE_TRIAGE_SENTENCE_AS_IT_WAS), 1)
+        self.assertNotIn(THE_TRIAGE_SENTENCE_AS_IT_WAS, _flat(earlier))
+        self.assertEqual(
+            _flat(earlier).count(
+                "`complete_triage` asked what it asked until 2026-12-07 (the note of that day)."
+            ),
+            1,
+        )
+        # The exclusion is worded in the record as the code words it.
+        bridge = (ROOT / "supervised-agent" / "src" / "pilot" / "parent_bridge.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(f'"{LISTED_DOCUMENT_EXCLUSION}"', bridge)
+        # The decision itself is as it was: no state and no triage verb is added by it.
+        self.assertNotIn("a listed matter document", _flat(text.split("\nNote (2026-11-30):")[0]))
+
+    def test_the_changelog_says_that_triage_holds_a_listed_document(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        entries = changed.strip().splitlines()
+        self.assertEqual(entries.count(TRIAGE_HOLD_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry of the
+        # change it builds on, which it names and which names it.
+        [earlier] = [
+            line
+            for line in entries
+            if line.startswith(
+                "- Pilot: a final approval is refused where no delivery package could follow it. "
+            )
+        ]
+        self.assertLess(entries.index(TRIAGE_HOLD_ENTRY), entries.index(earlier))
+        self.assertNotIn("`complete_triage` asks what it asked,", earlier)
 
     def test_the_changelog_says_that_approve_refuses_where_no_package_could_follow(self) -> None:
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -1936,8 +2105,10 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
             "the excluded input or the listed document, which the matter owner or the "
             "requester may run, or the matter is withdrawn.",
             "Nothing else in the state machine changes: no state and no transition is added, "
-            "`complete_triage` asks what it asked, and change decisions, specialist sign-offs, "
-            "comments, `request_revision` and `resume_review` stay open on such a matter.",
+            "`complete_triage` asked what it asked until 2026-12-07 (the entry \"Pilot: triage "
+            'holds a matter that lists a matter document"), and change decisions, specialist '
+            "sign-offs, comments, `request_revision` and `resume_review` stay open on such a "
+            "matter.",
             "The shared contract still reports a matter under a scope hold as `blocked`, and "
             "no schema changes.",
             "A matter inside the scope with no listed document is approved exactly as before:",

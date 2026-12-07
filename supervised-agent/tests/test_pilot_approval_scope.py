@@ -10,11 +10,21 @@ an amendment that removes the excluded input or the listed document, and a withd
 Nothing else in the state machine changes, and a matter inside the scope is approved as
 before. A store that already holds a matter approved in such a case keeps it;
 ``test_pilot_package_standing.py`` holds what its requester reads and how it moves on.
-Everything here is synthetic.
+
+Since 2026-12-07 a listed matter document is itself a charter exclusion (the owner's
+decision of 2026-12-01). Until then a matter that listed one passed triage and assignment
+and went through the whole review before its approval was refused. Now ``complete_triage``
+refuses it with ``pilot_scope_met``, the matter owner can decline it, the requester can
+withdraw it, and an amendment that removes the listed document lifts the hold. A matter
+amended after triage to list one is held as the other exclusions hold it, and ``approve``
+then fails both pieces of evidence. A version built before that day keeps the exclusions
+it was built with. Everything here is synthetic.
 """
 
 from __future__ import annotations
 
+import base64
+import copy
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,9 +33,12 @@ from typing import Any
 import pytest
 
 from src.legal_ops import unverified_documents
-from src.pilot import requester_status, state_machine
+from src.pilot import parent_bridge, requester_status, state_machine
 from src.pilot.api import PilotApi
+from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.metrics import control_contract
+from src.pilot.models import PilotIntake
+from src.pilot.parent_bridge import LISTED_DOCUMENT_EXCLUSION, pilot_scope_exclusions, route
 from src.pilot.service import PilotService
 from src.pilot.state_machine import EVIDENCE, TRANSITIONS, describe_transitions, find_transition
 from src.pilot.store import PilotStore
@@ -39,9 +52,11 @@ from tests.pilot_support import (
     approving_as_until_2026_11_30,
     change_id,
     event_types,
+    listing_as_until_2026_12_07,
     make_service,
     revision,
     run_until,
+    scenario,
     state,
 )
 
@@ -68,6 +83,15 @@ ORDER_FORM = {
     "sha256": "a" * 64,
     "source_ref": "synthetic:order-form",
 }
+# The charter exclusion of a matter that lists a matter document, as it is worded.
+LISTED = "a listed matter document is outside the pilot, which does not check listed documents"
+# What `complete_triage` asks, in the order the room lists it.
+TRIAGE_EVIDENCE = (
+    "assessment_current",
+    "sources_usable",
+    "pilot_scope_met",
+    "decision_authority_agreed",
+)
 UNCHECKED = (
     "order_form (not_checked): a final approval would allow no delivery package over a listed "
     "matter document that was not verified against its recorded hash; amend the matter so that "
@@ -184,18 +208,29 @@ def _in_review_after(tmp_path: Path, amendment: dict[str, Any]) -> tuple[PilotAp
     return api, matter
 
 
-def _refused_for(api: PilotApi, matter: str, name: str, detail: str) -> None:
-    """`approve` answers 409 with this one failing piece of evidence, and nothing changes."""
+def _refused_for(
+    api: PilotApi, matter: str, name: str, detail: str, also: dict[str, str] | None = None
+) -> None:
+    """`approve` answers 409 with this failing piece of evidence, and nothing changes.
 
+    ``also`` names every other piece that fails with it, in the order `approve` asks them.
+    """
+
+    details = {name: detail, **(also or {})}
     before = _everything_but_the_refusals(api.service, matter)
     status, answer = _post(api, APPROVER_GC, matter, "approve", note=APPROVAL)
     assert (status, answer["error"]) == (409, "transition_blocked"), answer
-    assert answer["message"] == f"approve refused; missing evidence: {name}: {detail}"
+    assert answer["message"] == "approve refused; missing evidence: " + "; ".join(
+        f"{asked}: {details[asked]}" for asked in APPROVE_EVIDENCE if asked in details
+    )
     assert [(e["name"], e["ok"]) for e in answer["evidence"]] == [
-        (asked, asked != name) for asked in APPROVE_EVIDENCE
+        (asked, asked not in details) for asked in APPROVE_EVIDENCE
     ]
-    [failing] = [e for e in answer["evidence"] if not e["ok"]]
-    assert failing == {"name": name, "ok": False, "detail": detail, "requirement": EVIDENCE[name]}
+    assert [e for e in answer["evidence"] if not e["ok"]] == [
+        {"name": asked, "ok": False, "detail": details[asked], "requirement": EVIDENCE[asked]}
+        for asked in APPROVE_EVIDENCE
+        if asked in details
+    ]
     # The matter is as it was: in review, no approval recorded, the assessment not approved.
     # The refusal itself is on the matter's chain, as every refused command is.
     assert _everything_but_the_refusals(api.service, matter) == before
@@ -210,7 +245,7 @@ def _refused_for(api: PilotApi, matter: str, name: str, detail: str) -> None:
     assert _approve_in_the_room(api, APPROVER_GC, matter) == answer["evidence"]
     # Whoever is not the final approver reads all of it but the check of the approver.
     assert [(e["name"], e["ok"]) for e in _approve_in_the_room(api, OWNER, matter)] == [
-        (asked, asked != name) for asked in APPROVE_EVIDENCE[:-1]
+        (asked, asked not in details) for asked in APPROVE_EVIDENCE[:-1]
     ]
 
 
@@ -385,18 +420,229 @@ def test_a_matter_inside_the_scope_is_approved_exactly_as_before(tmp_path) -> No
     assert matter == "PM-ROUTINE-001"
 
 
-# -- a listed matter document that was not checked -------------------------------------
+# -- a listed matter document -----------------------------------------------------------
 
 
-def test_a_matter_with_an_unchecked_listed_document_is_not_approved(tmp_path) -> None:
+def _opened_with(tmp_path: Path, documents: list[dict[str, str]]) -> tuple[PilotApi, str]:
+    """The first scripted matter, opened over the API with these listed documents, in triage."""
+
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    script = scenario("routine")
+    intake = copy.deepcopy(script["intake"])
+    intake["matter"]["documents"] = documents
+    status, answer, _ = api.handle(
+        "POST",
+        "/pilot/api/matters",
+        {"X-Pilot-Actor": REQUESTER},
+        {
+            "intake": intake,
+            "matter_id": "PM-LISTED-001",
+            "document_name": script["document_name"],
+            "document_base64": base64.b64encode(
+                build_synthetic_msa(script["document_variant"])
+            ).decode("ascii"),
+        },
+    )
+    assert status == 201, answer
+    matter = str(answer["matter"]["matter_id"])
+    _do(api, REQUESTER, matter, "submit_intake")
+    assert state(service, matter) == "triage"
+    return api, matter
+
+
+def _held_in_triage(api: PilotApi, matter: str) -> None:
+    """`complete_triage` answers 409 with the exclusion as its one failing piece of evidence."""
+
+    before = _everything_but_the_refusals(api.service, matter)
+    status, answer = _post(api, OWNER, matter, "complete_triage")
+    assert (status, answer["error"]) == (409, "transition_blocked"), answer
+    assert answer["message"] == (
+        f"complete_triage refused; missing evidence: pilot_scope_met: {LISTED}"
+    )
+    assert [(e["name"], e["ok"]) for e in answer["evidence"]] == [
+        (asked, asked != "pilot_scope_met") for asked in TRIAGE_EVIDENCE
+    ]
+    [failing] = [e for e in answer["evidence"] if not e["ok"]]
+    assert failing == {
+        "name": "pilot_scope_met",
+        "ok": False,
+        "detail": LISTED,
+        "requirement": EVIDENCE["pilot_scope_met"],
+    }
+    # The matter is as it was: in triage, claimed by nobody, with the refusal on its chain.
+    assert _everything_but_the_refusals(api.service, matter) == before
+    assert state(api.service, matter) == "triage"
+    assert event_types(api.service, matter)[-1] == "command_refused"
+    owner = _view(api, OWNER, matter)
+    assert "matter_owner" not in owner["assignments"]
+    assert owner["version"]["scope_exclusions"] == [LISTED]
+    # The room says the same before the owner tries, and offers the two triage verbs
+    # that close the matter beside it.
+    allowed = {item["command"]: item for item in owner["allowed"]}
+    assert sorted(allowed) == ["complete_triage", "decline", "mark_duplicate"]
+    assert allowed["complete_triage"]["evidence"] == answer["evidence"]
+    # The record of the document says why: the pilot was given no folder to check it in.
+    records = owner["assessment"]["document_verifications"]
+    assert [(r["document_id"], r["status"]) for r in records] == [("order_form", "not_checked")]
+    # The shared contract reports it as it reports every matter a charter exclusion holds.
+    contract = control_contract(owner, api.service.history(OWNER, matter)["events"])
+    assert contract["review_state"] == "blocked"
+    assert contract["approval_gate"]["export_allowed"] is False
+    # The requester reads the ordinary status of a matter legal received, and no cause.
+    assert _told(api, matter) == (
+        "Received by legal",
+        "Legal has the request and is assigning a reviewer.",
+    )
+
+
+def test_triage_holds_a_matter_that_was_opened_with_a_listed_document(tmp_path) -> None:
+    api, matter = _opened_with(tmp_path, [ORDER_FORM])
+    _held_in_triage(api, matter)
+    # No later step is open either: nobody is on the matter but its requester.
+    for actor, command, args in (
+        (OWNER, "start_review", {}),
+        (OWNER, "assign", {"role": "final_approver", "assignee_id": APPROVER_LEAD}),
+        (APPROVER_LEAD, "approve", {"note": APPROVAL}),
+    ):
+        status, answer = _post(api, actor, matter, command, **args)
+        assert (status, answer["error"]) == (403, "permission_denied"), (command, answer)
+    assert state(api.service, matter) == "triage"
+
+
+def test_the_same_matter_without_a_listed_document_passes_triage(tmp_path) -> None:
+    # The hold is the listed document and nothing else of that intake.
+    api, matter = _opened_with(tmp_path, [])
+    owner = _view(api, OWNER, matter)
+    assert owner["version"]["scope_exclusions"] == []
+    [triage] = [a for a in owner["allowed"] if a["command"] == "complete_triage"]
+    assert [(e["name"], e["ok"]) for e in triage["evidence"]] == [
+        (asked, True) for asked in TRIAGE_EVIDENCE
+    ]
+    _do(api, OWNER, matter, "complete_triage")
+    assert state(api.service, matter) == "assignment"
+
+
+def test_the_matter_owner_declines_a_matter_held_for_a_listed_document(tmp_path) -> None:
+    api, matter = _opened_with(tmp_path, [ORDER_FORM])
+    _held_in_triage(api, matter)
+    reason = "The pilot does not check listed documents; send the draft alone."
+    view = _do(api, OWNER, matter, "decline", reason=reason)
+    assert (view["matter"]["state"], view["matter"]["closed_outcome"]) == (
+        "declined",
+        "declined_by_legal",
+    )
+    told = _view(api, REQUESTER, matter)["requester_status"]
+    assert (told["label"], told["explanation"]) == (
+        "Closed: declined by legal",
+        "Legal declined this request. The reason is below.",
+    )
+    assert told["closure"] == {"reason": reason, "original_matter_id": None}
+    # A declined matter is reported rejected, also where an exclusion held it (ADR 0010).
+    contract = control_contract(view, api.service.history(OWNER, matter)["events"])
+    assert contract["review_state"] == "rejected"
+
+
+def test_the_requester_withdraws_a_matter_held_for_a_listed_document(tmp_path) -> None:
+    api, matter = _opened_with(tmp_path, [ORDER_FORM])
+    _held_in_triage(api, matter)
+    _do(api, REQUESTER, matter, "withdraw", note="The order form has to stay in the file.")
+    assert state(api.service, matter) == "closed"
+    assert _told(api, matter) == (
+        "Closed: withdrawn without delivery",
+        "This request is closed.",
+    )
+
+
+def test_an_amendment_that_removes_the_listed_document_lifts_the_hold(tmp_path) -> None:
+    api, matter = _opened_with(tmp_path, [ORDER_FORM])
+    service = api.service
+    _held_in_triage(api, matter)
+    _do(
+        api,
+        REQUESTER,
+        matter,
+        "amend_matter",
+        reason="The order form is not part of this review.",
+        matter_fields={"documents": []},
+    )
+    # The amendment makes version 2 and leaves the matter in triage, where it now passes.
+    owner = _view(api, OWNER, matter)
+    assert (owner["matter"]["state"], owner["matter"]["current_version"]) == ("triage", 2)
+    assert owner["version"]["scope_exclusions"] == []
+    assert owner["assessment"]["document_verifications"] == []
+    assert _told(api, matter)[0] == "Received by legal"
+    _do(api, OWNER, matter, "complete_triage")
+    assert state(service, matter) == "assignment"
+    assert _told(api, matter)[0] == "Received by legal"
+
+    # From there the matter is reviewed, approved and delivered as any other.
+    _do(api, OWNER, matter, "assign", role="final_approver", assignee_id=APPROVER_LEAD)
+    _do(api, OWNER, matter, "start_review")
+    assert _told(api, matter)[0] == "In review"
+    for rule in ("payment-terms", "audit-right"):
+        _do(
+            api,
+            OWNER,
+            matter,
+            "decide_change",
+            change_id=change_id(service, matter, rule),
+            outcome="accepted",
+            source_support_confirmed=True,
+        )
+    assert all(e["ok"] for e in _approve_in_the_room(api, APPROVER_LEAD, matter))
+    _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
+    assert _told(api, matter)[0] == "Approved"
+    _do(api, OWNER, matter, "prepare_delivery")
+    assert _told(api, matter)[0] == "Ready for you"
+    contract = control_contract(_view(api, OWNER, matter), service.history(OWNER, matter)["events"])
+    assert contract["review_state"] == "approved"
+
+
+def test_a_matter_amended_in_triage_to_list_a_document_is_held(tmp_path) -> None:
+    # The first scripted matter passes triage as it is. Amended there to list a document, it
+    # no longer does.
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "routine", "A02")
+    owner = _view(api, OWNER, matter)
+    assert (owner["matter"]["state"], owner["version"]["scope_exclusions"]) == ("triage", [])
+    _do(
+        api,
+        REQUESTER,
+        matter,
+        "amend_matter",
+        reason="The order form belongs to the matter file.",
+        matter_fields={"documents": [ORDER_FORM]},
+    )
+    assert _view(api, OWNER, matter)["matter"]["current_version"] == 2
+    _held_in_triage(api, matter)
+
+
+def test_a_matter_amended_in_review_to_list_a_document_is_held_and_not_approved(
+    tmp_path,
+) -> None:
     api, matter = _in_review_after(tmp_path, {"matter_fields": {"documents": [ORDER_FORM]}})
     service = api.service
     owner = _view(api, OWNER, matter)
-    # The fact is in the assessment of the version since the version was built.
+    # The fact is in the assessment of the version since the version was built, and since
+    # 2026-12-07 the version is outside the charter for it.
     records = owner["assessment"]["document_verifications"]
     assert [(r["document_id"], r["status"]) for r in records] == [("order_form", "not_checked")]
-    assert owner["version"]["scope_exclusions"] == []
-    _refused_for(api, matter, "listed_documents_checked", UNCHECKED)
+    assert owner["version"]["scope_exclusions"] == [LISTED]
+    # `approve` names the exclusion, and the document as it did before.
+    _refused_for(
+        api, matter, "pilot_scope_met", LISTED, also={"listed_documents_checked": UNCHECKED}
+    )
+    # The matter is held as the other exclusions hold one: the export gate holds a package
+    # on it, the shared contract reports it blocked, and its requester reads "In review".
+    [blockers] = [
+        c for c in owner["eligibility"]["checks"] if c["check_id"] == "no_unresolved_blockers"
+    ]
+    assert blockers["detail"] == f"unresolved: hold: {LISTED}"
+    contract = control_contract(owner, service.history(OWNER, matter)["events"])
+    assert contract["review_state"] == "blocked"
+    assert contract["approval_gate"]["export_allowed"] is False
     assert _told(api, matter) == ("In review", "Reviewers are working on the customer's draft.")
 
     # The way out is a version that lists no such document, and then the approval is given
@@ -409,12 +655,195 @@ def test_a_matter_with_an_unchecked_listed_document_is_not_approved(tmp_path) ->
         reason="The order form is not part of this review.",
         matter_fields={"documents": []},
     )
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == []
     _do(api, OWNER, matter, "resume_review")
     assert all(e["ok"] for e in _approve_in_the_room(api, APPROVER_GC, matter))
     view = _do(api, APPROVER_GC, matter, "approve", note=APPROVAL)
     assert view["assessment"]["export_allowed"] is True
     _do(api, OWNER, matter, "prepare_delivery")
     assert state(service, matter) == "ready_for_delivery"
+
+
+def test_a_version_built_before_2026_12_07_keeps_the_exclusions_it_was_built_with(
+    tmp_path,
+) -> None:
+    # A store written before that day can hold a matter that lists a document and passed
+    # triage. Its version stores no exclusion for the document. The matter goes on as it
+    # did, and `approve` still refuses it with the piece of evidence it asked before.
+    with listing_as_until_2026_12_07():
+        api, matter = _opened_with(tmp_path, [ORDER_FORM])
+    service = api.service
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == []
+    _do(api, OWNER, matter, "complete_triage")
+    _do(api, OWNER, matter, "assign", role="final_approver", assignee_id=APPROVER_GC)
+    _do(api, OWNER, matter, "start_review")
+    for rule in ("payment-terms", "audit-right"):
+        _do(
+            api,
+            OWNER,
+            matter,
+            "decide_change",
+            change_id=change_id(service, matter, rule),
+            outcome="accepted",
+            source_support_confirmed=True,
+        )
+    _refused_for(api, matter, "listed_documents_checked", UNCHECKED)
+    contract = control_contract(_view(api, OWNER, matter), service.history(OWNER, matter)["events"])
+    assert contract["review_state"] == "pending_review"
+    # Its next version is built today and is held.
+    _do(
+        api,
+        OWNER,
+        matter,
+        "amend_matter",
+        reason="The signature date moved by a week.",
+        facts={"signature_target_date": "2026-09-25"},
+    )
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == [LISTED]
+
+
+@pytest.mark.parametrize(
+    ("last_step", "before"),
+    [
+        pytest.param("A05", "assignment", id="in assignment"),
+        pytest.param("A10", "review", id="in review"),
+        pytest.param("A11", "approved", id="approved"),
+        pytest.param("A12", "ready_for_delivery", id="ready for delivery"),
+    ],
+)
+def test_an_amendment_after_triage_that_lists_a_document_holds_the_matter_in_revised(
+    tmp_path, last_step: str, before: str
+) -> None:
+    # From every state after triage the amendment makes a version outside the charter and
+    # moves the matter to `revised`, as an amendment that brings in another exclusion does.
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "routine", last_step)
+    assert state(service, matter) == before
+    _do(
+        api,
+        REQUESTER,
+        matter,
+        "amend_matter",
+        reason="The order form belongs to the matter file.",
+        matter_fields={"documents": [ORDER_FORM]},
+    )
+    owner = _view(api, OWNER, matter)
+    assert (owner["matter"]["state"], owner["matter"]["current_version"]) == ("revised", 2)
+    assert owner["version"]["scope_exclusions"] == [LISTED]
+    assert owner["package"]["may_open"] is False
+    [blockers] = [
+        c for c in owner["eligibility"]["checks"] if c["check_id"] == "no_unresolved_blockers"
+    ]
+    assert blockers["detail"] == f"unresolved: hold: {LISTED}"
+    contract = control_contract(owner, service.history(OWNER, matter)["events"])
+    assert contract["review_state"] == "blocked"
+    assert contract["approval_gate"]["export_allowed"] is False
+    # The requester reads the ordinary status of a matter that is with legal, and no cause.
+    assert _told(api, matter) == ("In review", "Reviewers are working on the customer's draft.")
+    told = _view(api, REQUESTER, matter)
+    assert LISTED not in str(told) and "scope_exclusions" not in str(told)
+    # Their matter list says the same.
+    status, listed, _ = api.handle("GET", "/pilot/api/matters", {"X-Pilot-Actor": REQUESTER})
+    assert status == 200
+    [entry] = [m for m in listed["matters"] if m["matter_id"] == matter]
+    assert (entry["state"], entry["requester_status_label"]) == ("revised", "In review")
+
+
+def test_a_listed_document_is_counted_beside_the_other_exclusions(tmp_path) -> None:
+    # The third scripted matter is held in triage by one charter exclusion, a blocked source
+    # and a missing decision authority. Amended to list a document, it counts two
+    # exclusions, and `complete_triage` names both under the one piece of evidence.
+    uncapped = "a request for uncapped liability is outside the pilot"
+    service = make_service(tmp_path, clock=_StepClock())
+    api = PilotApi(service)
+    matter = run_until(service, "blocked", "C02")
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == [uncapped]
+    _do(
+        api,
+        REQUESTER,
+        matter,
+        "amend_matter",
+        reason="The order form belongs to the matter file.",
+        matter_fields={"documents": [ORDER_FORM]},
+    )
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == [uncapped, LISTED]
+    status, answer = _post(api, OWNER, matter, "complete_triage")
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    failing = {e["name"]: e["detail"] for e in answer["evidence"] if not e["ok"]}
+    assert sorted(failing) == ["decision_authority_agreed", "pilot_scope_met", "sources_usable"]
+    assert failing["pilot_scope_met"] == f"{uncapped}; {LISTED}"
+
+    # Taking the other exclusion away leaves the listed document, which holds the matter
+    # alone, and taking the document away as well lets it leave triage.
+    _do(
+        api,
+        REQUESTER,
+        matter,
+        "amend_matter",
+        reason="Remove the restricted source and the uncapped request.",
+        matter_fields={"source_refs": ["synthetic:customer-draft-msa-blocked"]},
+        routing_fields={"uncapped_liability": False},
+        decision_authority="General Counsel",
+    )
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == [LISTED]
+    status, answer = _post(api, OWNER, matter, "complete_triage")
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    assert answer["message"] == (
+        f"complete_triage refused; missing evidence: pilot_scope_met: {LISTED}"
+    )
+    _do(
+        api,
+        REQUESTER,
+        matter,
+        "amend_matter",
+        reason="The order form is not part of this review.",
+        matter_fields={"documents": []},
+    )
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == []
+    _do(api, OWNER, matter, "complete_triage")
+    assert state(service, matter) == "assignment"
+
+
+def test_the_exclusion_is_worded_like_the_others_and_stands_after_them() -> None:
+    assert LISTED_DOCUMENT_EXCLUSION == LISTED
+    script = scenario("routine")
+
+    def exclusions(**changed: Any) -> list[str]:
+        data = copy.deepcopy(script["intake"])
+        data["matter"]["documents"] = changed.pop("documents", [])
+        intake = PilotIntake.model_validate({**data, **changed})
+        return pilot_scope_exclusions(route("PM-X", intake), intake)
+
+    assert exclusions() == []
+    assert exclusions(documents=[ORDER_FORM]) == [LISTED]
+    # Every exclusion the pilot knows for a commercial contract the parent keeps in-house,
+    # each in the words the room, the gate and the refusal show, the new one last.
+    assert exclusions(
+        documents=[ORDER_FORM],
+        value_band=">1m",
+        uncapped_liability=True,
+        personal_data=True,
+        non_eea_transfer=True,
+    ) == [
+        "contract value above EUR 1m needs a board note and is outside the pilot",
+        "a request for uncapped liability is outside the pilot",
+        "a transfer of personal data outside the EEA is outside the pilot",
+        LISTED,
+    ]
+    # The one place that words it; the service takes the function from there.
+    assert parent_bridge.pilot_scope_exclusions is pilot_scope_exclusions
+
+
+def test_no_script_lists_a_matter_document() -> None:
+    # The three scripts and the dated rehearsal stay as they are because none of them lists
+    # a matter document, at intake or by an amendment.
+    for name in ("routine", "specialist-revision", "blocked"):
+        script = scenario(name)
+        assert not script["intake"]["matter"].get("documents"), name
+        for step in script["steps"]:
+            fields = (step.get("args") or {}).get("matter_fields") or {}
+            assert "documents" not in fields, (name, step.get("id"))
 
 
 @pytest.mark.parametrize("listed", [[], [ORDER_FORM]], ids=["no document", "an unchecked one"])
@@ -448,7 +877,8 @@ def test_the_evidence_is_the_rule_the_review_decision_applies(tmp_path, listed) 
 
 # -- the transition table --------------------------------------------------------------
 
-# Every transition and the evidence it names. Only `approve` changed on 2026-11-30.
+# Every transition and the evidence it names. Only `approve` changed on 2026-11-30, and
+# none changed on 2026-12-07: the triage hold is one more exclusion under `pilot_scope_met`.
 TABLE = {
     ("intake", "submit_intake"): ("intake_complete",),
     ("triage", "complete_triage"): (
@@ -488,8 +918,10 @@ def test_the_transition_table_names_the_scope_and_the_documents_for_approve_alon
     assert tuple(e for e in APPROVE_EVIDENCE if e in APPROVE_EVIDENCE_UNTIL_2026_11_30) == (
         APPROVE_EVIDENCE_UNTIL_2026_11_30
     )
+    # Since 2026-12-07 the scope evidence also says what it asks of the intake.
     assert EVIDENCE["pilot_scope_met"] == (
-        "The parent routing decision places the matter inside the pilot charter."
+        "The parent routing decision places the matter inside the pilot charter, and the "
+        "intake lists no matter document."
     )
     assert EVIDENCE["listed_documents_checked"] == (
         "Every matter document the intake lists was checked against its recorded hash."
@@ -520,7 +952,8 @@ SECTION_4 = (
     "`complete_triage` asked.",
     "An amendment after triage can bring a matter under a charter exclusion (a request for "
     "uncapped liability, a contract value above EUR 1m, a transfer of personal data outside "
-    "the EEA), and the export gate holds a package on the same exclusion.",
+    "the EEA and, since 2026-12-07, a listed matter document), and the export gate holds a "
+    "package on the same exclusion.",
     "`approve` also asks `listed_documents_checked`.",
     "The pilot gives the assessment no folder to check a listed matter document in, so the "
     "record of such a document reads `not_checked`, and a final approval over it does not "
@@ -538,7 +971,32 @@ SECTION_4 = (
     "The owner decided the change on 2026-11-25 (`docs/adr/0010-triage-verbs.md` in the "
     "parent repository, note of 2026-11-30).",
 )
+# The paragraph below it, on the triage hold of 2026-12-07 (the owner's decision of
+# 2026-12-01), in full. The tests above run each sentence.
+SECTION_4_TRIAGE = (
+    "Triage holds a matter that lists a matter document.",
+    "Since 2026-12-07 a listed matter document is a charter exclusion of its own, worded "
+    f'"{LISTED}", and `pilot_scope_met` fails for a version that lists one.',
+    "`complete_triage` refuses such a matter, and the matter owner reads the exclusion as the "
+    "failing evidence, in the room before the command and in its answer.",
+    "The matter owner can decline the matter with a reason, the requester can withdraw it, or "
+    "the requester runs `amend_matter` with an empty list of documents, and the new version "
+    "passes triage where nothing else holds it.",
+    "A matter amended after triage to list a document moves to `revised` and is held as the "
+    "other exclusions hold one, and `approve` then fails `pilot_scope_met` and "
+    "`listed_documents_checked` together.",
+    "The shared contract reports the matter as `blocked` while it is held.",
+    'Its requester reads the stage of its state, "Received by legal" in triage and "In '
+    'review" after an amendment that follows triage, and no cause.',
+    "Until 2026-12-07 such a matter passed triage and assignment and was reviewed before its "
+    "approval was refused.",
+    "A version built before that day keeps the exclusions it was built with: `approve` "
+    "refuses it with `listed_documents_checked` alone, and its next version is held.",
+    "The owner decided the change on 2026-12-01 (`docs/adr/0010-triage-verbs.md` in the "
+    "parent repository, note of 2026-12-07).",
+)
 REFUSED_ROW = "`approve` refused with `pilot_scope_met` or `listed_documents_checked`"
+TRIAGE_ROW = f'`complete_triage` refused with `pilot_scope_met` and "{LISTED}"'
 
 
 def test_the_runbook_says_what_approve_asks_and_how_a_refused_matter_gets_out() -> None:
@@ -553,8 +1011,10 @@ def test_the_runbook_says_what_approve_asks_and_how_a_refused_matter_gets_out() 
     paragraphs = states.split("\n\n")
     [paragraph] = [p for p in paragraphs if p.startswith(SECTION_4[0])]
     assert paragraph == " ".join(SECTION_4)
-    # It stands before the sentence on what a refused command leaves behind.
-    assert paragraphs[paragraphs.index(paragraph) + 1].startswith(
+    # The paragraph on the triage hold follows it, in full, and stands before the sentence
+    # on what a refused command leaves behind.
+    assert paragraphs[paragraphs.index(paragraph) + 1] == " ".join(SECTION_4_TRIAGE)
+    assert paragraphs[paragraphs.index(paragraph) + 2].startswith(
         "A refused command changes nothing in the matter."
     )
 
@@ -566,7 +1026,9 @@ def test_the_runbook_says_what_approve_asks_and_how_a_refused_matter_gets_out() 
         f"| {REFUSED_ROW} | No delivery package could follow the approval, so it is not given "
         "(section 4). `pilot_scope_met` names the charter exclusion that an amendment brought "
         "the matter under, and `listed_documents_checked` names a listed matter document that "
-        "was not checked against its recorded hash. Another review does not help. "
+        "was not checked against its recorded hash. Since 2026-12-07 a listed matter document "
+        "is a charter exclusion too, so both fail for a version built since that day that "
+        "lists one. Another review does not help. "
         "`amend_matter` makes a version without the excluded input or the listed document, "
         "which the matter owner or the requester may run, and `resume_review` and the final "
         "approval follow. The only other way out is to withdraw the matter. Its requester "
@@ -574,6 +1036,19 @@ def test_the_runbook_says_what_approve_asks_and_how_a_refused_matter_gets_out() 
     )
     assert rows[rows.index(row) - 1].startswith("| Approval refused after a change |")
     assert rows[rows.index(row) + 1].startswith("| `prepare_delivery` refused |")
+    # The row on the triage hold: one row, in full, below the row on a matter that will not
+    # leave triage.
+    [held] = [line for line in rows if line.startswith(f"| {TRIAGE_ROW} |")]
+    assert held == (
+        f"| {TRIAGE_ROW} | The request lists a matter document (section 4). The pilot is "
+        "given no folder to check a listed document in, so a final approval over it would "
+        "allow no delivery package, and since 2026-12-07 the matter does not leave triage. "
+        "The requester runs `amend_matter` with an empty list of documents, and "
+        "`complete_triage` then passes where nothing else holds the matter. Otherwise the "
+        "matter owner declines the matter with a reason, or the requester withdraws it. Its "
+        'requester reads "Received by legal" meanwhile, as for every matter in triage. |'
+    )
+    assert rows[rows.index(held) - 1].startswith("| A matter will not leave triage |")
     # The row on a lost comment still says what `approve` does not ask, and it is true.
     assert "`approve` does not ask the export gate and is not refused for this reason." in runbook
     assert "export_gate_passes" not in APPROVE_EVIDENCE
@@ -597,6 +1072,20 @@ def test_the_api_guide_and_the_other_records_say_what_approve_refuses() -> None:
         "A store written before that day can hold a matter that was approved in such a case.",
         "It stays `approved`, with the stage `in_review` for its requester, until it is "
         "amended, sent back with `request_revision` or withdrawn.",
+        # The paragraph on the triage hold of 2026-12-07, in full.
+        "`complete_triage` answers 409 `transition_blocked` for a matter that lists a matter "
+        "document (`documents` in the `matter` of the intake).",
+        "Since 2026-12-07 a listed matter document is a charter exclusion of the pilot, which "
+        "is given no folder to check such a document in.",
+        "A reviewer's view carries the exclusion in `version.scope_exclusions`, and "
+        f'`pilot_scope_met` fails with it as its `detail`: "{LISTED}".',
+        "`decline` and `withdraw` close such a matter, and `amend_matter` with "
+        '`{"matter_fields": {"documents": []}}` makes a version that lists none.',
+        "A matter amended after triage to list a document moves to `revised`, and `approve` "
+        "then fails both `pilot_scope_met` and `listed_documents_checked`.",
+        "A version built before that day keeps the exclusions it was built with, so `approve` "
+        "refuses it with `listed_documents_checked` alone.",
+        "The owner decided the change on 2026-12-01.",
     ):
         assert sentence in room, sentence
         assert room.find(sentence, place) >= place, sentence
@@ -609,7 +1098,8 @@ def test_the_api_guide_and_the_other_records_say_what_approve_refuses() -> None:
         "State machine with roles and evidence per transition. A final approval also asks the "
         "pilot scope (`pilot_scope_met`) and the listed matter documents "
         "(`listed_documents_checked`), so a matter from whose approval no delivery package "
-        "could be prepared is not approved"
+        "could be prepared is not approved. A listed matter document is a charter exclusion, "
+        "so triage holds a matter that lists one"
     )
     assert modules == "`src/pilot/state_machine.py`, `src/pilot/service.py`"
     assert tests == "`tests/test_pilot_workflow.py`, `tests/test_pilot_approval_scope.py`"
@@ -619,8 +1109,25 @@ def test_the_api_guide_and_the_other_records_say_what_approve_refuses() -> None:
         "The software checks each condition at triage; the first four come from the parent "
         "operating system's rules. Since 2026-11-30 it checks `pilot_scope_met` again at the "
         "final approval, because an amendment after triage can change the inputs that "
-        "condition reads."
+        "condition reads. Since 2026-12-07 `pilot_scope_met` also holds a request that lists "
+        "a matter document; the owner decided it on 2026-12-01."
     ) in charter
+    # The table of eligible matters and the list of exclusions name the listed document:
+    # the fifth condition, after the four that come from the parent rules, and one bullet.
+    eligible = charter.split("### Eligible matters", 1)[1].split("### Exclusions", 1)[0]
+    conditions = [line for line in eligible.splitlines() if line.startswith("| ")][2:]
+    assert conditions[4] == "| The request lists no matter document | `pilot_scope_met` |"
+    assert sum("`pilot_scope_met`" in line for line in conditions) == 4
+    excluded = charter.split("### Exclusions", 1)[1].split("\n\n", 2)[1].splitlines()
+    assert excluded[:5] == [
+        "- Contract value above EUR 1m, or any matter the parent approval matrix sends to "
+        "the board.",
+        "- A request for uncapped supplier liability.",
+        "- A transfer of personal data outside the EEA.",
+        "- Any matter the parent rules refer to external counsel.",
+        "- A request that lists a matter document. The pilot does not check listed "
+        "documents, so a final approval over one would allow no delivery package.",
+    ]
 
     said = " ".join((requester_status.__doc__ or "").split())
     assert (

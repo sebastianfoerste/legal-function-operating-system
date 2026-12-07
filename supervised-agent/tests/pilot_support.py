@@ -10,6 +10,7 @@ from typing import Any
 
 from src.pilot import service as service_module
 from src.pilot import state_machine
+from src.pilot.parent_bridge import LISTED_DOCUMENT_EXCLUSION
 from src.pilot.scenario_runner import (
     ScenarioRunner,
     all_task_ids,
@@ -133,3 +134,25 @@ def opening_as_until_2026_12_01() -> Iterator[None]:
         yield
     finally:
         service_module.new_matter_id_problem = rule
+
+
+@contextmanager
+def listing_as_until_2026_12_07() -> Iterator[None]:
+    """Inside, a version that lists a matter document is built as it was until 2026-12-07.
+
+    For the rows of a store written before that day: a matter that lists a matter document
+    and passed triage, or was amended to list one, with no charter exclusion stored for it
+    in its version. A version is built as it was built then; only the exclusion of a listed
+    document is left out for the time of the call and restored afterwards.
+    """
+
+    rule = service_module.pilot_scope_exclusions
+
+    def as_before(routing: Any, intake: Any) -> list[str]:
+        return [e for e in rule(routing, intake) if e != LISTED_DOCUMENT_EXCLUSION]
+
+    service_module.pilot_scope_exclusions = as_before
+    try:
+        yield
+    finally:
+        service_module.pilot_scope_exclusions = rule

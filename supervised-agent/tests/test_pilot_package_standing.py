@@ -52,6 +52,7 @@ from tests.pilot_support import (
     approving_as_until_2026_11_30,
     change_id,
     event_types,
+    listing_as_until_2026_12_07,
     make_service,
     revision,
     run_until,
@@ -2103,16 +2104,21 @@ def _a_scope_hold_when_the_matter_was_approved(tmp_path: Path) -> tuple[PilotApi
 def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
     # A store written before 2026-11-30 as well: until that day `approve` did not ask whether
     # a listed matter document was checked, and the approval it gave did not allow export.
+    # The version that lists the document is built as it was built then, with no charter
+    # exclusion for the document: since 2026-12-07 a listed document is one
+    # (test_pilot_approval_scope.py), and a version keeps the exclusions it was built with.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
-    _do(
-        api,
-        OWNER,
-        matter,
-        "amend_matter",
-        reason="The order form belongs to the matter file.",
-        matter_fields={"documents": [ORDER_FORM]},
-    )
+    with listing_as_until_2026_12_07():
+        _do(
+            api,
+            OWNER,
+            matter,
+            "amend_matter",
+            reason="The order form belongs to the matter file.",
+            matter_fields={"documents": [ORDER_FORM]},
+        )
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == []
     _do(api, OWNER, matter, "resume_review")
     with approving_as_until_2026_11_30():
         _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)

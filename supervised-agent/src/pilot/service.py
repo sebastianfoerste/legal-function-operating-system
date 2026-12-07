@@ -1282,7 +1282,10 @@ class PilotService:
         The exclusions are the ones stored with the version when it was built, which the
         export gate holds a package on as well (``_eligibility``). An amendment after
         triage can bring a matter under one. Such a matter is not approved: no package
-        could be prepared from the approval until the matter is amended again.
+        could be prepared from the approval until the matter is amended again. Since
+        2026-12-07 a listed matter document is one of them (``pilot_scope_exclusions``), so
+        a matter that lists one does not leave triage. A version built before that day
+        keeps the exclusions it was built with.
         """
 
         exclusions = ctx.body.scope_exclusions
@@ -1299,6 +1302,8 @@ class PilotService:
         export over such a record (``unverified_documents``, the rule the decision itself
         asks), and the export gate then fails its check of the assessment. The gate is not
         asked here. Until 2026-11-30 such a matter was approved and could get no package.
+        A version built since 2026-12-07 that lists a document fails ``pilot_scope_met``
+        as well; this piece alone fails for a version built before that day.
         """
 
         unverified = unverified_documents(ctx.body.assessment)
