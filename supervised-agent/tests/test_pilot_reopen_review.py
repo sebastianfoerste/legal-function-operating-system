@@ -648,6 +648,12 @@ def test_the_package_line_follows_what_cancelled_the_approval_of_that_package(tm
     assert reason_after("revised-then-reopened", revise, *back, approve, reopen) == CHANGED
     assert reason_after("amended", amend) == CHANGED
     assert reason_after("amended-then-reopened", amend, back[2], approve, reopen) == CHANGED
+    # With two packages the latest one is asked, and what happened before it was prepared
+    # does not count: the first package was left by the reopening and the second by a
+    # revision request, and the other way round.
+    prepare: step = (OWNER, "prepare_delivery", {})
+    assert reason_after("second-revised", reopen, approve, prepare, revise) == CHANGED
+    assert reason_after("second-reopened", revise, *back, approve, prepare, reopen) == REOPENED
 
 
 def _continue(service: PilotService, scenario_id: str, after: str, last: str) -> None:

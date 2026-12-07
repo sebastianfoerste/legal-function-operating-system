@@ -329,10 +329,11 @@ to reopen a comment or write one first.
   open comment, the matter owner answers it and submits the revision, and a new final
   approval and a new package follow." Both now name the reopened review. The runbook said
   in section 7 that from a matter that stays `ready_for_delivery` "a reviewer requests a
-  revision", and in three rows of section 9 that a reviewer runs `request_revision` on an
-  open comment and reopens or writes one where none is open. Each of these places now
-  gives `reopen_review` first and the revision request for a matter in which something
-  has to be revised.
+  revision", and in three rows of section 9 that a reviewer runs or starts with
+  `request_revision`. One of those rows added: "Where no comment is open, a reviewer
+  reopens one or writes one first." Each of these places now gives `reopen_review` first,
+  and all but the row on a store written before 2026-11-30 keep the revision request for a
+  matter in which something has to be revised.
 - **Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` holds a note resolved
   after the approval, for an approved matter and for one that is ready for delivery, the
   one command that leads to the new approval, and the package line.
