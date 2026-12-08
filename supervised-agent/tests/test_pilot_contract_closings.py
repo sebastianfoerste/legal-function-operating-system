@@ -415,6 +415,11 @@ def test_the_shortest_reason_a_withdrawal_accepts_makes_a_valid_review_decision(
         "​" * 25,  # zero-width spaces only
         "Paused by customer." + "​" * 5,  # 19 visible characters, padded
         "Paused" + "⁠" * 20 + " by customer",  # word joiners count for nothing
+        # Since 2026-12-08 the characters nobody can read count for nothing either.
+        "\u0001" * 25,  # control characters only
+        "Paused by customer." + "\u2800" * 5,  # 19 visible characters and braille blanks
+        "Paused" + "\ue000" * 20 + " by customer",  # private-use code points
+        "Paused by\u000bmy\u0085customer",  # 19, and two control characters Python splits on
     ],
 )
 def test_a_withdrawal_reason_counts_only_the_characters_a_reader_sees(tmp_path, reason) -> None:

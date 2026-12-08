@@ -385,6 +385,15 @@ SHORT = [
     # a combining grapheme joiner and a Hangul filler.
     pytest.param(TWENTY[:-1] + "​⁠͏ㅤ", 19, id="19 and four invisible ones"),
     pytest.param("​" * 40, 0, id="invisible characters alone"),
+    # A tab, a line feed and a carriage return are whitespace as a space is, as before.
+    pytest.param("abcdefghi\t\r\n\tklmnopqrs", 19, id="19 with a run of tab, CR and LF"),
+    pytest.param("\r\n\tabcdefghijklmnopqrs\t\r\n", 19, id="19 between tab, CR and LF"),
+    # Since 2026-12-08 the characters nobody can read are not counted either: a control
+    # character, a braille blank, an object replacement character, a private-use one.
+    pytest.param(TWENTY[:-1] + "\u0001\u007f\u009f\u2800\ufffc\ue000", 19, id="19 and six unread"),
+    pytest.param("\u0001" * 40, 0, id="control characters alone"),
+    # A control character that Python splits on is not counted as whitespace either.
+    pytest.param("abcdefghi\u000bklmnopqrst", 19, id="19 around a vertical tab"),
     pytest.param(None, 0, id="null"),
     pytest.param(12345678901234567890123, 0, id="a number"),
     pytest.param([TWENTY], 0, id="a list"),
@@ -434,6 +443,25 @@ def test_a_reason_of_twenty_visible_characters_is_taken_and_kept_as_typed(tmp_pa
     assert event["note"] == "abcdefghij klmnopqrs​"
 
 
+@pytest.mark.parametrize("white", ["\t", "\n", "\r"], ids=["tab", "line feed", "carriage return"])
+def test_a_tab_a_line_feed_and_a_carriage_return_count_as_a_space_does(
+    tmp_path, white: str
+) -> None:
+    # They are control characters, and whitespace: the three that stay counted, as one
+    # character for a run of them, and kept as one space. So it was before 2026-12-08.
+    api, matter = _room(tmp_path, *READY[:2])
+    status, answer = _post(
+        api, APPROVER_LEAD, matter, "reopen_review", reason=f"abcdefghi{white * 3}klmnopqrs"
+    )
+    assert (status, answer["message"].rsplit(": ", 1)[1]) == (
+        409,
+        "the reason has 19 visible characters; at least 20 are needed",
+    )
+    _do(api, APPROVER_LEAD, matter, "reopen_review", reason=f"abcdefghij{white}klmnopqrs")
+    event = _tables(api.service, matter)["events"][-1]
+    assert (event["event_type"], event["note"]) == ("review_reopened", TWENTY)
+
+
 def test_the_reason_has_to_be_given(tmp_path) -> None:
     # A command without its argument is answered as every command with a missing argument.
     api, matter = _room(tmp_path, *READY[:2])
@@ -446,21 +474,124 @@ def test_the_reason_has_to_be_given(tmp_path) -> None:
     assert _tables(api.service, matter) == before
 
 
-# A known limit, recorded and not closed (ADR 0010, second note of 2026-12-08). None of
-# these is drawn as anything a reader can read: a control character, a braille blank, a
-# private-use code point and an unassigned one. Each is counted as a visible character all
-# the same, because only format characters and a fixed list of default-ignorable code
-# points are left out.
+# A reason nobody can read does not count as a reason (ADR 0010, third note of 2026-12-08).
+# None of these is drawn as anything a reader can read: a control character, a braille
+# blank, an object replacement character and a private-use code point, the last at each
+# end of its three ranges. Until that day each was counted as a visible character, and the
+# test below took a reason of 20 of them for each of the four commands, as a known limit.
 NOBODY_READS = [
-    pytest.param("\u0001", id="a control character"),
+    pytest.param("\u0001", id="a C0 control character"),
+    pytest.param("\u001b", id="escape"),
+    pytest.param("\u007f", id="delete"),
+    pytest.param("\u0080", id="the first C1 control character"),
+    pytest.param("\u009f", id="the last C1 control character"),
     pytest.param("\u2800", id="a braille blank"),
-    pytest.param("\ue000", id="a private-use code point"),
+    pytest.param("\ufffc", id="an object replacement character"),
+    pytest.param("\ue000", id="private use, U+E000"),
+    pytest.param("\uf8ff", id="private use, U+F8FF"),
+    pytest.param("\U000f0000", id="private use, U+F0000"),
+    pytest.param("\U000ffffd", id="private use, U+FFFFD"),
+    pytest.param("\U00100000", id="private use, U+100000"),
+    pytest.param("\U0010fffd", id="private use, U+10FFFD"),
+]
+# What remains of that limit: an unassigned code point and a combining mark are counted as
+# before, because leaving them out would need the Unicode tables of the Python version.
+STILL_COUNTED = [
     pytest.param("\u0378", id="an unassigned code point"),
+    pytest.param("\U000ffffe", id="a noncharacter beside the private-use ones"),
+    pytest.param("\u0301", id="a combining mark"),
 ]
 
 
+def _refused_and_nothing_written(
+    api: PilotApi, matter: str, command: str, **args: Any
+) -> tuple[int, str, str]:
+    """The answer to a refused command. It leaves no row but the log of a refusal, which a
+    command refused with 409 leaves on the chain of the matter and one answered 422 does
+    not."""
+
+    before = _tables(api.service, matter)
+    status, answer = _post(api, OWNER, matter, command, **args)
+    after = _tables(api.service, matter)
+    logged, was = after.pop("events"), before.pop("events")
+    assert after == before
+    assert logged[: len(was)] == was
+    assert [e["event_type"] for e in logged[len(was) :]] == ["command_refused"] * (status == 409)
+    return status, answer["error"], answer["message"]
+
+
 @pytest.mark.parametrize("character", NOBODY_READS)
-def test_a_known_limit_a_reason_nobody_can_read_is_taken(tmp_path, character: str) -> None:
+def test_a_reason_nobody_can_read_is_not_taken(tmp_path, character: str) -> None:
+    reason = character * 20
+    nothing = "the reason has 0 visible characters; at least 20 are needed"
+    # `reopen_review` leaves the final approval standing, and the matter where it is.
+    api, matter = _room(tmp_path / "approved", *READY[:2])
+    assert _refused_and_nothing_written(api, matter, "reopen_review", reason=reason) == (
+        409,
+        "transition_blocked",
+        f"reopen_review refused; missing evidence: reopening_reason_recorded: {nothing}",
+    )
+    view = _view(api, OWNER, matter)
+    approvals = [d for d in view["decisions"] if d["kind"] == "final_approval"]
+    assert approvals and all(d["invalidated_at"] is None for d in approvals)
+    assert view["matter"]["state"] == "ready_for_delivery"
+    # `withdraw` does not close the matter on it.
+    assert _refused_and_nothing_written(api, matter, "withdraw", note=reason) == (
+        422,
+        "invalid_command",
+        "withdrawal reason must be at least 20 visible characters",
+    )
+    assert state(api.service, matter) == "ready_for_delivery"
+    # Neither do `decline` and `mark_duplicate`.
+    api, matter = _room(tmp_path / "in triage", "routine", "A02")
+    other = run_until(api.service, "specialist-revision", "B04")
+    for command, args in (
+        ("decline", {}),
+        ("mark_duplicate", {"original_matter_id": other}),
+    ):
+        assert _refused_and_nothing_written(api, matter, command, reason=reason, **args) == (
+            409,
+            "transition_blocked",
+            f"{command} refused; missing evidence: closure_reason_recorded: {nothing}",
+        )
+        assert state(api.service, matter) == "triage"
+    # One character too few is not made up by it, wherever it stands.
+    api, matter = _room(tmp_path / "short", *READY[:2])
+    for short in (
+        TWENTY[:-1] + character,
+        character + TWENTY[:-1],
+        f"abcdefghi{character}jklmnopqrs",
+    ):
+        status, _, message = _refused_and_nothing_written(
+            api, matter, "reopen_review", reason=short
+        )
+        assert (status, message.rsplit(": ", 1)[1]) == (
+            409,
+            "the reason has 19 visible characters; at least 20 are needed",
+        ), short
+
+
+@pytest.mark.parametrize("character", NOBODY_READS)
+def test_twenty_characters_a_reader_sees_are_taken_with_such_a_character_among_them(
+    tmp_path, character: str
+) -> None:
+    # Only the count changed. The reason is kept as it was typed, such a character included.
+    typed = f"{character}abcdefghij{character * 3} klmnopqrs{character}"
+    api, matter = _room(tmp_path, *READY[:2])
+    view = _do(api, OWNER, matter, "reopen_review", reason=typed)
+    assert view["matter"]["state"] == "review"
+    event = _tables(api.service, matter)["events"][-1]
+    assert (event["event_type"], event["actor_id"], event["note"]) == (
+        "review_reopened",
+        OWNER,
+        typed,
+    )
+
+
+@pytest.mark.parametrize("character", STILL_COUNTED)
+def test_what_remains_of_the_limit_a_reason_of_such_characters_is_taken(
+    tmp_path, character: str
+) -> None:
     reason = character * 20
 
     def kept(api: PilotApi, matter: str) -> str:
@@ -488,10 +619,6 @@ def test_a_known_limit_a_reason_nobody_can_read_is_taken(tmp_path, character: st
     view = _do(api, OWNER, other, "mark_duplicate", original_matter_id=matter, reason=reason)
     assert view["matter"]["state"] == "duplicate"
     assert kept(api, other) == "matter_marked_duplicate"
-    # A character the rule does leave out is still not counted: the limit is the list.
-    api, matter = _room(tmp_path / "refused", *READY[:2])
-    status, answer = _post(api, OWNER, matter, "reopen_review", reason="\u200b" * 20)
-    assert (status, answer["error"]) == (409, "transition_blocked")
 
 
 # -- the approval, the sign-offs and the package ------------------------------------------
@@ -1359,6 +1486,31 @@ SECTION_4_REOPEN = (
     "The owner decided it on 2026-12-01 (`docs/adr/0014-reopen-review.md` in the parent "
     "repository).",
 )
+# What section 4 of the runbook says of the count of a reason, a question and an answer.
+SECTION_4_COUNT = (
+    "For these minimums, and for the reasons `decline`, `mark_duplicate`, `withdraw` and "
+    "`reopen_review` need, a run of whitespace counts as one character and invisible characters "
+    "(format characters such as a zero-width space, and the other default-ignorable code "
+    "points) are not counted; the text is kept as typed, with runs of whitespace collapsed.",
+    "A clarification question to the requester follows the same rule.",
+    "Since 2026-12-08 the characters nobody can read are not counted either: the control "
+    "characters other than tab, line feed and carriage return (U+0000 to U+001F without those "
+    "three, U+007F, and U+0080 to U+009F), the blank Braille pattern (U+2800), the object "
+    "replacement character (U+FFFC) and the private-use code points (U+E000 to U+F8FF, U+F0000 "
+    "to U+FFFFD and U+100000 to U+10FFFD).",
+    "A text of such characters alone is refused as one that is too short, so `reopen_review` "
+    "cancels no final approval, and `decline`, `mark_duplicate` and `withdraw` close no matter, "
+    "on a reason nobody can read.",
+    "A text that is long enough without them is taken, and what is kept of it did not change.",
+    "Tab, line feed and carriage return are whitespace as before.",
+    "Seven of the control characters are whitespace to the software that keeps the text "
+    "(U+000B, U+000C, U+001C to U+001F and U+0085): a run of them is kept as one space, as "
+    "before, and is no longer counted as one.",
+    "Unassigned code points and combining marks are still counted, so a reason of 20 of them is "
+    "taken: that part of a known limit remains, because leaving them out would need the Unicode "
+    "tables of the Python version (second and third note of 2026-12-08 in the record named "
+    "below).",
+)
 # The paragraph of the API guide on the command, in full.
 API_REOPEN = (
     '`reopen_review` takes `{"reason"}` and moves a matter from `approved` or from '
@@ -1369,6 +1521,12 @@ API_REOPEN = (
     "The reason needs at least 20 visible characters: a shorter one is answered 409 "
     "`transition_blocked` with the evidence `reopening_reason_recorded`, and a command without "
     "`reason` 422 `invalid_command`.",
+    "Since 2026-12-08 the count leaves out the characters nobody can read as well: a control "
+    "character other than tab, line feed and carriage return, a blank Braille pattern (U+2800), "
+    "an object replacement character (U+FFFC) and a private-use code point.",
+    "The same count is asked of the reasons of `decline`, `mark_duplicate`, `withdraw` and "
+    "`snooze`, of the question of a snooze and the answer to it, and of a clarification question "
+    "of `decide_change`; section 4 of the runbook has the code points.",
     "The command cancels every final approval of the matter in the decision record, with "
     '"review reopened by" and the actor as `invalidated_reason`.',
     "It leaves the specialist sign-offs, and it records a review decision on the assessment, "
@@ -1412,24 +1570,16 @@ def test_the_runbook_has_the_command_in_its_tables_and_says_what_it_does() -> No
         "Five commands sit outside the table."
     )
     # The reason is counted as the other reasons are, and the sentence on them names it.
-    assert (
-        "For these minimums, and for the reasons `decline`, `mark_duplicate`, `withdraw` and "
-        "`reopen_review` need, a run of whitespace counts as one character and invisible "
-        "characters"
-    ) in states
-    # The known limit of that rule stands beside it, and the test of the limit runs it.
-    for sentence in (
-        "Every other character is counted, also one that a screen draws as a blank or does not "
-        "draw: a control character, a braille blank (U+2800), a private-use code point or an "
-        "unassigned one.",
-        "A reason of 20 such characters is taken, so `reopen_review` cancels a final approval, "
-        "and `decline`, `mark_duplicate` and `withdraw` close a matter, on a reason nobody can "
-        "read.",
-        "This is a known limit, recorded and not closed (second note of 2026-12-08 in the "
-        "record named below).",
-        "The decision is recorded in the parent repository as `docs/adr/0010-triage-verbs.md`.",
-    ):
-        assert states.count(sentence) == 1, sentence
+    # The characters nobody can read stand beside it, in these sentences and in this order,
+    # with what remains of the known limit. The tests of the reason above and
+    # `test_pilot_unreadable_text.py` run each of them.
+    assert states.count(" ".join(SECTION_4_COUNT)) == 1
+    assert states.count(
+        "The decision is recorded in the parent repository as `docs/adr/0010-triage-verbs.md`."
+    ) == 1  # fmt: skip
+    # What the paragraph said of these characters until 2026-12-08 is gone.
+    assert "Every other character is counted" not in runbook
+    assert "recorded and not closed" not in runbook
     # Section 5: the command is one of the four that record a review decision.
     assert (
         "`approve`, `request_revision`, `reopen_review` and `withdraw` record a review "

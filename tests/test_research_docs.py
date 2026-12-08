@@ -1142,30 +1142,151 @@ OLDER_STORE_NOTE = (
     "2026-11-30.",
 )
 # The second note of 2026-12-08 in ADR 0010, in full: a known limit of the reasons, found by
-# an independent review and not closed, because it is the rule of the record itself.
+# an independent review. It was recorded and not closed, and the third note of the same day
+# closed it for the characters a fixed list can name, so the note is corrected in place.
 KNOWN_LIMIT_NOTE = (
-    "Note (2026-12-08): a known limit of the reasons, recorded and not closed.",
+    "Note (2026-12-08): a known limit of the reasons, recorded here and closed the same day for "
+    "the characters a fixed list can name (corrected in place; the third note of 2026-12-08 says "
+    "what stood here).",
     "Decision 2 counts the characters of a reason that a reader sees: a run of whitespace "
     "counts as one, and format characters and the default-ignorable code points of a fixed "
     "list are not counted.",
-    "Every other character is counted, also one that a screen draws as a blank or does not "
-    "draw: a control character, a braille blank (U+2800), a private-use code point or an "
-    "unassigned one.",
-    "A reason of 20 such characters is therefore taken.",
+    "Until the third note every other character was counted, also one that a screen draws as a "
+    "blank or does not draw: a control character, a braille blank (U+2800), a private-use code "
+    "point or an unassigned one.",
+    "A reason of 20 such characters was therefore taken.",
     "An independent review of 2026-12-07 found it for `reopen_review` ([ADR "
-    "0014](0014-reopen-review.md)), which counts its reason by this rule and cancels a final "
+    "0014](0014-reopen-review.md)), which counts its reason by this rule and cancelled a final "
     "approval on such a reason.",
-    "`decline`, `mark_duplicate` and `withdraw` take one in the same way and close the matter "
+    "`decline`, `mark_duplicate` and `withdraw` took one in the same way and closed the matter "
     "on it.",
-    "**Why it is not closed.** The rule was not changed by what was built since.",
-    "It is the one this record decided and the runbook states, and every reason and question "
+    "**Why it was not closed here.** The rule had not been changed by what was built since.",
+    "It was the one this record decided and the runbook stated, and every reason and question "
     "the pilot counts goes by it (`_visible_length` in `supervised-agent/src/pilot/service.py`).",
     "Which further characters do not count is a change to that rule for every command at once, "
-    "and the owner has not decided it.",
+    "and it had not been decided when this note was written.",
     "**What the record keeps.** The reason is stored as typed in the event of the command, with "
     "the actor who gave it.",
-    "**Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` takes such a reason for "
+    "**Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` took such a reason for "
     "each of the four commands.",
+    "It now refuses one, and takes a reason of the characters that are still counted.",
+)
+# What the second note said until the third one, as the third one quotes it.
+KNOWN_LIMIT_AS_IT_STOOD = (
+    '"a known limit of the reasons, recorded and not closed."',
+    '"Every other character is counted, also one that a screen draws as a blank or does not '
+    "draw: a control character, a braille blank (U+2800), a private-use code point or an "
+    'unassigned one. A reason of 20 such characters is therefore taken."',
+    '"Which further characters do not count is a change to that rule for every command at once, '
+    'and the owner has not decided it."',
+    '"takes such a reason for each of the four commands."',
+)
+# The third note of 2026-12-08 in ADR 0010, in full: a reason nobody can read does not count
+# as a reason. The fixed list of Decision 2 is extended, and what remains is named.
+UNREADABLE_NOT_COUNTED = (
+    "**Not counted since this note.** The C0 control characters other than tab, line feed and "
+    "carriage return (U+0000 to U+0008, U+000B, U+000C and U+000E to U+001F), U+007F, the C1 "
+    "control characters (U+0080 to U+009F), the blank Braille pattern (U+2800), the object "
+    "replacement character (U+FFFC) and the private-use code points (U+E000 to U+F8FF, U+F0000 "
+    "to U+FFFFD and U+100000 to U+10FFFD)."
+)
+UNREADABLE_NOTE = (
+    "Note (2026-12-08): a reason nobody can read does not count as a reason.",
+    "The second note of 2026-12-08 recorded as a known limit that a reason of 20 control "
+    "characters, braille blanks or private-use code points was taken.",
+    "The owner's delegate decided it on 2026-12-08, under the owner's decision of 2026-12-01 on "
+    "the next steps.",
+    "The fixed list of Decision 2 is extended.",
+    "A fixed list does not depend on the Unicode tables of the Python version, so the "
+    "characters it names are left out whichever version runs the pilot.",
+    UNREADABLE_NOT_COUNTED,
+    "`_UNREADABLE` in `supervised-agent/src/pilot/service.py` is the list.",
+    "**Tab, line feed and carriage return** are whitespace and count as before: a run of "
+    "whitespace counts as one character, and as none at an end of the text.",
+    "**Seven of the control characters are whitespace to Python**, which collapses the text "
+    "that is kept: U+000B, U+000C, U+001C to U+001F and U+0085.",
+    "Until this note a run of them counted as one character, as a space does.",
+    "They are left out before the whitespace is counted, so they are no longer counted, and a "
+    "reason of 19 letters with one of them between two words is refused where it was taken.",
+    "The text that is kept holds one space where a run of them was typed, as before.",
+    "**Every text that is counted.** The reasons of `decline`, `mark_duplicate`, `withdraw`, "
+    "`reopen_review` and `snooze`, the question of a snooze, the answer to it and a "
+    "clarification question are counted in one place (`_visible_length`), on the text as it was "
+    "typed.",
+    "Each refuses a text of such characters with the error it had: 409 `transition_blocked` "
+    "with the count for `decline`, `mark_duplicate` and `reopen_review`, and 422 "
+    "`invalid_command` for the other five.",
+    "Nothing is written on a refusal but the log entry that a command answered 409 leaves on "
+    "the chain of the matter.",
+    "**What is kept is unchanged.** The text as typed, with runs of whitespace collapsed to one "
+    "space.",
+    "A text with enough characters a reader sees is taken with such characters among them.",
+    "Each of them is kept where it was typed, and the seven that are whitespace to Python are "
+    "kept as a space.",
+    "**What remains of the limit.** Unassigned code points and combining marks are counted as "
+    "before, so a reason of 20 of them is still taken.",
+    "Which code points are unassigned and which are combining marks is in the Unicode tables, "
+    "and those differ between Python versions.",
+    "Leaving them out would make the count depend on the version that runs the pilot.",
+    "**A reason taken before this note** stays in the record as it was typed.",
+    "The count is asked when a command is given, and no stored reason is counted again.",
+    "**Corrected in place.** The second note of 2026-12-08 was headed "
+    f"{KNOWN_LIMIT_AS_IT_STOOD[0]} It said: {KNOWN_LIMIT_AS_IT_STOOD[1]} It said of the rule: "
+    f"{KNOWN_LIMIT_AS_IT_STOOD[2]} It said of its test that it {KNOWN_LIMIT_AS_IT_STOOD[3]} The "
+    "note now says what was counted until this one.",
+    "Section 4 of the runbook said the same and is corrected in the same way.",
+    "**Unchanged.** Decision 2 and the format characters, which are still found by their "
+    "general category.",
+    "The minimums, the errors, the states and the transitions, the three scenario scripts, the "
+    "dated rehearsal of 2026-10-06 and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_unreadable_text.py` holds the list, each of "
+    "the eight texts, the seven control characters that are whitespace to Python, the three "
+    "that stay whitespace, the count under other Unicode tables and a reason taken before this "
+    "note.",
+    "`supervised-agent/tests/test_pilot_reopen_review.py` refuses such a reason for each of the "
+    "four commands and takes one of the characters that are still counted.",
+)
+# The changelog entry of that change, in full.
+UNREADABLE_ENTRY = (
+    "- Pilot: a reason nobody can read does not count as a reason. "
+    "The reasons of `decline`, `mark_duplicate`, `withdraw`, `reopen_review` and `snooze`, the "
+    "question of a snooze, the answer to it and a clarification question each need a number of "
+    "visible characters. "
+    "The count left out format characters and a fixed list of default-ignorable code points, "
+    "and counted every other character. "
+    "A text of control characters, of blank Braille patterns (U+2800), of object replacement "
+    "characters (U+FFFC) or of private-use code points was therefore taken: on 20 of them "
+    "`reopen_review` cancelled a final approval, `decline`, `mark_duplicate` and `withdraw` "
+    "closed a matter, and `snooze` paused one. "
+    "An independent review of 2026-12-07 found it, and a second note of 2026-12-08 in [ADR "
+    "0010](docs/adr/0010-triage-verbs.md) recorded it as a known limit. "
+    "The owner's delegate decided it on 2026-12-08, under the owner's decision of 2026-12-01 on "
+    "the next steps. "
+    "The fixed list is extended (`_UNREADABLE` in `supervised-agent/src/pilot/service.py`). "
+    "Not counted any more are the C0 control characters other than tab, line feed and carriage "
+    "return, U+007F, the C1 control characters (U+0080 to U+009F), U+2800, U+FFFC and the "
+    "private-use code points (U+E000 to U+F8FF, U+F0000 to U+FFFFD and U+100000 to U+10FFFD). "
+    "A fixed list does not depend on the Unicode tables of the Python version. "
+    "Each of the eight texts refuses a text of such characters with the error it had, 409 "
+    "`transition_blocked` with the count or 422 `invalid_command`. "
+    "Tab, line feed and carriage return are whitespace as before, and a run of whitespace "
+    "counts as one character. "
+    "Seven of the control characters are whitespace to Python (U+000B, U+000C, U+001C to U+001F "
+    "and U+0085). "
+    "A run of them counted as one character and is not counted now, so a reason of 19 letters "
+    "with one of them between two words is refused where it was taken. "
+    "What is kept did not change: the text as typed, with runs of whitespace collapsed to one "
+    "space, which is also what is kept of a run of those seven. "
+    "Unassigned code points and combining marks are counted as before, so a reason of 20 of "
+    "them is still taken. "
+    "Naming them would need the Unicode tables, and that part of the limit remains. "
+    "The second note is corrected in place, a third note of 2026-12-08 records the decision, "
+    "and the runbook and the API guide state the rule. "
+    "No state, transition, error or schema changes. "
+    "None of the three scenario scripts types such a character, and a fresh rehearsal passes "
+    "the 27 checks of the dated one with the same steps. "
+    "Tests: `supervised-agent/tests/test_pilot_unreadable_text.py` and "
+    "`supervised-agent/tests/test_pilot_reopen_review.py`."
 )
 # The changelog entry of that change, in full.
 OLDER_STORE_ENTRY = (
@@ -2124,11 +2245,11 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
         # decision and its confirmation, as the first dated note. The note of 2026-12-07
-        # and the two of 2026-12-08 follow it and stand before the alternatives.
+        # and the three of 2026-12-08 follow it and stand before the alternatives.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08"],
+            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08", "2026-12-08"],
         )
         before, after = text.split("\nNote (2026-11-30):", 1)
         self.assertIn("\nConfirmed: 2026-11-20,", before)
@@ -2170,8 +2291,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("a listed matter document", _flat(text.split("\nNote (2026-11-30):")[0]))
 
     def test_the_triage_record_says_that_the_exclusion_is_asked_of_the_intake(self) -> None:
-        # The first note of 2026-12-08 is held in full. The note on a known limit of the
-        # reasons follows it.
+        # The first note of 2026-12-08 is held in full. The two notes on the characters of
+        # a reason that nobody can read follow it.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         earlier, after = text.split("\nNote (2026-12-08):", 1)
         note = after.split("\nNote (2026-12-08):", 1)[0]
@@ -2199,11 +2320,12 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertEqual(service.count("self._scope_exclusions("), 3)
 
     def test_the_triage_record_names_a_known_limit_of_the_reasons(self) -> None:
-        # The second note of 2026-12-08 is the last dated note of the record and is held
-        # in full. It records a limit and changes no rule: Decision 2 stands as it was.
+        # The second note of 2026-12-08 is held in full. It recorded a limit and changed no
+        # rule. The third note of that day closed the limit for the characters a fixed list
+        # can name, so the second says what was counted until then.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
-        note, rest = text.split("\nNote (2026-12-08):")[2].split("\n## ", 1)
-        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        note = text.split("\nNote (2026-12-08):")[2]
+        self.assertNotIn("\n## ", note)
         self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(KNOWN_LIMIT_NOTE))
         self.assertIn(
             "format characters (general category Cf, such as a zero-width space or a word "
@@ -2217,6 +2339,66 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertEqual(service.count("def _visible_length(text: str) -> int:"), 1)
         self.assertEqual(service.count("_visible_length("), 4)
         self.assertEqual(service.count("_require_visible_text("), 6)
+
+    def test_the_triage_record_says_that_a_reason_nobody_can_read_does_not_count(self) -> None:
+        # The third note of 2026-12-08 is the last dated note of the record and is held in
+        # full. It names the decision with its day and the owner's decision it was taken
+        # under.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        note, rest = text.split("\nNote (2026-12-08):")[3].split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(UNREADABLE_NOTE))
+        # What the second note said is quoted in the third once, as what stood there, and
+        # no other part of the record says it any more.
+        flat = _flat(text)
+        for said in KNOWN_LIMIT_AS_IT_STOOD:
+            with self.subTest(said[:50]):
+                self.assertEqual(flat.count(said.strip('"')), 1)
+                self.assertEqual(_flat("Note (2026-12-08):" + note).count(said), 1)
+        # The code points the note names are the ones the list in the service holds: the
+        # pattern is read out of the source and nothing of the pilot is run.
+        named: set[int] = set()
+        for first, last in re.findall(
+            r"U\+([0-9A-F]{4,6})(?: to U\+([0-9A-F]{4,6}))?", UNREADABLE_NOT_COUNTED
+        ):
+            named.update(range(int(first, 16), int(last or first, 16) + 1))
+        self.assertEqual(len(named), 29 + 33 + 2 + 6400 + 65534 + 65534)
+        self.assertFalse(named & {0x09, 0x0A, 0x0D})
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        [pattern] = [
+            ast.literal_eval(node.value.args[0])
+            for node in ast.parse(service).body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and [getattr(target, "id", None) for target in node.targets] == ["_UNREADABLE"]
+        ]
+        unreadable = re.compile(pattern)
+        self.assertEqual(
+            {point for point in range(0x110000) if unreadable.fullmatch(chr(point))}, named
+        )
+        # The count leaves the list out, and it is the one count: no other place of the
+        # service reads the list.
+        self.assertEqual(service.count("_UNREADABLE.sub("), 1)
+        self.assertEqual(service.count("_UNREADABLE"), 3)
+
+    def test_the_changelog_says_that_a_reason_nobody_can_read_does_not_count(self) -> None:
+        # New entries go on top of their subsection: it stands above the entry that was the
+        # first one until then. It is found by its text and not by its place, so a later
+        # entry can stand on top of it.
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(UNREADABLE_ENTRY), 1)
+        self.assertLess(fixed.index(UNREADABLE_ENTRY), fixed.index(NO_OFFER_ENTRY))
+        # The entry names the code points the record names.
+        for named in (
+            "(U+0080 to U+009F)",
+            "(U+E000 to U+F8FF, U+F0000 to U+FFFFD and U+100000 to U+10FFFD)",
+            "U+000B, U+000C, U+001C to U+001F and U+0085",
+        ):
+            with self.subTest(named):
+                self.assertIn(named, UNREADABLE_ENTRY)
+                self.assertIn(named, " ".join(UNREADABLE_NOTE))
 
     def test_the_changelog_says_that_an_older_matter_is_held_as_well(self) -> None:
         fixed = _fixed_entries("- ")
@@ -3530,7 +3712,9 @@ class CommandsAndListedFilesRecordTest(unittest.TestCase):
         # New entries go on top of their subsection: it stands above the entry it builds
         # on, which names it.
         self.assertLess(fixed.index(NO_OFFER_ENTRY), fixed.index(LISTED_FILES_ENTRY))
-        self.assertEqual(fixed.index(NO_OFFER_ENTRY), 0)
+        # It was the first entry until the one on a reason nobody can read was put on top
+        # of it on the same day.
+        self.assertEqual(fixed.index(NO_OFFER_ENTRY), fixed.index(UNREADABLE_ENTRY) + 1)
 
     def test_the_changelog_says_that_an_export_writes_no_file(self) -> None:
         fixed = _fixed_entries("- ")

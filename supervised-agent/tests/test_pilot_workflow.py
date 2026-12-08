@@ -426,7 +426,16 @@ def test_a_recorded_approval_keeps_counting_because_its_approver_cannot_change(
     assert before.eligible and event_types(service, matter_id) == events
 
 
-@pytest.mark.parametrize("blank", ["\u200b", "\u2060", "\u034f", "\u3164"])
+@pytest.mark.parametrize(
+    "blank",
+    [
+        *("\u200b", "\u2060", "\u034f", "\u3164"),
+        # Not counted either since 2026-12-08: a control character, a braille blank, an
+        # object replacement character and a private-use code point.
+        *("\u0001", "\u009f", "\u2800", "\ufffc", "\ue000", "\U0010fffd"),
+    ],
+    ids=lambda c: f"U+{ord(c):04X}",
+)
 def test_a_clarification_question_counts_only_what_the_requester_sees(tmp_path, blank) -> None:
     # The requester is told "Answer the open question below.", so a question that reads
     # empty would ask nothing.
