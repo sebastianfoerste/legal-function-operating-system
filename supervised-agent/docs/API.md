@@ -381,8 +381,9 @@ review was reopened after it was prepared."}`, and the package route answers 403
 that sentence. The requester's `requester_status` has the stage `in_review` and does not
 carry the reason. From `review` the existing commands apply, and `approve` and
 `prepare_delivery` give a new approval and a new package. In every other state the
-command is answered 409 `transition_blocked`, or 403 `permission_denied` to an actor who
-is not on the matter in one of the three roles.
+command is answered 409 `transition_blocked` to an actor who is on the matter, its
+requester included. An actor who is not on the matter is answered 403 `permission_denied`
+in every state, and so is the requester in `approved` and `ready_for_delivery`.
 
 `package` is the answer to whether a package may be opened. The lists of manifests in the
 matter view do not say it. In a requester's view, `delivery` holds the manifest of the

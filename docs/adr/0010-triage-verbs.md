@@ -269,8 +269,8 @@ refused.
   cause is shown to them.
 - **A version built before 2026-12-07** stores no exclusion for a document it lists. Since
   2026-12-08 the exclusion is asked of the intake of such a version as well, so its matter
-  is held as one built since that day is (the note of 2026-12-08). Its next version is
-  built with the exclusion.
+  is held as one built since that day is (the first note of 2026-12-08). Its next version
+  is built with the exclusion.
 - **The scripts.** None of the three scenario scripts lists a matter document, so their
   steps and the dated rehearsal of 2026-10-06 are unchanged.
 - **Corrected in place.** The note of 2026-11-30 said: "No state and no transition is
@@ -322,6 +322,27 @@ no matter document." An independent review of 2026-12-07 found it.
   older store in triage and one that passed triage.
   `supervised-agent/tests/test_pilot_package_standing.py` holds one that was approved
   before 2026-11-30.
+
+Note (2026-12-08): a known limit of the reasons, recorded and not closed. Decision 2
+counts the characters of a reason that a reader sees: a run of whitespace counts as one,
+and format characters and the default-ignorable code points of a fixed list are not
+counted. Every other character is counted, also one that a screen draws as a blank or
+does not draw: a control character, a braille blank (U+2800), a private-use code point or
+an unassigned one. A reason of 20 such characters is therefore taken. An independent
+review of 2026-12-07 found it for `reopen_review` ([ADR 0014](0014-reopen-review.md)),
+which counts its reason by this rule and cancels a final approval on such a reason.
+`decline`, `mark_duplicate` and `withdraw` take one in the same way and close the matter
+on it.
+
+- **Why it is not closed.** The rule was not changed by what was built since. It is the
+  one this record decided and the runbook states, and every reason and question the pilot
+  counts goes by it (`_visible_length` in `supervised-agent/src/pilot/service.py`). Which
+  further characters do not count is a change to that rule for every command at once, and
+  the owner has not decided it.
+- **What the record keeps.** The reason is stored as typed in the event of the command,
+  with the actor who gave it.
+- **Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` takes such a reason for
+  each of the four commands.
 
 ## Alternatives rejected
 

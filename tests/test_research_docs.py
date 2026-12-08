@@ -1019,7 +1019,7 @@ TRIAGE_HOLD_NOTE = (
     "No cause is shown to them.",
     "**A version built before 2026-12-07** stores no exclusion for a document it lists.",
     "Since 2026-12-08 the exclusion is asked of the intake of such a version as well, so its "
-    "matter is held as one built since that day is (the note of 2026-12-08).",
+    "matter is held as one built since that day is (the first note of 2026-12-08).",
     "Its next version is built with the exclusion.",
     "**The scripts.** None of the three scenario scripts lists a matter document, so their "
     "steps and the dated rehearsal of 2026-10-06 are unchanged.",
@@ -1140,6 +1140,32 @@ OLDER_STORE_NOTE = (
     "store in triage and one that passed triage.",
     "`supervised-agent/tests/test_pilot_package_standing.py` holds one that was approved before "
     "2026-11-30.",
+)
+# The second note of 2026-12-08 in ADR 0010, in full: a known limit of the reasons, found by
+# an independent review and not closed, because it is the rule of the record itself.
+KNOWN_LIMIT_NOTE = (
+    "Note (2026-12-08): a known limit of the reasons, recorded and not closed.",
+    "Decision 2 counts the characters of a reason that a reader sees: a run of whitespace "
+    "counts as one, and format characters and the default-ignorable code points of a fixed "
+    "list are not counted.",
+    "Every other character is counted, also one that a screen draws as a blank or does not "
+    "draw: a control character, a braille blank (U+2800), a private-use code point or an "
+    "unassigned one.",
+    "A reason of 20 such characters is therefore taken.",
+    "An independent review of 2026-12-07 found it for `reopen_review` ([ADR "
+    "0014](0014-reopen-review.md)), which counts its reason by this rule and cancels a final "
+    "approval on such a reason.",
+    "`decline`, `mark_duplicate` and `withdraw` take one in the same way and close the matter "
+    "on it.",
+    "**Why it is not closed.** The rule was not changed by what was built since.",
+    "It is the one this record decided and the runbook states, and every reason and question "
+    "the pilot counts goes by it (`_visible_length` in `supervised-agent/src/pilot/service.py`).",
+    "Which further characters do not count is a change to that rule for every command at once, "
+    "and the owner has not decided it.",
+    "**What the record keeps.** The reason is stored as typed in the event of the command, with "
+    "the actor who gave it.",
+    "**Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` takes such a reason for "
+    "each of the four commands.",
 )
 # The changelog entry of that change, in full.
 OLDER_STORE_ENTRY = (
@@ -2097,12 +2123,12 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
 
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
-        # decision and its confirmation, as the first dated note. The notes of 2026-12-07
-        # and 2026-12-08 follow it and stand before the alternatives.
+        # decision and its confirmation, as the first dated note. The note of 2026-12-07
+        # and the two of 2026-12-08 follow it and stand before the alternatives.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30", "2026-12-07", "2026-12-08"],
+            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08"],
         )
         before, after = text.split("\nNote (2026-11-30):", 1)
         self.assertIn("\nConfirmed: 2026-11-20,", before)
@@ -2144,11 +2170,12 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("a listed matter document", _flat(text.split("\nNote (2026-11-30):")[0]))
 
     def test_the_triage_record_says_that_the_exclusion_is_asked_of_the_intake(self) -> None:
-        # The note of 2026-12-08 is the last dated note of the record and is held in full.
+        # The first note of 2026-12-08 is held in full. The note on a known limit of the
+        # reasons follows it.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         earlier, after = text.split("\nNote (2026-12-08):", 1)
-        note, rest = after.split("\n## ", 1)
-        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        note = after.split("\nNote (2026-12-08):", 1)[0]
+        self.assertNotIn("\n## ", note)
         self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(OLDER_STORE_NOTE))
         # What the note of 2026-12-07 said of an older version is quoted in this note once,
         # as what stood there, and no earlier part of the record says it any more. The note
@@ -2170,6 +2197,26 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         )
         self.assertEqual(service.count("def _scope_exclusions(body: VersionBody)"), 1)
         self.assertEqual(service.count("self._scope_exclusions("), 3)
+
+    def test_the_triage_record_names_a_known_limit_of_the_reasons(self) -> None:
+        # The second note of 2026-12-08 is the last dated note of the record and is held
+        # in full. It records a limit and changes no rule: Decision 2 stands as it was.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        note, rest = text.split("\nNote (2026-12-08):")[2].split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(KNOWN_LIMIT_NOTE))
+        self.assertIn(
+            "format characters (general category Cf, such as a zero-width space or a word "
+            "joiner) and, from a fixed list, the other default-ignorable code points",
+            _flat(_section(text, "Decision")),
+        )
+        # The place the note names is the one every reason and question is counted in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(service.count("def _visible_length(text: str) -> int:"), 1)
+        self.assertEqual(service.count("_visible_length("), 4)
+        self.assertEqual(service.count("_require_visible_text("), 6)
 
     def test_the_changelog_says_that_an_older_matter_is_held_as_well(self) -> None:
         fixed = _fixed_entries("- ")

@@ -446,6 +446,54 @@ def test_the_reason_has_to_be_given(tmp_path) -> None:
     assert _tables(api.service, matter) == before
 
 
+# A known limit, recorded and not closed (ADR 0010, second note of 2026-12-08). None of
+# these is drawn as anything a reader can read: a control character, a braille blank, a
+# private-use code point and an unassigned one. Each is counted as a visible character all
+# the same, because only format characters and a fixed list of default-ignorable code
+# points are left out.
+NOBODY_READS = [
+    pytest.param("\u0001", id="a control character"),
+    pytest.param("\u2800", id="a braille blank"),
+    pytest.param("\ue000", id="a private-use code point"),
+    pytest.param("\u0378", id="an unassigned code point"),
+]
+
+
+@pytest.mark.parametrize("character", NOBODY_READS)
+def test_a_known_limit_a_reason_nobody_can_read_is_taken(tmp_path, character: str) -> None:
+    reason = character * 20
+
+    def kept(api: PilotApi, matter: str) -> str:
+        # The event of the command keeps the reason as it was typed, with the actor.
+        event = _tables(api.service, matter)["events"][-1]
+        assert (event["actor_id"], event["note"]) == (OWNER, reason)
+        return str(event["event_type"])
+
+    # `reopen_review` cancels the final approval on it.
+    api, matter = _room(tmp_path / "reopened", *READY[:2])
+    view = _do(api, OWNER, matter, "reopen_review", reason=reason)
+    assert view["matter"]["state"] == "review"
+    approvals = [d for d in view["decisions"] if d["kind"] == "final_approval"]
+    assert approvals and all(d["invalidated_at"] is not None for d in approvals)
+    assert kept(api, matter) == "review_reopened"
+    # `withdraw`, `decline` and `mark_duplicate` close a matter on it.
+    api, matter = _room(tmp_path / "withdrawn", *READY[:2])
+    assert _do(api, OWNER, matter, "withdraw", note=reason)["matter"]["state"] == "closed"
+    assert kept(api, matter) == "matter_withdrawn"
+    api, matter = _room(tmp_path / "declined", "routine", "A02")
+    assert _do(api, OWNER, matter, "decline", reason=reason)["matter"]["state"] == "declined"
+    assert kept(api, matter) == "matter_declined"
+    api, matter = _room(tmp_path / "duplicate", "routine", "A02")
+    other = run_until(api.service, "specialist-revision", "B04")
+    view = _do(api, OWNER, other, "mark_duplicate", original_matter_id=matter, reason=reason)
+    assert view["matter"]["state"] == "duplicate"
+    assert kept(api, other) == "matter_marked_duplicate"
+    # A character the rule does leave out is still not counted: the limit is the list.
+    api, matter = _room(tmp_path / "refused", *READY[:2])
+    status, answer = _post(api, OWNER, matter, "reopen_review", reason="\u200b" * 20)
+    assert (status, answer["error"]) == (409, "transition_blocked")
+
+
 # -- the approval, the sign-offs and the package ------------------------------------------
 
 
@@ -989,6 +1037,27 @@ def test_the_command_is_not_open_in_any_other_state(
         assert "reopen_review" not in allowed
 
 
+@pytest.mark.parametrize(("where", "in_state", "status", "why"), ELSEWHERE)
+def test_in_another_state_the_requester_reads_the_state_and_an_outsider_does_not(
+    tmp_path, where: Any, in_state: str, status: int, why: str
+) -> None:
+    # The requester is on the matter from the start, in none of the three roles. In a state
+    # the command is not open in they are answered as a reviewer on the matter is: 409 with
+    # the state. In the two states it is open in they are answered 403 with their role
+    # (`test_nobody_else_reopens_the_review`). An actor who is not on the matter is answered
+    # 403 in every state and is not told the state.
+    api, matter = where(tmp_path) if callable(where) else _room(tmp_path, *where)
+    assert state(api.service, matter) == in_state
+    answered, answer = _post(api, REQUESTER, matter, "reopen_review", reason=REASON)
+    assert (answered, answer["error"]) == (409, "transition_blocked"), answer
+    told = why if status == 409 else f"reopen_review is not allowed from state {in_state}"
+    assert answer["message"] == f"reopen_review refused; missing evidence: state: {told}"
+    answered, answer = _post(api, OTHER_OWNER, matter, "reopen_review", reason=REASON)
+    assert (answered, answer["error"]) == (403, "permission_denied"), answer
+    assert answer["message"] == f"{OTHER_OWNER} is not assigned to matter {matter}"
+    assert state(api.service, matter) == in_state
+
+
 def test_every_state_is_one_the_command_is_open_in_or_one_it_is_tried_in() -> None:
     open_in = {t.source for t in TRANSITIONS if t.command == "reopen_review"}
     assert open_in == {"approved", "ready_for_delivery"}
@@ -1312,8 +1381,10 @@ API_REOPEN = (
     "reason.",
     "From `review` the existing commands apply, and `approve` and `prepare_delivery` give a "
     "new approval and a new package.",
-    "In every other state the command is answered 409 `transition_blocked`, or 403 "
-    "`permission_denied` to an actor who is not on the matter in one of the three roles.",
+    "In every other state the command is answered 409 `transition_blocked` to an actor who is "
+    "on the matter, its requester included.",
+    "An actor who is not on the matter is answered 403 `permission_denied` in every state, and "
+    "so is the requester in `approved` and `ready_for_delivery`.",
 )
 
 
@@ -1346,6 +1417,19 @@ def test_the_runbook_has_the_command_in_its_tables_and_says_what_it_does() -> No
         "`reopen_review` need, a run of whitespace counts as one character and invisible "
         "characters"
     ) in states
+    # The known limit of that rule stands beside it, and the test of the limit runs it.
+    for sentence in (
+        "Every other character is counted, also one that a screen draws as a blank or does not "
+        "draw: a control character, a braille blank (U+2800), a private-use code point or an "
+        "unassigned one.",
+        "A reason of 20 such characters is taken, so `reopen_review` cancels a final approval, "
+        "and `decline`, `mark_duplicate` and `withdraw` close a matter, on a reason nobody can "
+        "read.",
+        "This is a known limit, recorded and not closed (second note of 2026-12-08 in the "
+        "record named below).",
+        "The decision is recorded in the parent repository as `docs/adr/0010-triage-verbs.md`.",
+    ):
+        assert states.count(sentence) == 1, sentence
     # Section 5: the command is one of the four that record a review decision.
     assert (
         "`approve`, `request_revision`, `reopen_review` and `withdraw` record a review "
