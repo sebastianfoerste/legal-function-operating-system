@@ -138,7 +138,7 @@ def test_an_approval_of_the_earlier_recipe_is_not_said_to_predate_a_change() -> 
     base = _stateful().required_decisions[0].model_dump()
     earlier, other = "e" * 64, "0" * 64
 
-    def detail(review_hash: str, given: str | None) -> str:
+    def detail(review_hash: str | None, given: str | None) -> str:
         decision = RequiredDecision(**{**base, "review_hash": review_hash})
         stateful = _stateful(required_decisions=[decision], earlier_review_hash=given)
         checks = evaluate_export_eligibility(_context(stateful=stateful)).checks
@@ -154,6 +154,12 @@ def test_an_approval_of_the_earlier_recipe_is_not_said_to_predate_a_change() -> 
     predates = f"fail: {requirement} predates a later change decision or comment resolution"
     assert detail(earlier, None) == predates
     assert detail(other, earlier) == predates
+    # A decision that carries no reviewed state at all, in a store edited by hand, is not
+    # bound to the earlier recipe because the caller gave no earlier hash either. Until
+    # 2026-12-01 the two were compared as they were, nothing with nothing, and the gate
+    # said the sentence on the earlier recipe of an approval that is bound to nothing.
+    assert detail(None, None) == predates
+    assert detail(None, earlier) == predates
     assert detail(base["review_hash"], earlier).startswith("pass: ")
 
 

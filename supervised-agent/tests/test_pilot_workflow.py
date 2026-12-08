@@ -987,6 +987,7 @@ def test_no_actor_and_no_command_moves_the_blocked_matter(tmp_path) -> None:
         },
         "specialist_signoff": {"note": "No objection from privacy on this matter."},
         "request_revision": {"comment_ids": ["c-001"], "note": "Revise and resubmit this matter."},
+        "reopen_review": {"reason": "Reopen the review of this matter at once."},
         "submit_revision": {"note": "Revised as requested by review."},
         "approve": {"note": APPROVAL},
         "accept_delivery": {"note": "Accepting the package as delivered."},
@@ -1013,7 +1014,9 @@ def test_no_actor_and_no_command_moves_the_blocked_matter(tmp_path) -> None:
                     actor, matter_id, command, revision(service, matter_id), arguments.get(command)
                 )
             attempts += 1
-    assert attempts == 19 * len(actors)  # 17, and answering or ending a snooze that is not there
+    # 17, answering or ending a snooze that is not there, and reopening a review (ADR 0014)
+    assert attempts == 20 * len(actors)
+    assert len(service.COMMANDS) == 20 + len(skipped)
     assert state(service, matter_id) == "triage"
     with service.store.reading() as connection:
         for table in ("deliverable_manifests", "decisions"):
@@ -1031,6 +1034,11 @@ def test_no_actor_and_no_command_moves_the_blocked_matter(tmp_path) -> None:
         "pilot_scope_met",
         "decision_authority_agreed",
     }
+    # One charter exclusion holds it. The script lists no matter document, so the exclusion
+    # of 2026-12-07 for a listed document is not counted here.
+    assert view["version"]["scope_exclusions"] == [
+        "a request for uncapped liability is outside the pilot"
+    ]
     assert "confidential" in json.dumps(
         view["allowed"]
     ) and "internal-pricing-memo" not in json.dumps(view["allowed"])

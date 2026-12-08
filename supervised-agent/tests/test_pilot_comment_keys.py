@@ -644,16 +644,19 @@ def test_the_runbook_says_what_a_comment_is_keyed_by_and_what_a_lost_one_shows()
         "one matter never replaces a comment on another.\n"
     ) in versions
 
-    # The paragraph on the check of the rehearsal, in full. It ends the section.
+    # The paragraph on the check of the rehearsal, in full: it is one paragraph of the
+    # section, whatever stands before or after it. Until 2026-12-01 it was held as the end
+    # of the section, so a paragraph added after it failed here although this one was as
+    # it is.
     rehearse = runbook.split("## 2. Rehearse before every trial session", 1)[1].split("\n## ", 1)[0]
-    assert rehearse.endswith(
-        "\n\nThe last process also looks at every matter of the store for a comment that the "
+    assert (
+        "The last process also looks at every matter of the store for a comment that the "
         "matter's records name and the store does not hold. It lists the check "
         f'"{CHECK.format("<matter>")}" only where it fails, with the ids, so the report of a '
         "store that lost no comment has the checks it always had. For a coverage gap it asks "
         "every version of the matter, where the export gate asks the current one. Section 9 "
-        "says what a lost comment means.\n"
-    )
+        "says what a lost comment means."
+    ) in rehearse.strip().split("\n\n")
 
     rows = runbook.split("## 9. Recovery and troubleshooting", 1)[1].splitlines()
     hold = HOLD.format("c-001")

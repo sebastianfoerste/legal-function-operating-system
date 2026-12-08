@@ -21,7 +21,7 @@ One workflow: a customer's marked-up draft of the supplier's SaaS master subscri
 
 ### Eligible matters
 
-A matter is eligible when all of the following hold. The software checks each condition at triage; the first four come from the parent operating system's rules. Since 2026-11-30 it checks `pilot_scope_met` again at the final approval, because an amendment after triage can change the inputs that condition reads.
+A matter is eligible when all of the following hold. The software checks each condition at triage; the first four come from the parent operating system's rules. Since 2026-11-30 it checks `pilot_scope_met` again at the final approval, because an amendment after triage can change the inputs that condition reads. Since 2026-12-07 `pilot_scope_met` also holds a request that lists a matter document; the owner decided it on 2026-12-01.
 
 | Condition | Checked by |
 | --- | --- |
@@ -29,6 +29,7 @@ A matter is eligible when all of the following hold. The software checks each co
 | Contract value is at most EUR 1m | `pilot_scope_met` |
 | The parent rules keep the matter in-house | `pilot_scope_met` |
 | No uncapped liability is requested, and no personal data leaves the EEA | `pilot_scope_met` |
+| The request lists no matter document | `pilot_scope_met` |
 | Every source reference passes the source boundary without blocker or warning | `sources_usable` |
 | The draft is a DOCX file within the supported subset | `intake_complete`, coverage gaps |
 | The five required facts and the requester's instructions are present | `intake_complete` |
@@ -40,6 +41,7 @@ A matter is eligible when all of the following hold. The software checks each co
 - A request for uncapped supplier liability.
 - A transfer of personal data outside the EEA.
 - Any matter the parent rules refer to external counsel.
+- A request that lists a matter document. The pilot does not check listed documents, so a final approval over one would allow no delivery package.
 - Disputes, employment, corporate and regulatory matters.
 - Any client, candidate, privileged or confidential source material. Those source prefixes stop document processing.
 - Drafts whose relevant clauses sit in tables, text boxes, headers, footnotes or content controls, unless a person records how that content was reviewed.

@@ -58,6 +58,7 @@ from src.pilot.models import (
 )
 from src.pilot.onboarding import missing_tasks
 from src.pilot.parent_bridge import (
+    LISTED_DOCUMENT_EXCLUSION,
     pilot_scope_exclusions,
     required_approval_tier,
     route,
@@ -108,6 +109,12 @@ PACKAGE_CHANGED = (
     "The package prepared earlier is no longer approved: the matter changed after it was "
     "prepared."
 )
+# Said where the matter left the delivery of that package by ``reopen_review``: nothing in
+# the matter has to have changed (``PilotService._left_by_reopening``).
+PACKAGE_REVIEW_REOPENED = (
+    "The package prepared earlier is no longer approved: the review was reopened after it was "
+    "prepared."
+)
 # Said where the service cannot say that the matter changed after the package was prepared
 # (``PilotService._why_the_delivery_ended``). It names no cause.
 PACKAGE_NOT_APPROVED_NOW = (
@@ -117,6 +124,62 @@ PACKAGE_NOT_THE_ACCEPTED_ONE = (
     "The package stored for this matter cannot be opened: it is not the package whose "
     "delivery was accepted."
 )
+# The page of a delivery package that the package route serves.
+PACKAGE_PAGE = "customer-package.html"
+# What the id of a new matter has to be. The id is the first part of the folder the exports
+# of the matter are written into (``PilotService._export_folder``), so it is one folder
+# name, and one that is the same folder on every file system the pilot runs on and its
+# back-up is copied to. That asks more than ``is_one_folder_name``: no separator of another
+# platform (a backslash, a colon), no space, no control character, no letter outside A to
+# Z, which a file system can store in two forms, no dot at the end, which some drop, no
+# dot or hyphen at the start, and a length well inside what a folder name can have.
+MATTER_ID_RULE = (
+    "a matter id is one folder name of 1 to 64 characters, made of the letters A to Z and a "
+    "to z, the digits, the hyphen, the underscore and the dot; it begins with a letter or a "
+    "digit and does not end with a dot"
+)
+_NEW_MATTER_ID = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?")
+
+
+def is_one_folder_name(matter_id: str) -> bool:
+    """Whether the id of a matter is one folder name. The one place that asks.
+
+    The id is asked as text, before any path is resolved: ``.`` and ``..`` are no folder
+    name, and neither is an id with a path separator. ``PM-A/``, ``./PM-A`` and
+    ``x/../PM-A`` all resolve to the folder of matter ``PM-A``, so the path such an id
+    resolves to says nothing. The export guard asks this of the id of a stored matter, and
+    ``new_matter_id_problem`` asks it, and more, of the id of a matter that is opened.
+    """
+
+    return matter_id not in {".", ".."} and Path(matter_id).name == matter_id
+
+
+def is_one_file_name(name: str) -> bool:
+    """Whether a file a manifest lists is named by one plain name in its folder.
+
+    What ``is_one_folder_name`` asks of the id of a matter, asked of the name of a file:
+    one name, no ``..``, no path. An empty name is none either; it names the folder.
+    """
+
+    return name != "" and is_one_folder_name(name)
+
+
+def new_matter_id_problem(matter_id: object) -> str | None:
+    """Why no matter is opened under ``matter_id``, or ``None`` where one may be.
+
+    Asked by ``PilotService.create_matter``, the one way a matter is opened, since
+    2026-12-01. Until then a matter was opened under any text and could then never be
+    exported where its id was not one folder name. The sentence says the rule and repeats
+    nothing of the id, which can be long or hold what cannot be shown.
+    """
+
+    if (
+        isinstance(matter_id, str)
+        and is_one_folder_name(matter_id)
+        and _NEW_MATTER_ID.fullmatch(matter_id)
+    ):
+        return None
+    return f"no matter is opened under this id: {MATTER_ID_RULE}"
 
 
 class PilotError(Exception):
@@ -620,6 +683,8 @@ class PilotService:
         same fields (``deliverable.MANIFEST_FIELDS``). The folder it names is read with
         them: a manifest whose folder is not a folder of its matter under the export root
         cannot be read either (``_manifest_folder``), for every reader of the manifest.
+        The files it lists are read apart, by the readers that open them or act on the
+        package (``_listed_files``).
         """
 
         what = f"a manifest of matter {row['matter_id']}"
@@ -647,7 +712,7 @@ class PilotService:
         ``x/../PM-A`` all resolve to the folder of matter ``PM-A``.
         """
 
-        if matter_id in {".", ".."} or Path(matter_id).name != matter_id:
+        if not is_one_folder_name(matter_id):
             return None
         try:
             root = self.export_root.resolve()
@@ -677,6 +742,95 @@ class PilotService:
                 matter_id,
             )
         return path
+
+    def _listed_files(self, matter_id: str, body: Mapping[str, Any]) -> list[tuple[str, str]]:
+        """The files a stored manifest lists: the name and the recorded SHA-256 of each.
+
+        A manifest lists the files of its export by their names in its own folder
+        (``deliverable._write``). The stored text is not trusted here either. A name that
+        is not one plain file name (``..``, an absolute path, a name with a separator)
+        would be joined to the folder and lead out of it. So an entry that is no object
+        with a text ``sha256`` and a text ``name`` that is one file name is a problem in
+        the field ``files``, answered in the words of every other stored row that cannot
+        be read. The error names the matter and repeats nothing of the stored text, and
+        no file is opened.
+
+        Asked by the readers that open what a manifest lists or act on the package: the
+        package route, ``accept_delivery`` and ``pilot verify``, and since 2026-12-08 a
+        view of the matter, for the one manifest whose package it would offer
+        (``_read_for_view``). A view opens no file, and a reviewer's view passes the list
+        of every manifest on as it is stored (``_manifest_body``).
+        """
+
+        listed = []
+        for entry in body["files"]:
+            name, digest = (
+                (entry.get("name"), entry.get("sha256")) if type(entry) is dict else (None, None)
+            )
+            if not (isinstance(name, str) and isinstance(digest, str) and is_one_file_name(name)):
+                raise self._unreadable(
+                    f"a manifest of matter {matter_id}",
+                    "manifest",
+                    [("files", "not_a_plain_file_name_in_the_folder_of_the_manifest")],
+                    matter_id,
+                )
+            listed.append((name, digest))
+        return listed
+
+    @staticmethod
+    def _leads_out(folder: Path, name: str) -> bool:
+        """Whether ``name`` in ``folder`` is a link that leads out of that folder.
+
+        ``folder`` is the resolved folder of a manifest (``_manifest_folder``) and ``name``
+        one plain file name. The application writes plain files, so a link there was put
+        in by hand, and a reader that followed it would open a file from anywhere on the
+        machine as a file of the package. A link to a file in the same folder stays inside
+        it and is followed. A name that is no path at all leads nowhere and counts as out.
+        """
+
+        try:
+            return (folder / name).resolve().parent != folder
+        except (OSError, RuntimeError, ValueError):
+            return True
+
+    def _standing_manifest(
+        self, ctx: _Ctx, standing: sqlite3.Row | None = None
+    ) -> tuple[dict[str, Any], Path]:
+        """The manifest and the folder of the package whose delivery stands, or a refusal.
+
+        The one place that asks whether the package that is offered can be opened. The
+        package route asks here before it opens the page, and ``accept_delivery`` before
+        it records the acceptance, so both refuse in the same words: with the reason of a
+        delivery that does not stand, or with the error of a stored manifest that cannot
+        be read. That error covers the text of the manifest, the folder it names, the
+        files it lists, and a package page that is a link out of that folder, which no
+        reader follows. Whether the page is there at all is the route's own question,
+        because only the route opens it. Reads only.
+
+        Since 2026-12-08 every view of the matter and the requester's list ask here too,
+        before they offer the package (``_read_for_view``). They hand in the manifest
+        ``_standing_package`` gave them as ``standing``, so the delivery is not asked a
+        second time. Until that day a view went by the delivery alone, and a requester
+        was told to accept a delivery that the route and ``accept_delivery`` refused. No
+        file is opened here: the names are stored text, and the link is resolved, not
+        followed.
+        """
+
+        if standing is None:
+            standing, reason = self._standing_package(ctx)
+            if standing is None:
+                raise PermissionDeniedError(reason or NO_PACKAGE)
+        body = self._manifest_body(standing)
+        self._listed_files(ctx.matter_id, body)
+        folder = self._manifest_folder(ctx.matter_id, body)
+        if self._leads_out(folder, PACKAGE_PAGE):
+            raise self._unreadable(
+                f"a manifest of matter {ctx.matter_id}",
+                "manifest",
+                [("files", "a_link_that_leads_out_of_the_folder_of_the_manifest")],
+                ctx.matter_id,
+            )
+        return body, folder
 
     # What the folder of an export is called. The first export of a kind for a version
     # has the folder by this name; a later one for the same version has the name with its
@@ -1142,16 +1296,40 @@ class PilotService:
         ]
         return (not unusable, "; ".join(unusable) or "all source references pass the boundary")
 
+    @staticmethod
+    def _scope_exclusions(body: VersionBody) -> list[str]:
+        """The charter exclusions of a version, as every reader of them is answered.
+
+        They are the ones stored with the version when it was built, and one that is asked
+        of the intake here: a listed matter document. Since 2026-12-07 a version that lists
+        one is built with that exclusion (``pilot_scope_exclusions``). A version built
+        before that day stores none for it, and until 2026-12-08 only the stored ones were
+        read, so such a matter still passed triage and was shown ``pilot_scope_met`` as met.
+        The exclusion is added here where the intake lists a document and the stored list
+        does not hold it. Nothing is written: the stored version stays as it was built.
+
+        The one place that answers it. ``pilot_scope_met``, the hold of the export gate and
+        the ``scope_exclusions`` of a reviewer's view ask here, and the shared contract
+        reads the view, so none of them can say of one matter what another does not.
+        """
+
+        exclusions = list(body.scope_exclusions)
+        if body.intake.matter.documents and LISTED_DOCUMENT_EXCLUSION not in exclusions:
+            exclusions.append(LISTED_DOCUMENT_EXCLUSION)
+        return exclusions
+
     def _ev_pilot_scope_met(self, ctx: _Ctx) -> tuple[bool, str]:
         """The pilot scope hold. ``complete_triage`` asks it, and ``approve`` since 2026-11-30.
 
-        The exclusions are the ones stored with the version when it was built, which the
+        The exclusions are the ones of the version (``_scope_exclusions``), which the
         export gate holds a package on as well (``_eligibility``). An amendment after
         triage can bring a matter under one. Such a matter is not approved: no package
-        could be prepared from the approval until the matter is amended again.
+        could be prepared from the approval until the matter is amended again. Since
+        2026-12-07 a listed matter document is one of them (``pilot_scope_exclusions``), so
+        a matter that lists one does not leave triage, whenever its version was built.
         """
 
-        exclusions = ctx.body.scope_exclusions
+        exclusions = self._scope_exclusions(ctx.body)
         return (not exclusions, "; ".join(exclusions) or "inside the pilot charter")
 
     def _ev_listed_documents_checked(self, ctx: _Ctx) -> tuple[bool, str]:
@@ -1165,6 +1343,8 @@ class PilotService:
         export over such a record (``unverified_documents``, the rule the decision itself
         asks), and the export gate then fails its check of the assessment. The gate is not
         asked here. Until 2026-11-30 such a matter was approved and could get no package.
+        A version that lists a document fails ``pilot_scope_met`` as well, whenever it was
+        built (``_scope_exclusions``).
         """
 
         unverified = unverified_documents(ctx.body.assessment)
@@ -1226,6 +1406,17 @@ class PilotService:
         if unknown:
             return False, f"not an open comment on this matter: {', '.join(unknown)}"
         return True, f"{len(comment_ids)} open comment(s) named"
+
+    def _ev_reopening_reason_recorded(self, ctx: _Ctx) -> tuple[bool, str]:
+        """The reason ``reopen_review`` needs, counted as the reasons of the triage verbs
+        and of a withdrawal are: only the characters a reader sees. A value that is not
+        text counts as no reason."""
+
+        reason = ctx.extra.get("reason")
+        seen = _visible_length(reason) if isinstance(reason, str) else 0
+        if seen < 20:
+            return False, f"the reason has {seen} visible characters; at least 20 are needed"
+        return True, "reason recorded"
 
     def _ev_revision_addressed(self, ctx: _Ctx) -> tuple[bool, str]:
         request = ctx.connection.execute(
@@ -1431,7 +1622,7 @@ class PilotService:
             f"hold: comment {lost} is named in the records of this matter and is not in the store"
             for lost in self._comments_not_in_store(ctx.connection, ctx.matter_id, [body])
         ]
-        open_items += [f"hold: {reason}" for reason in body.scope_exclusions]
+        open_items += [f"hold: {reason}" for reason in self._scope_exclusions(body)]
         open_items += [
             f"hold: source {s.source_ref.split(':', 1)[0]}: requires review"
             for s in body.assessment.source_verifications
@@ -1642,10 +1833,20 @@ class PilotService:
                         matter_id,
                     ),
                 )
+                # The answer to a command is the matter as its actor sees it afterwards.
+                # It is read here, before the command is committed. A stored row that
+                # this view cannot read therefore stops the command with the error that
+                # names the row, and nothing is written. Until 2026-12-01 the view was
+                # read after the command was committed: the command was recorded, a
+                # matter closed for example, and the caller was answered the error.
+                # The two exports write files, which no rollback takes back, so they
+                # read this view once before they write
+                # (``_read_the_answer_before_a_file_is_written``).
+                view = self._view(connection, actor_id, matter_id)
         except (TransitionBlockedError, PermissionDeniedError, ExportBlockedError) as error:
             self._record_refusal(actor_id, matter_id, command, error, stamp or Stamp())
             raise
-        return self.view_matter(actor_id, matter_id)
+        return view
 
     def _record_refusal(
         self, actor_id: str, matter_id: str, command: str, error: Exception, stamp: Stamp
@@ -1689,7 +1890,26 @@ class PilotService:
         playbook: Playbook | None = None,
         stamp: Stamp | None = None,
     ) -> dict[str, Any]:
+        """Open a matter. The one way a matter is opened.
+
+        The route of the API, the script runner and the command line that runs a script
+        all open a matter here. An id that is given has to be one a new matter may have
+        (``new_matter_id_problem``); it is asked first, as text, before the actor is
+        looked up, and the answer is the one to a request that cannot be taken as it is
+        (``PilotError``). An id that is left out or empty is made here. A store written
+        before 2026-12-01 can hold a matter under another id and keeps it.
+
+        An id that differs from the id of a stored matter only in upper and lower case is
+        refused as an id that exists is. Where the file system ignores case the two would
+        share one export folder, and the export of one matter would be written over the
+        files a manifest of the other names.
+        """
+
         stamp = stamp or Stamp()
+        if matter_id is not None and matter_id != "":
+            problem = new_matter_id_problem(matter_id)
+            if problem is not None:
+                raise PilotError(problem)
         with self.store.transaction() as connection:
             actor = self._actor(connection, actor_id)
             if actor.role != "business_requester":
@@ -1701,6 +1921,17 @@ class PilotService:
                 "SELECT 1 FROM matters WHERE matter_id = ?", (matter_id,)
             ).fetchone():
                 raise InvalidCommandError(f"matter {matter_id} already exists")
+            other = connection.execute(
+                "SELECT matter_id FROM matters WHERE lower(matter_id) = lower(?) "
+                "ORDER BY matter_id LIMIT 1",
+                (matter_id,),
+            ).fetchone()
+            if other is not None:
+                raise InvalidCommandError(
+                    f"matter {other['matter_id']} already exists, and {matter_id} differs "
+                    "from it only in upper and lower case: the two would share one export "
+                    "folder where the file system ignores case"
+                )
             connection.execute(
                 "INSERT INTO matters (matter_id, title, state, current_version, revision, "
                 "created_at, updated_at) VALUES (?, ?, 'intake', 1, 1, ?, ?)",
@@ -2340,6 +2571,57 @@ class PilotService:
             actor_id, matter_id, expected_revision, "request_revision", handler, stamp
         )
 
+    def reopen_review(self, actor_id, matter_id, expected_revision, *, reason, stamp=None):
+        """Reopen the review of an approved matter directly. A reviewer types the reason.
+
+        From ``approved`` and from ``ready_for_delivery`` to ``review``, for the roles that
+        may request a revision, whether or not the approval still counts (ADR 0014, the
+        owner's decision of 2026-12-01). It is the way to a new approval where nothing has
+        to be revised: no comment is named, and no revision is requested, answered or
+        submitted.
+
+        It does to the final approval what ``request_revision`` does. Every final approval
+        of the matter is cancelled in the decision record, so no way back to a state in
+        which ``approve`` is open leaves an earlier approval standing
+        (``_bound_by_the_earlier_recipe`` relies on that). The assessment of the version
+        gets a review decision in the same step, so it is not left approved or exportable
+        once its approval is cancelled; it reads ``needs_review``, because no revision was
+        requested. A specialist sign-off is left as it is, as a revision request leaves it:
+        it is bound to the version and its content, which do not change here. A package
+        that was prepared stays stored and is no longer offered. One event records the
+        actor and the reason. Nothing else changes: no version, no comment, no assignment
+        and no row of the decision record is added.
+        """
+
+        def handler(ctx: _Ctx) -> None:
+            ctx.extra["reason"] = reason
+            left = ctx.matter["state"]
+            self._transition(ctx, "reopen_review")
+            text = " ".join(str(reason).split())
+            withdrawn = self._invalidate(
+                ctx, ("final_approval",), f"review reopened by {ctx.actor.actor_id}"
+            )
+            ctx.body.assessment = apply_review_decision(
+                ctx.body.assessment,
+                ReviewDecision(
+                    reviewer=f"{ctx.actor.display_name} [{ctx.actor.actor_id}, simulated role]",
+                    state="needs_review",
+                    note=f"Review reopened: {text}",
+                ),
+                decided_at=ctx.now,
+            )
+            self._save_body(ctx)
+            self._event(
+                ctx,
+                "review_reopened",
+                text,
+                {"from_state": left, "approvals_withdrawn": withdrawn},
+            )
+
+        return self._execute(
+            actor_id, matter_id, expected_revision, "reopen_review", handler, stamp
+        )
+
     def submit_revision(self, actor_id, matter_id, expected_revision, *, note, stamp=None):
         def handler(ctx: _Ctx) -> None:
             text = _require_text(note, 20, "revision note")
@@ -2552,12 +2834,31 @@ class PilotService:
             stamp=stamp,
         )
 
+    def _read_the_answer_before_a_file_is_written(self, ctx: _Ctx) -> None:
+        """Read the view an export is answered with before the export writes a file.
+
+        A command is answered with the matter as its actor sees it afterwards, and a
+        stored row that view cannot read rolls the command back (``_execute``). The rows
+        of a command are rolled back with it. The files of an export are not: they are on
+        the disk when the handler returns. Until 2026-12-08 ``export_internal_review`` on
+        a matter in ``revision_requested`` whose latest revision request could not be read
+        was answered that error and left the files of a draft that no manifest and no
+        event recorded. So the two exports ask here, once they are allowed and before
+        their first file is written, and the error of the row is answered with nothing on
+        the disk. The view read here is the one of the matter before the export. The view
+        ``_execute`` reads afterwards reads the same stored rows and the two the export
+        wrote, the manifest and the event. Reads only.
+        """
+
+        self._view(ctx.connection, ctx.actor.actor_id, ctx.matter_id)
+
     def export_internal_review(self, actor_id, matter_id, expected_revision, *, stamp=None):
         def handler(ctx: _Ctx) -> None:
             self._require_access(ctx, REVIEW_ROLES)
             eligibility = self._eligibility(ctx, "internal_review")
             if not eligibility.eligible:
                 raise ExportBlockedError(eligibility)
+            self._read_the_answer_before_a_file_is_written(ctx)
             started = time.perf_counter()
             manifest = deliverable.write_internal_review_export(
                 self._package_data(ctx, eligibility),
@@ -2582,6 +2883,7 @@ class PilotService:
             eligibility = self._eligibility(ctx, "delivery_package")
             if not eligibility.eligible:
                 raise ExportBlockedError(eligibility)
+            self._read_the_answer_before_a_file_is_written(ctx)
             started = time.perf_counter()
             manifest = deliverable.write_delivery_package(
                 self._package_data(ctx, eligibility),
@@ -2604,6 +2906,10 @@ class PilotService:
         def handler(ctx: _Ctx) -> None:
             ctx.extra["note"] = note
             self._transition(ctx, "accept_delivery")
+            # The acceptance is of the package that stands, so its stored rows are read
+            # as the package route reads them. A manifest that cannot be read stops the
+            # acceptance with the route's error, and nothing is written.
+            self._standing_manifest(ctx)
             ctx.extra["closed_outcome"] = "delivered_locally_and_accepted"
             self._decision(ctx, "acceptance", "accepted", " ".join(note.split()))
             self._event(ctx, "delivery_accepted", "Requester accepted the local delivery package.")
@@ -2651,6 +2957,7 @@ class PilotService:
         "decide_change",
         "specialist_signoff",
         "request_revision",
+        "reopen_review",
         "submit_revision",
         "resume_review",
         "approve",
@@ -2710,11 +3017,17 @@ class PilotService:
         A package is offered only while its delivery stands: while the matter is ready
         for delivery and the evidence ``accept_delivery`` needs holds (asked here, not
         restated, so the two cannot drift apart), and after the requester accepted that
-        delivery. A withdrawal, a revision request, a new version, a comment written,
-        resolved or reopened after the package was prepared, or another final approver
-        in place of the one who approved ends it. A change to a comment ends it for good
-        (``_reviewed_comment``); the earlier approver assigned again brings it back. The
-        stored manifest and its files stay where they are, for the audit trail.
+        delivery. A withdrawal, a revision request, a reopened review, a new version, a
+        comment written, resolved or reopened after the package was prepared, or another
+        final approver in place of the one who approved ends it. A change to a comment
+        ends it for good (``_reviewed_comment``); the earlier approver assigned again
+        brings it back. The stored manifest and its files stay where they are, for the
+        audit trail.
+
+        Whether the package of a delivery that stands can be opened is asked apart, of
+        its stored manifest and its page, in one place for ``accept_delivery``, the route
+        and every view (``_standing_manifest``).
+
         ``(None, None)`` means that no package was ever prepared.
         """
 
@@ -2742,7 +3055,35 @@ class PilotService:
             return None, PACKAGE_NOT_THE_ACCEPTED_ONE
         if outcome == "withdrawn_without_delivery":
             return None, PACKAGE_WITHDRAWN
+        if self._left_by_reopening(ctx):
+            return None, PACKAGE_REVIEW_REOPENED
         return None, PACKAGE_CHANGED
+
+    @staticmethod
+    def _left_by_reopening(ctx: _Ctx) -> bool:
+        """Whether the matter left the delivery of its latest package by ``reopen_review``.
+
+        Asked for a matter that is not ready for delivery and not closed. Three commands
+        take a matter out of ``ready_for_delivery`` while it stays open: a revision
+        request, an amendment that makes a new version, and ``reopen_review``. The answer
+        is yes where the first of their events after the latest package was prepared is
+        the reopening. ``PACKAGE_CHANGED`` says that the matter changed after the package
+        was prepared, and a reopening changes nothing in the matter, so that sentence is
+        not said of it. Where a revision request or a new version came first, the matter
+        did change before any reopening, and the sentence stays as it was. Reads only.
+        """
+
+        after = [
+            row["event_type"]
+            for row in ctx.connection.execute(
+                "SELECT event_type FROM events WHERE matter_id = ? AND seq > (SELECT MAX(seq) "
+                "FROM events WHERE matter_id = ? AND event_type = 'delivery_package_prepared') "
+                "ORDER BY seq",
+                (ctx.matter_id, ctx.matter_id),
+            )
+        ]
+        left = {"revision_requested", "matter_amended", "review_reopened"}
+        return next((name for name in after if name in left), None) == "review_reopened"
 
     def _why_the_delivery_ended(self, ctx: _Ctx, manifest: sqlite3.Row) -> str:
         """The sentence for a matter that stays ready for delivery after its delivery ended.
@@ -2997,8 +3338,9 @@ class PilotService:
         that the status contradicts. Every other role gets the entry as it always was.
 
         The label is built from the matter's stored rows, the ones the requester's view of
-        it reads: its current version, its comments, its manifests and, where the export
-        gate is asked, its proposed changes and the records of the actors who decided. If
+        it reads: its current version, its comments, its manifests, with the files the
+        manifest of an offered package lists and its page, and, where the export gate is
+        asked, its proposed changes and the records of the actors who decided. If
         one of them cannot be read, or the row of the current version is missing, the list
         keeps the matter and every other one. That entry has no label. It carries
         ``requester_status_error`` instead, the message the matter's own view answers
@@ -3052,7 +3394,9 @@ class PilotService:
 
         The matter view reads them here, in this order, and so does the requester's matter
         list. A row that cannot be read therefore gives the list the error the view
-        answers with, also where more than one row of the matter is damaged. Reads only.
+        answers with, also where more than one row of the matter is damaged. The package
+        of a delivery that stands is offered only if it can be opened
+        (``_standing_manifest``). Reads only.
         """
 
         comments = self._comments(ctx.connection, ctx.matter_id)
@@ -3073,6 +3417,18 @@ class PilotService:
         # it as it is. The reason is null while a package may be opened and when none was
         # ever prepared.
         standing, reason = self._standing_package(ctx)
+        if standing is not None:
+            # The package of a delivery that stands is offered only if it can be opened,
+            # asked as the route and ``accept_delivery`` ask it. The requester's view hands
+            # that manifest on and tells the requester to accept, so it is answered the
+            # error, and their list carries it. A reviewer's view still answers: it says
+            # that the package may not be opened, with the route's message as the reason.
+            try:
+                self._standing_manifest(ctx, standing)
+            except UnreadableRowError as error:
+                if ctx.actor.role == "business_requester":
+                    raise
+                standing, reason = None, str(error)
         return comments, manifests, standing, reason
 
     def _requester_status(
@@ -3123,162 +3479,174 @@ class PilotService:
 
     def view_matter(self, actor_id: str, matter_id: str) -> dict[str, Any]:
         with self.store.reading() as connection:
-            ctx = self._context(connection, actor_id, matter_id, Stamp())
-            if not self._can_read(connection, ctx.actor, ctx.matter):
-                raise PermissionDeniedError(f"{actor_id} has no access to matter {matter_id}")
-            matter = {key: ctx.matter[key] for key in ctx.matter.keys()}
-            comments, manifests, standing, reason = self._read_for_view(ctx)
-            base: dict[str, Any] = {
-                "identity_notice": IDENTITY_NOTICE,
-                "actor": ctx.actor.model_dump(),
-                "matter": matter,
-                "intake": ctx.body.intake.model_dump(mode="json"),
-                "required_facts": required_fact_checklist(ctx.body.intake.facts),
-                "external_delivery_allowed": False,
-            }
-            base["package"] = {"may_open": standing is not None, "reason": reason}
-            if ctx.actor.role == "business_requester":
-                # Requesters see status, questions addressed to them and the approved package.
-                clarifications = [c for c in comments if c.addressed_to == "business_requester"]
-                base["clarifications"] = [c.model_dump() for c in clarifications]
-                # Only the manifest of the package that may be opened now, so a delivery
-                # that has ended is not listed beside "package" saying that it cannot be
-                # opened. Every stored manifest stays in the reviewers' "manifests".
-                base["delivery"] = [
-                    m
-                    for m in manifests
-                    if standing is not None and m["manifest_id"] == standing["manifest_id"]
-                ]
-                base["requester_status"] = self._requester_status(ctx, standing, comments, reason)
-                base["view"] = "requester_summary"
-                return base
-            changes = self._changes(connection, matter_id, ctx.version)
-            assigned = self._assigned(connection, matter_id)
-            allowed = []
-            # Evidence that depends on the caller's input, or on who the caller is, is only
-            # meaningful when that caller attempts the command.
-            skipped = {
-                "revision_reason_recorded",
-                "acceptance_recorded",
-                "closure_reason_recorded",
-                "duplicate_original_visible",
-            }
-            if ctx.actor.role != "final_approver":
-                skipped.add("approver_authorised")
-            for transition in allowed_commands(ctx.matter["state"]):
-                probe = _Ctx(
-                    connection,
-                    ctx.actor,
-                    ctx.matter,
-                    ctx.body,
-                    ctx.version_row,
-                    Stamp(),
-                    ctx.now,
-                    new_state=transition.target,
-                )
-                names = tuple(n for n in transition.evidence if n not in skipped)
-                allowed.append(
-                    {
-                        "command": transition.command,
-                        "target": transition.target,
-                        "roles": list(transition.roles),
-                        "evidence": self._evidence(probe, names),
-                    }
-                )
-            # The chain check, the timeline, the timing and the snooze cover the same rows,
-            # read once; versions and decisions are read after them, so every version an
-            # event names is present.
-            rows, events, now = self._events_and_now(connection, matter_id)
-            snooze = latest_snooze(events, *matter_clock(events, now))
-            verification, chain_break = self.store.check_events(rows)
-            chain = verification.model_dump()
-            decisions = [
-                dict(r)
-                for r in connection.execute(
-                    "SELECT decision_id, version, kind, target_id, actor_id, role, outcome, note, created_at, invalidated_at, invalidated_reason FROM decisions WHERE matter_id = ? ORDER BY decision_id",
-                    (matter_id,),
-                )
+            return self._view(connection, actor_id, matter_id)
+
+    def _view(
+        self, connection: sqlite3.Connection, actor_id: str, matter_id: str
+    ) -> dict[str, Any]:
+        """The matter as the actor may see it, read on ``connection``. Writes nothing.
+
+        ``view_matter`` reads it on a connection of its own. A command reads it on the
+        connection of its transaction, after its writes and before they are committed
+        (``_execute``), so the answer to the command is the view of what it wrote, and a
+        row the view cannot read stops the command.
+        """
+
+        ctx = self._context(connection, actor_id, matter_id, Stamp())
+        if not self._can_read(connection, ctx.actor, ctx.matter):
+            raise PermissionDeniedError(f"{actor_id} has no access to matter {matter_id}")
+        matter = {key: ctx.matter[key] for key in ctx.matter.keys()}
+        comments, manifests, standing, reason = self._read_for_view(ctx)
+        base: dict[str, Any] = {
+            "identity_notice": IDENTITY_NOTICE,
+            "actor": ctx.actor.model_dump(),
+            "matter": matter,
+            "intake": ctx.body.intake.model_dump(mode="json"),
+            "required_facts": required_fact_checklist(ctx.body.intake.facts),
+            "external_delivery_allowed": False,
+        }
+        base["package"] = {"may_open": standing is not None, "reason": reason}
+        if ctx.actor.role == "business_requester":
+            # Requesters see status, questions addressed to them and the approved package.
+            clarifications = [c for c in comments if c.addressed_to == "business_requester"]
+            base["clarifications"] = [c.model_dump() for c in clarifications]
+            # Only the manifest of the package that may be opened now, so a delivery
+            # that has ended is not listed beside "package" saying that it cannot be
+            # opened. Every stored manifest stays in the reviewers' "manifests".
+            base["delivery"] = [
+                m
+                for m in manifests
+                if standing is not None and m["manifest_id"] == standing["manifest_id"]
             ]
-            versions = [
-                dict(r)
-                for r in connection.execute(
-                    "SELECT version, content_hash, document_name, document_sha256, created_at FROM matter_versions WHERE matter_id = ? ORDER BY version",
-                    (matter_id,),
-                )
-            ]
-            base.update(
+            base["requester_status"] = self._requester_status(ctx, standing, comments, reason)
+            base["view"] = "requester_summary"
+            return base
+        changes = self._changes(connection, matter_id, ctx.version)
+        assigned = self._assigned(connection, matter_id)
+        allowed = []
+        # Evidence that depends on the caller's input, or on who the caller is, is only
+        # meaningful when that caller attempts the command.
+        skipped = {
+            "revision_reason_recorded",
+            "reopening_reason_recorded",
+            "acceptance_recorded",
+            "closure_reason_recorded",
+            "duplicate_original_visible",
+        }
+        if ctx.actor.role != "final_approver":
+            skipped.add("approver_authorised")
+        for transition in allowed_commands(ctx.matter["state"]):
+            probe = _Ctx(
+                connection,
+                ctx.actor,
+                ctx.matter,
+                ctx.body,
+                ctx.version_row,
+                Stamp(),
+                ctx.now,
+                new_state=transition.target,
+            )
+            names = tuple(n for n in transition.evidence if n not in skipped)
+            allowed.append(
                 {
-                    "view": "review_room",
-                    "version": {
-                        "version": ctx.version,
-                        "content_hash": self._current_content_hash(ctx.body, ctx.version_row),
-                        "review_hash": self._review_hash(ctx),
-                        "document": {
-                            "name": ctx.version_row["document_name"],
-                            "sha256": ctx.version_row["document_sha256"],
-                        },
-                        "playbook": {
-                            "id": ctx.body.playbook.playbook_id,
-                            "version": ctx.body.playbook.version,
-                            "sha256": ctx.body.playbook_hash,
-                        },
-                        "routing": ctx.body.routing.model_dump(),
-                        "required_final_tier": ctx.body.required_final_tier,
-                        "required_specialties": ctx.body.required_specialties,
-                        "scope_exclusions": ctx.body.scope_exclusions,
-                        "missing_facts": ctx.body.missing_facts,
-                    },
-                    "assessment": ctx.body.assessment.model_dump(mode="json"),
-                    "readiness": self._evidence(
-                        ctx,
-                        (
-                            "intake_complete",
-                            "sources_usable",
-                            "reviewers_available",
-                            "decision_authority_agreed",
-                        ),
-                    ),
-                    "findings": [
-                        f.model_dump() for f in self._findings(connection, matter_id, ctx.version)
-                    ],
-                    "changes": [
-                        {**c.model_dump(), "playbook_position": self._playbook_position(ctx, c)}
-                        for c in changes
-                    ],
-                    "source_support": [self._source_support(ctx, c) for c in changes],
-                    "comments": [{**c.model_dump(), "blocking": c.blocking} for c in comments],
-                    "assignments": assigned,
-                    "decisions": decisions,
-                    "allowed": allowed,
-                    "eligibility": self._eligibility(ctx, "delivery_package").model_dump(
-                        by_alias=True
-                    ),
-                    "manifests": manifests,
-                    "versions": versions,
-                    "audit_chain": chain,
-                    "timeline": build_timeline(rows, versions, decisions, chain, chain_break),
-                    "timing": matter_timing(
-                        matter_id,
-                        ctx.body.intake,
-                        events,
-                        closed=ctx.matter["state"] in TERMINAL_STATES,
-                        # Closed without delivery: no resolution target applies.
-                        withdrawn=ctx.matter["state"] in {"declined", "duplicate"}
-                        or ctx.matter["closed_outcome"] == "withdrawn_without_delivery",
-                        now=now,
-                    ),
-                    # The latest snooze, running or not, on the matter's clock. A snooze is
-                    # timed on the server's clock when the room sends it, so the bounds the
-                    # room offers come from that clock too.
-                    "snooze": snooze,
-                    "snooze_limits": {
-                        "max_days": SNOOZE_MAX_DAYS,
-                        "server_now": now,
-                        "latest_until": _days_after(now, SNOOZE_MAX_DAYS),
-                    },
+                    "command": transition.command,
+                    "target": transition.target,
+                    "roles": list(transition.roles),
+                    "evidence": self._evidence(probe, names),
                 }
             )
-            return base
+        # The chain check, the timeline, the timing and the snooze cover the same rows,
+        # read once; versions and decisions are read after them, so every version an
+        # event names is present.
+        rows, events, now = self._events_and_now(connection, matter_id)
+        snooze = latest_snooze(events, *matter_clock(events, now))
+        verification, chain_break = self.store.check_events(rows)
+        chain = verification.model_dump()
+        decisions = [
+            dict(r)
+            for r in connection.execute(
+                "SELECT decision_id, version, kind, target_id, actor_id, role, outcome, note, created_at, invalidated_at, invalidated_reason FROM decisions WHERE matter_id = ? ORDER BY decision_id",
+                (matter_id,),
+            )
+        ]
+        versions = [
+            dict(r)
+            for r in connection.execute(
+                "SELECT version, content_hash, document_name, document_sha256, created_at FROM matter_versions WHERE matter_id = ? ORDER BY version",
+                (matter_id,),
+            )
+        ]
+        base.update(
+            {
+                "view": "review_room",
+                "version": {
+                    "version": ctx.version,
+                    "content_hash": self._current_content_hash(ctx.body, ctx.version_row),
+                    "review_hash": self._review_hash(ctx),
+                    "document": {
+                        "name": ctx.version_row["document_name"],
+                        "sha256": ctx.version_row["document_sha256"],
+                    },
+                    "playbook": {
+                        "id": ctx.body.playbook.playbook_id,
+                        "version": ctx.body.playbook.version,
+                        "sha256": ctx.body.playbook_hash,
+                    },
+                    "routing": ctx.body.routing.model_dump(),
+                    "required_final_tier": ctx.body.required_final_tier,
+                    "required_specialties": ctx.body.required_specialties,
+                    "scope_exclusions": self._scope_exclusions(ctx.body),
+                    "missing_facts": ctx.body.missing_facts,
+                },
+                "assessment": ctx.body.assessment.model_dump(mode="json"),
+                "readiness": self._evidence(
+                    ctx,
+                    (
+                        "intake_complete",
+                        "sources_usable",
+                        "reviewers_available",
+                        "decision_authority_agreed",
+                    ),
+                ),
+                "findings": [
+                    f.model_dump() for f in self._findings(connection, matter_id, ctx.version)
+                ],
+                "changes": [
+                    {**c.model_dump(), "playbook_position": self._playbook_position(ctx, c)}
+                    for c in changes
+                ],
+                "source_support": [self._source_support(ctx, c) for c in changes],
+                "comments": [{**c.model_dump(), "blocking": c.blocking} for c in comments],
+                "assignments": assigned,
+                "decisions": decisions,
+                "allowed": allowed,
+                "eligibility": self._eligibility(ctx, "delivery_package").model_dump(by_alias=True),
+                "manifests": manifests,
+                "versions": versions,
+                "audit_chain": chain,
+                "timeline": build_timeline(rows, versions, decisions, chain, chain_break),
+                "timing": matter_timing(
+                    matter_id,
+                    ctx.body.intake,
+                    events,
+                    closed=ctx.matter["state"] in TERMINAL_STATES,
+                    # Closed without delivery: no resolution target applies.
+                    withdrawn=ctx.matter["state"] in {"declined", "duplicate"}
+                    or ctx.matter["closed_outcome"] == "withdrawn_without_delivery",
+                    now=now,
+                ),
+                # The latest snooze, running or not, on the matter's clock. A snooze is
+                # timed on the server's clock when the room sends it, so the bounds the
+                # room offers come from that clock too.
+                "snooze": snooze,
+                "snooze_limits": {
+                    "max_days": SNOOZE_MAX_DAYS,
+                    "server_now": now,
+                    "latest_until": _days_after(now, SNOOZE_MAX_DAYS),
+                },
+            }
+        )
+        return base
 
     def _events_and_now(
         self, connection: sqlite3.Connection, matter_id: str
@@ -3410,7 +3778,9 @@ class PilotService:
         for a second package of one version is a folder of its own (``_new_export_folder``).
         A folder that is not one of the matter's own under the export root is refused
         with the error of a manifest that cannot be read, and no file is opened
-        (``_manifest_folder``).
+        (``_manifest_folder``). So is a manifest that lists a name that is not one plain
+        file name, and a package page that is a link out of the folder: the route follows
+        no link out of the folder of the manifest (``_standing_manifest``).
 
         A delivery that stands but whose file is gone from the export folder is a fault in
         the store. It is answered as not found, with the file named, so the reader learns
@@ -3421,16 +3791,12 @@ class PilotService:
             ctx = self._context(connection, actor_id, matter_id, Stamp())
             if not self._can_read(connection, ctx.actor, ctx.matter):
                 raise PermissionDeniedError(f"{actor_id} has no access to matter {matter_id}")
-            standing, reason = self._standing_package(ctx)
-            if standing is None:
-                raise PermissionDeniedError(reason or NO_PACKAGE)
-            body = self._manifest_body(standing)
-            folder = body["folder"]
-            path = self._manifest_folder(ctx.matter_id, body) / "customer-package.html"
+            body, folder = self._standing_manifest(ctx)
+            path = folder / PACKAGE_PAGE
             if not path.is_file():
                 raise NotFoundError(
                     "the package file of this delivery is missing from the export folder: "
-                    f"{folder}/customer-package.html"
+                    f"{body['folder']}/{PACKAGE_PAGE}"
                 )
             return path
 

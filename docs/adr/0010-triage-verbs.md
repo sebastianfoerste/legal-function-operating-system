@@ -164,7 +164,8 @@ Four constraints shape it here:
   shows who snoozed, when, why and until when, and how it ended.
 - No scenario script uses the new verbs. The three scripts and the dated rehearsal of
   2026-10-06 are unchanged, and `make demo` writes the same core examples.
-- The blocked-matter test now tries 19 commands as each actor: `answer_snooze` and
+- The blocked-matter test then tried 19 commands as each actor, and tries 20 since
+  2026-12-07 with `reopen_review` ([ADR 0014](0014-reopen-review.md)): `answer_snooze` and
   `end_snooze` are refused like the rest, and the three triage verbs are tested apart, as
   legitimate ways to close or pause that matter.
 - Known and out of scope:
@@ -215,8 +216,9 @@ ask `pilot_scope_met`. The export gate holds a package on the exclusion, so
   excluded input or the listed document, and the matter owner may run it as well as the
   requester. The other way out is a withdrawal.
 - **Nothing else in the state machine changes.** No state and no transition is added, and
-  `complete_triage` asks what it asked. Change decisions, specialist sign-offs, comments,
-  `request_revision` and `resume_review` stay open on such a matter.
+  `complete_triage` asked what it asked until 2026-12-07 (the note of that day). Change
+  decisions, specialist sign-offs, comments, `request_revision` and `resume_review` stay
+  open on such a matter.
 - **The shared contract is unchanged.** A matter under a scope hold is reported `blocked`
   in `legal-workflow-controls.v1` until a new version removes the exclusion or the matter
   is withdrawn (Decision 9). No schema changes and no value is added.
@@ -236,6 +238,111 @@ ask `pilot_scope_met`. The export gate holds a package on the exclusion, so
   each exclusion and for the listed document, the amendment that removes each, a matter
   inside the scope, and the transition table. The matter of an older store is in
   `supervised-agent/tests/test_pilot_package_standing.py`.
+
+Note (2026-12-07): triage holds a matter that lists a matter document. The owner decided
+it on 2026-12-01. A request can list matter documents by their hash. The pilot is given no
+folder to check them in, so the record of each reads `not_checked`, and since 2026-11-30
+`approve` refuses such a matter (`listed_documents_checked`, the note of that day). The
+matter still passed triage and assignment and went through the whole review before it was
+refused.
+
+- **The rule.** A listed matter document is one more exclusion of the pilot's scope,
+  beside a contract value above EUR 1m, a request for uncapped liability, a transfer of
+  personal data outside the EEA and a referral out by the parent rules. It is worded "a
+  listed matter document is outside the pilot, which does not check listed documents".
+  `pilot_scope_exclusions` in `supervised-agent/src/pilot/parent_bridge.py` asks it of the
+  intake, in the one place that words the others.
+- **At triage.** `complete_triage` refuses a matter that lists a document, with
+  `pilot_scope_met` as the failing evidence and the exclusion as its detail (409
+  `transition_blocked`). The matter owner can decline the matter with a reason, the
+  requester can withdraw it, and an amendment that removes the listed document lifts the
+  hold: the new version lists no document and passes triage where nothing else holds it.
+- **After triage.** A matter amended after triage to list a document is held as the other
+  exclusions hold one. It moves to `revised`, the export gate holds a package on the
+  exclusion, and `approve` is refused. `approve` keeps `listed_documents_checked` as it
+  is, so for such a matter both pieces of evidence fail.
+- **The shared contract** reports a matter that lists a document as `blocked`, as it
+  reports every matter under a scope hold (Decision 9). Until 2026-12-07 a listed document
+  alone did not make a matter `blocked`. No schema changes and no value is added.
+- **The requester** reads the stage of the state, as for the other exclusions: "Received
+  by legal" in triage, and "In review" once an amendment after triage lists a document. No
+  cause is shown to them.
+- **A version built before 2026-12-07** stores no exclusion for a document it lists. Since
+  2026-12-08 the exclusion is asked of the intake of such a version as well, so its matter
+  is held as one built since that day is (the first note of 2026-12-08). Its next version
+  is built with the exclusion.
+- **The scripts.** None of the three scenario scripts lists a matter document, so their
+  steps and the dated rehearsal of 2026-10-06 are unchanged.
+- **Corrected in place.** The note of 2026-11-30 said: "No state and no transition is
+  added, and `complete_triage` asks what it asked." It now says that `complete_triage`
+  asked what it asked until 2026-12-07. The changelog entry of that change said the same
+  in the words "`complete_triage` asks what it asked" and is corrected in the same way.
+  The evidence `pilot_scope_met` was described as "The parent routing decision places the
+  matter inside the pilot charter." Its description now ends ", and the intake lists no
+  matter document."
+- **Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds a matter opened
+  with a listed document and one amended to list it, in triage and after it, the refusal
+  of `complete_triage` and of `approve` with the exclusion named, the decline, the
+  withdrawal, the amendment that lifts the hold, the requester's status in each state, a
+  version built before that day, and the scripts.
+
+Note (2026-12-08): the exclusion of a listed matter document is asked of the intake,
+whenever the version was built. The note of 2026-12-07 records the owner's decision of
+2026-12-01. As it was built that day, a version stored the exclusion when it was built,
+and only the stored exclusions were asked. A store written before that day can hold a
+matter that lists a document, and such a matter still passed `complete_triage`. The room
+showed it `pilot_scope_met` as met, under a description that ends ", and the intake lists
+no matter document." An independent review of 2026-12-07 found it.
+
+- **Asked in one place.** `PilotService._scope_exclusions` in
+  `supervised-agent/src/pilot/service.py` answers the exclusions of a version: the ones
+  stored with it, and the exclusion of a listed matter document where the intake of the
+  version lists one and the stored list does not hold it. `pilot_scope_met`, the hold of
+  the export gate and `version.scope_exclusions` in a reviewer's view ask there, and the
+  shared contract reads the view.
+- **In triage.** `complete_triage` refuses a matter of an older store that lists a
+  document as it refuses one opened today, and the ways out are the same.
+- **After triage.** A matter of an older store that lists a document and passed triage
+  stays in the state it is in, and its review goes on. It is held there as a matter
+  amended after triage to list a document is held: the view names the exclusion, the
+  export gate holds a package on it, the shared contract reports it `blocked`, and
+  `approve` fails both `pilot_scope_met` and `listed_documents_checked`.
+- **Nothing is written for it.** The stored version stays as it was built. The next
+  version of the matter is built with the exclusion stored.
+- **Corrected in place.** The note of 2026-12-07 said of a version built before that day
+  that it "keeps the exclusions it was built with", and of a matter of an older store that
+  lists a document and passed triage: "It goes on as it did, and `approve` refuses it with
+  `listed_documents_checked` alone." It now says that such a version stores no exclusion
+  for the document and that the exclusion is asked of its intake since 2026-12-08. The
+  changelog entry of that change, the runbook and the API guide said the same and are
+  corrected in the same way.
+- **Unchanged.** A matter that lists no document, the three scenario scripts, the dated
+  rehearsal of 2026-10-06, the states and the transitions, and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds a matter of an
+  older store in triage and one that passed triage.
+  `supervised-agent/tests/test_pilot_package_standing.py` holds one that was approved
+  before 2026-11-30.
+
+Note (2026-12-08): a known limit of the reasons, recorded and not closed. Decision 2
+counts the characters of a reason that a reader sees: a run of whitespace counts as one,
+and format characters and the default-ignorable code points of a fixed list are not
+counted. Every other character is counted, also one that a screen draws as a blank or
+does not draw: a control character, a braille blank (U+2800), a private-use code point or
+an unassigned one. A reason of 20 such characters is therefore taken. An independent
+review of 2026-12-07 found it for `reopen_review` ([ADR 0014](0014-reopen-review.md)),
+which counts its reason by this rule and cancels a final approval on such a reason.
+`decline`, `mark_duplicate` and `withdraw` take one in the same way and close the matter
+on it.
+
+- **Why it is not closed.** The rule was not changed by what was built since. It is the
+  one this record decided and the runbook states, and every reason and question the pilot
+  counts goes by it (`_visible_length` in `supervised-agent/src/pilot/service.py`). Which
+  further characters do not count is a change to that rule for every command at once, and
+  the owner has not decided it.
+- **What the record keeps.** The reason is stored as typed in the event of the command,
+  with the actor who gave it.
+- **Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` takes such a reason for
+  each of the four commands.
 
 ## Alternatives rejected
 

@@ -472,6 +472,13 @@ def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
     assert _body_refused(api, opened, REQUESTER, not_base64) == (
         "document_base64 is not valid base64"
     )
+    # An id that is not one a new matter may have, since 2026-12-01. The service refuses
+    # it, for every way a matter is opened (tests/test_pilot_matter_ids.py).
+    for matter_id in ("..", "PM-A/B", "PM A", 7):
+        body = {"scenario_id": "routine", "matter_id": matter_id}
+        assert _body_refused(api, opened, REQUESTER, body) == (
+            f"no matter is opened under this id: {service_module.MATTER_ID_RULE}"
+        )
     loaded = "presence needs the revision you loaded (an integer)"
     for body in (
         {},
@@ -499,16 +506,21 @@ def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
         "`false` are not integers here) or whose `args` is not an object (a command without "
         "arguments may leave `args` out or send `null`); a matter opened with an unknown "
         "`scenario_id`, with `facts` "
-        "that do not map required fact names to text, or with a `document_base64` that is not "
-        "base64; or a presence check-in whose `revision` is not an integer from 0 to the "
+        "that do not map required fact names to text, with a `document_base64` that is not "
+        "base64, or with a `matter_id` that is not one a new matter may have; or a presence "
+        "check-in whose `revision` is not an integer from 0 to the "
         "matter's current revision. A command is answered so before the actor is looked up, "
         "and nothing is written |"
     )
-    # The plain error is raised where a body is read, in the API, and nowhere else.
+    # The plain error is raised where a body is read, in the API, and in the one place of
+    # the service that takes the id of a new matter, and nowhere else.
     api_source = Path(api_module.__file__).read_text(encoding="utf-8")
     service_source = Path(service_module.__file__).read_text(encoding="utf-8")
     assert api_source.count("raise PilotError(") == 5
-    assert service_source.count("raise PilotError(") == 0
+    assert service_source.count("raise PilotError(") == 1
+    assert "            if problem is not None:\n                raise PilotError(problem)\n" in (
+        service_source
+    )
     # What the server itself refuses before the API sees a body is said below the table.
     flat = " ".join(guide.split())
     assert (
@@ -518,6 +530,66 @@ def test_a_request_body_the_route_cannot_take_is_answered_400_as_the_guide_says(
         "above 1 MiB, and 400 `invalid_json` for a body that is not a JSON object."
     ) in flat
     assert runtime_app.MAX_BODY_BYTES == 1 << 20
+
+
+EFFORT_SENTENCES = (
+    "`effort_minutes` is recorded with the event of a command, and with the event of a matter "
+    "that is opened, where it is an integer from 0 to 1440.",
+    "Any other value is left out and the request is served without it, `true` and `false` "
+    "among them, which are not integers here either.",
+)
+
+
+@pytest.mark.parametrize(
+    "minutes", [True, False, "7", 7.5, -1, 1441, None], ids=lambda value: repr(value)
+)
+def test_an_effort_that_is_no_integer_in_range_is_left_out_and_the_chain_verifies(
+    base: Path, tmp_path, minutes: Any
+) -> None:
+    # True and false are no minutes, although Python counts them as 1 and 0. Until
+    # 2026-12-01 they were recorded: the event was hashed over the JSON value true while
+    # the store kept the integer 1, so the chain of the matter failed at that event from
+    # then on, the export gate with it, and nothing repairs an event.
+    api = _copy(base, tmp_path, "B28")
+    matter = "PM-EFFORT"
+    opened = {"scenario_id": "routine", "matter_id": matter, "effort_minutes": minutes}
+    status, view, _ = api.handle("POST", "/pilot/api/matters", {"X-Pilot-Actor": REQUESTER}, opened)
+    assert status == 201, view
+    commands = f"/pilot/api/matters/{matter}/commands"
+    body = {"command": "submit_intake", "expected_revision": view["matter"]["revision"]}
+    status, view, _ = api.handle(
+        "POST", commands, {"X-Pilot-Actor": REQUESTER}, {**body, "effort_minutes": minutes}
+    )
+    assert (status, view["matter"]["state"]) == (200, "triage")
+    # An integer in range is recorded as it is given, as before.
+    body = {"command": "complete_triage", "expected_revision": view["matter"]["revision"]}
+    status, view, _ = api.handle(
+        "POST", commands, {"X-Pilot-Actor": OWNER}, {**body, "effort_minutes": 7}
+    )
+    assert (status, view["matter"]["state"]) == (200, "assignment")
+    with api.service.store.reading() as connection:
+        recorded = [
+            (row["event_type"], row["effort_minutes"], row["kind"])
+            for row in connection.execute(
+                "SELECT event_type, effort_minutes, typeof(effort_minutes) AS kind FROM events "
+                "WHERE matter_id = ? ORDER BY seq",
+                (matter,),
+            )
+        ]
+        chain = api.service.store.verify_chain(connection, matter)
+    assert recorded == [
+        ("matter_created", None, "null"),
+        ("intake_submitted", None, "null"),
+        ("triage_completed", 7, "integer"),
+    ]
+    assert (chain.verified, chain.event_count) == (True, 3), chain.reason
+    assert view["audit_chain"]["verified"] is True
+    assert "audit_chain_verified" not in {
+        check["check_id"] for check in view["eligibility"]["checks"] if check["status"] == "fail"
+    }
+    # The guide says which values are recorded.
+    guide = " ".join((DOCS / "API.md").read_text(encoding="utf-8").split())
+    assert " ".join(EFFORT_SENTENCES) + " Scripted fixture timestamps cannot be set" in guide
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -787,16 +859,20 @@ def test_an_event_whose_comment_id_is_no_text_stops_no_request(
     matter = SPECIALIST_MATTER
     view, package = f"/pilot/api/matters/{matter}", f"/pilot/api/matters/{matter}/package"
     assert _get(api, REQUESTER, package)[0] == 200
-    with api.service.store.transaction() as connection:
-        rowid, stored = connection.execute(
-            "SELECT rowid, payload FROM events WHERE matter_id = ? AND event_type = ? "
-            "ORDER BY seq LIMIT 1",
-            (matter, event_type),
-        ).fetchone()
-        connection.execute(
-            "UPDATE events SET payload = ? WHERE rowid = ?",
-            (json.dumps({**json.loads(stored), "comment_id": comment_id}), rowid),
-        )
+
+    def write_it(service: PilotService) -> None:
+        with service.store.transaction() as connection:
+            rowid, stored = connection.execute(
+                "SELECT rowid, payload FROM events WHERE matter_id = ? AND event_type = ? "
+                "ORDER BY seq LIMIT 1",
+                (matter, event_type),
+            ).fetchone()
+            connection.execute(
+                "UPDATE events SET payload = ? WHERE rowid = ?",
+                (json.dumps({**json.loads(stored), "comment_id": comment_id}), rowid),
+            )
+
+    write_it(api.service)
     # The requester's list keeps the matter, and their view answers. The delivery no
     # longer stands, because the gate fails on the chain, so no package is opened.
     status, listed = _get(api, REQUESTER, "/pilot/api/matters")
@@ -817,15 +893,33 @@ def test_an_event_whose_comment_id_is_no_text_stops_no_request(
         assert not any("is not in the store" in c["detail"] for c in seen["eligibility"]["checks"])
     with api.service.store.reading() as connection:
         assert api.service._comments_not_in_store(connection, matter) == []
-    # `pilot verify` asks the same of every matter of the store. In this store, which has
-    # no matter of the first script, it stops in words as it did, and not on the payload.
+    # `pilot verify` asks the same of every matter of the store, after its checks of the
+    # three scripted matters, and it stops on the first of those that the store does not
+    # hold. So it is run on a store that holds all three, each at the end of its script,
+    # with the same payload written into it. Until 2026-12-01 it was run on the store
+    # above, where it stopped on "unknown matter PM-ROUTINE-001" before it read a payload.
+    # It writes its report and no traceback. No step record is given, so the three checks
+    # on the processes fail as well; the one other failing check is the event chain of the
+    # matter, and no comment is listed as lost.
+    full = _copy(base, tmp_path, "B45").service
+    run_until(full, "routine", "A13")
+    run_until(full, "blocked", "C10")
+    write_it(full)
     monkeypatch.delenv("PILOT_EXPORT_ROOT", raising=False)
     out_folder = tmp_path / "reports"
     out_folder.mkdir()
     (out_folder / "rehearsal-steps.json").write_text("[]", encoding="utf-8")
-    db = str(api.service.store.path)
-    assert pilot_cli(["verify", "--db", db, "--out", str(out_folder)]) == 2
-    assert capsys.readouterr() == ("", f"verify stopped on {db}: unknown matter PM-ROUTINE-001\n")
+    assert pilot_cli(["verify", "--db", str(full.store.path), "--out", str(out_folder)]) == 1
+    said, errors = capsys.readouterr()
+    assert errors == "" and said.startswith("rehearsal failed: ") and "Traceback" not in said
+    report = json.loads((out_folder / "rehearsal-report.json").read_text(encoding="utf-8"))
+    assert [check["check"] for check in report["checks"] if not check["passed"]] == [
+        "PM-ROUTINE-001: steps ran in more than one process",
+        f"{matter}: steps ran in more than one process",
+        f"{matter}: event chain intact",
+        "PM-BLOCKED-003: steps ran in more than one process",
+    ]
+    assert not any("is in the store" in check["check"] for check in report["checks"])
 
 
 IN_THE_TEXT = "1 problem(s) in the stored {noun}, the first in the text as a whole ({kind})"

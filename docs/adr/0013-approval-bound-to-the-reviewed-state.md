@@ -25,8 +25,8 @@ package is offered only while the reviewed state is the one it was prepared on. 
 written, resolved or reopened after the approval therefore ends it with no separate step,
 and the comment commands write nothing to the decision record. A proposed change is
 decided only in `review` and `revision_requested`. An approved matter gets there only
-through a revision request or a new version, and each of them cancels the final approval
-in the decision record.
+through a revision request, a new version or, since 2026-12-07, a reopened review, and
+each of them cancels the final approval in the decision record.
 
 Because the hash covered only the state of a comment, the opposite step brought an ended
 approval back. A note that was open at the approval could be resolved and reopened. A
@@ -66,9 +66,10 @@ The records described this as a way back, and tests pinned it.
   gets no package from that approval, whatever state the comment is put into afterwards.
   A `ready_for_delivery` matter in the same case no longer offers its package. The gate,
   `prepare_delivery`, `accept_delivery`, the package route, and the requester's status,
-  matter view and matter list all go by the one hash, so they give the same answer. A
-  reviewer requests a revision that names an open comment, the matter owner answers it and
-  submits the revision, and a new final approval and a new package follow.
+  matter view and matter list all go by the one hash, so they give the same answer.
+  Since 2026-12-07 a reviewer reopens the review with `reopen_review`, or requests a
+  revision that names an open comment where something has to be revised, and a new final
+  approval and a new package follow.
 - A specialist sign-off is not bound to the reviewed state. A comment's change of state
   did not end it before and does not end it now.
 - A store written before 2026-11-30: a final approval given on a matter in which a comment
@@ -160,9 +161,9 @@ that folder. A review on the same day found it.
 - **The guard.** The id itself is asked first: it has to be one folder name, and `.` and
   `..` are none. The export of a matter with another id is refused, and nothing is
   written.
-- **Reach.** The API opens a matter under such an id, as before. No route of the API
-  reaches a matter with a slash in its id afterwards, so such an export is asked on the
-  service and not over the API.
+- **Reach.** Until 2026-12-01 the API opened a matter under such an id (the note of that
+  day). No route of the API reaches a matter with a slash in its id afterwards, so such
+  an export is asked on the service and not over the API.
 - **Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds the five ids.
 
 Note (2026-11-30): what is said of an approval of a store written before that day that
@@ -200,6 +201,210 @@ it.
   same package after a later reopening, and an approval of today's recipe after which a
   comment was resolved and reopened. `supervised-agent/tests/test_export_gate.py` holds
   the gate's two wordings.
+
+Note (2026-12-01): a matter is opened only under an id that is one folder name. The owner
+decided it on 2026-12-01. The notes of 2026-11-30 refuse an export for a matter whose id
+is not one folder name. Such a matter could still be opened: the API took any text as the
+id of a new matter, and the matter could then never be exported.
+
+- **The rule.** The id of a new matter is one folder name of 1 to 64 characters, made of
+  the letters A to Z and a to z, the digits, the hyphen, the underscore and the dot. It
+  begins with a letter or a digit and does not end with a dot. An id that is left out or
+  empty is made by the service, as before (`PM-` and eight characters).
+- **Why it asks more than one folder name.** The folder has to be the same folder on
+  every file system the pilot runs on and its back-up is copied to. A backslash or a
+  colon is part of a folder name on one platform and separates folders or drives on
+  another. A control character cannot be shown in a report or typed again. A file system
+  can store a letter outside A to Z in two forms and take two spellings for one name. A
+  dot or a space at the end is dropped by some, so two ids would name one folder. A name
+  that begins with a dot is hidden, and one that begins with a hyphen reads as an option
+  on a command line. A file system limits the length of a folder name: an id of 300
+  characters opened a matter whose export then failed with an error of the operating
+  system that nothing caught, and 64 characters are well inside every such limit.
+- **Upper and lower case.** An id that differs from the id of a matter in the store only
+  in upper and lower case is refused as an id that exists is (422 `invalid_command`).
+  Where the file system ignores case the two would share one export folder, and the
+  export of one matter would be written over the files a manifest of the other names.
+- **One place.** `is_one_folder_name` in `supervised-agent/src/pilot/service.py` is what
+  the export guard asks of the id as text. `new_matter_id_problem` beside it asks that
+  and the rest of the rule of the id of a new matter. `PilotService.create_matter` is the
+  one way a matter is opened: the route of the API, the script runner and the command
+  line that runs a script all open a matter through it.
+- **The answer.** 400 `pilot_error`, the answer to a request body the route cannot take
+  as it is, with a message that says the rule and repeats nothing of the id. It is given
+  before the actor is looked up, and nothing is written. A value that is not text is
+  answered so too. Until this day a number was stored as text and broke the event chain
+  of the new matter, and a list or an object raised an error that nothing caught.
+- **A store written before 2026-12-01** keeps a matter it holds under another id. The
+  matter is listed, read and worked on as before. The export guard asks what it asked:
+  an export for a matter whose id is not one folder name stays refused, and a matter
+  whose id is one folder name, though not one a new matter may have, is exported as
+  before.
+- **Not refused.** A name that only Windows reserves, such as `CON` or `NUL`. The
+  runbook runs the pilot from a POSIX shell, where these are ordinary folder names.
+- **Corrected in place.** The note of 2026-11-30 on the id said under Reach: "The API
+  opens a matter under such an id, as before." It now says that the API did so until
+  2026-12-01.
+- **Unchanged.** The export guard, the folder of every export, every stored matter, the
+  ids of the three scripts and of the room, the state machine and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_matter_ids.py` holds each kind of id that
+  is refused, by every way a matter is opened, the ids that are taken, the rule on upper
+  and lower case and a store that already holds such a matter.
+
+Note (2026-12-01): a command writes nothing where a stored row it relies on cannot be
+read, and a file a manifest lists is one plain file name in the folder of the manifest.
+The owner decided both on 2026-12-01. The first note of 2026-11-30 reads the folder with
+the manifest and stops the two exports before anything is written. Two things were left.
+A command was committed before its answer was read, so `accept_delivery` on a matter
+whose stored delivery manifest could not be read recorded the acceptance and closed the
+matter, and then answered 422. And the rehearsal's integrity check joined the names a
+stored manifest lists to its folder as they were stored, and it and the package route
+followed a link inside a package folder to a file outside it.
+
+- **A command is answered before it is committed.** The answer to a command is the matter
+  as its actor sees it afterwards. The service reads that view on the connection of the
+  command, after its writes and before they are committed. A stored row the view cannot
+  read stops the command with the error that names the row, and nothing is written: no
+  event, no decision, no revision and no change of state. This holds for every command,
+  a withdrawal and a revision request among them. A row that the view of the actor does
+  not read stops no command of that actor: a requester withdraws a matter one of whose
+  findings cannot be read.
+- **The acceptance asks the package as the route does.** `PilotService._standing_manifest`
+  is the one place that asks whether the package that is offered can be opened. The route
+  asks there before it opens the page and `accept_delivery` before it records the
+  acceptance, and both refuse in the same words.
+- **The files a manifest lists.** Each is listed by one plain file name in the folder of
+  the manifest, with its hash. A list that holds anything else, such as a path, `..` or
+  an entry that is no object, is a problem in the field `files`, answered in the words of
+  a stored row that cannot be read. The route, the acceptance and the integrity check
+  read the list so. A view of the matter opens no file. A reviewer's view passes the list
+  on as it is stored, and since 2026-12-08 no view offers a package whose manifest cannot
+  be read so (the second note of 2026-12-08).
+- **No link out of the folder.** A package page that is a link to a file outside the
+  folder of its manifest is answered by the route and the acceptance in the same words,
+  and the route serves nothing. The integrity check follows no such link for any file a
+  manifest lists, nor for the reviewed document it reads. A link to a file in the same
+  folder stays inside it and is followed.
+- **The integrity check reports and does not stop.** For a manifest that lists such a
+  name or such a link, the check "package files match the stored manifest" fails and its
+  detail names the manifest by its number and its folder. A reviewed document that is
+  such a link fails the check on the tracked changes in the same way, and so does one
+  that is gone, where the check stopped with an error of the operating system until this
+  day. A manifest that cannot be read as a whole still stops the check, as before.
+- **Unchanged.** What a healthy store answers and writes, the report of a rehearsal whose
+  packages are as they were written, the fields of a manifest, the views, when a delivery
+  stands, the answer 404 for a package page that is gone, the state machine and every
+  schema.
+- **Tests.** `supervised-agent/tests/test_pilot_package_files.py` holds each damaged
+  manifest for the acceptance, six commands on a matter with a row their answer cannot
+  read, the command of an actor who reads no such row, each kind of listed name, a link
+  out of the folder and one that stays in it, and a package file that is gone.
+
+Note (2026-12-07): a reviewer can reopen the review of an approved matter directly. The
+owner decided it on 2026-12-01, and [ADR 0014](0014-reopen-review.md) records the command,
+`reopen_review`. This record ends an approval for good once the state of a comment changed
+after it, and it named a revision request as the way to a new one. A revision request has
+to name an open comment and sends the matter through `revision_requested`, the matter
+owner's answer and `submit_revision`, and `resume_review`. Where nothing has to be
+revised, for example after a note was resolved once the approval was given, a reviewer had
+to reopen a comment or write one first.
+
+- **The way to a new approval.** A reviewer runs `reopen_review` with a reason, from
+  `approved` or from `ready_for_delivery`, and the matter is in `review`. The final
+  approval is given there, and `prepare_delivery` follows. No comment has to be open, and
+  the matter owner has nothing to answer or submit. A revision request stays the way
+  where something has to be revised.
+- **What does not change.** Which approval counts, what the reviewed state covers, and
+  that a comment's change of state ends an approval for good. `reopen_review` brings no
+  approval back. It cancels every final approval of the matter in the decision record, as
+  a revision request does, so every way back to a state in which `approve` is open still
+  cancels the approvals before it, and the approval that follows is a new one.
+- **The package.** A package that was prepared before the reopening stays stored and is
+  no longer offered. The room and the package route say "The package prepared earlier is
+  no longer approved: the review was reopened after it was prepared." The new package of
+  the same version is written into a folder of its own, as the first note of 2026-11-30
+  says.
+- **Corrected in place.** The Context said: "An approved matter gets there only through a
+  revision request or a new version, and each of them cancels the final approval in the
+  decision record." The Consequences said: "A reviewer requests a revision that names an
+  open comment, the matter owner answers it and submits the revision, and a new final
+  approval and a new package follow." Both now name the reopened review. The runbook said
+  in section 7 that from a matter that stays `ready_for_delivery` "a reviewer requests a
+  revision", and in three rows of section 9 that a reviewer runs or starts with
+  `request_revision`. One of those rows added: "Where no comment is open, a reviewer
+  reopens one or writes one first." Each of these places now gives `reopen_review` first,
+  and all but the row on a store written before 2026-11-30 keep the revision request for a
+  matter in which something has to be revised.
+- **Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` holds a note resolved
+  after the approval, for an approved matter and for one that is ready for delivery, the
+  one command that leads to the new approval, and the package line.
+
+Note (2026-12-08): an export writes no file where the view it answers with cannot be read.
+The second note of 2026-12-01 records the owner's decision of that day: a command writes
+nothing where a stored row it relies on cannot be read. A command whose answer cannot be
+read is rolled back, and its rows with it. The files of an export are not rows, and no
+rollback takes a file back. An independent review of 2026-12-07 found the case.
+`export_internal_review` on a matter in `revision_requested` whose latest revision request
+could not be read wrote the three files of a draft into a folder of their own and was then
+answered 422. No manifest and no event recorded the files.
+
+- **The exports read their answer first.** `prepare_delivery` and `export_internal_review`
+  read the view of their actor once they are allowed and before they write a file
+  (`PilotService._read_the_answer_before_a_file_is_written`). A stored row that view
+  cannot read is answered with the error that names it, and no file and no folder is
+  written.
+- **The same rows.** The view read before the export is the one of the matter as it is
+  then. The view read afterwards, which is the answer, reads the same stored rows and the
+  two the export wrote, its manifest and its event.
+- **A store that holds such a folder.** No manifest names the folder that was left. The
+  next export of that kind for the version is written into it.
+- **Unchanged.** What a healthy store answers and writes, the refusals of an export that
+  is not allowed, which are answered before the view is read, the fields of a manifest and
+  every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_package_files.py` exports a draft as each
+  of the three reviewers over a revision request that cannot be read, runs both exports
+  under a view that cannot be read, and compares the store and the export folder before
+  and after.
+
+Note (2026-12-08): no view offers a package that the package route refuses to open. The
+second note of 2026-12-01 has the route and `accept_delivery` ask in one place whether the
+package that is offered can be opened. Both answer a manifest that lists a file by
+something that is not one plain file name, and a package page that is a link out of its
+folder, as a manifest that cannot be read. A view of the matter did not ask there. It went
+by the delivery alone, so every view said of such a package that it may be opened, and the
+requester of a matter in `ready_for_delivery` read "Ready for you" and "Accept delivery."
+while the route and the acceptance answered 422. An independent review of 2026-12-07 found
+it.
+
+- **Every view asks there too.** `PilotService._read_for_view`, which every view of a
+  matter and the requester's matter list go through, asks
+  `PilotService._standing_manifest` before it offers the package of a delivery that
+  stands.
+- **A reviewer's view still answers.** Its `package` says that the package may not be
+  opened and gives the message of the route as the reason, and the room shows that message
+  where the link was. Its `manifests` lists the manifest as it is stored.
+- **The requester's view is answered the message**, 422 `invalid_command`, because it
+  would hand that manifest on as `delivery` and tell the requester to accept. The
+  requester's matter list keeps the matter and carries the message in place of a label, as
+  for every row of a matter that cannot be read.
+- **Once that delivery has ended** the manifest is a stored record that no view asks to
+  open. A reviewer can reopen the review from the room. The requester's view then answers
+  again, and a new final approval and `prepare_delivery` write a new package into a folder
+  of its own.
+- **A package that was accepted** is asked in the same way. A closed matter takes no
+  command.
+- **Corrected in place.** The second note of 2026-12-01 said: "A view of the matter opens
+  no file and passes the list on as it is stored." It now says that a view opens no file,
+  that a reviewer's view passes the list on as it is stored, and that no view offers a
+  package whose manifest cannot be read so. The changelog entry of that change, the
+  runbook and the API guide said the same and are corrected in the same way.
+- **Unchanged.** What a healthy store answers, when a delivery stands, the answers of the
+  route and of `accept_delivery`, the integrity check, which reports and does not stop,
+  the answer 404 for a package page that is gone, and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_package_files.py` asks every view and the
+  requester's list for each kind of listed name and for a link out of the folder, reopens
+  the review of such a matter up to a new package that is accepted, and changes the
+  manifest of an accepted delivery.
 
 ## Alternatives rejected
 

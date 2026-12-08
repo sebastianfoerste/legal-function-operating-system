@@ -50,6 +50,7 @@ EVENT_CLASSES = {
     "comment_reopened": "command",
     "revision_submitted": "command",
     "review_resumed": "command",
+    "review_reopened": "command",
     "matter_withdrawn": "command",
     "matter_snoozed": "command",
     "snooze_answered": "command",

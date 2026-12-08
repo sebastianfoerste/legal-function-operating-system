@@ -384,6 +384,15 @@ class ChangelogPointersTest(unittest.TestCase):
                 )
 
 
+def _fixed_entries(opening: str) -> list[str]:
+    """The unreleased entries under Fixed that begin with ``opening``, in their order."""
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+    return [line for line in fixed.strip().splitlines() if line.startswith(opening)]
+
+
 FOLLOW_UPS = "Follow-ups after the owner decisions (2026-11-19)"
 OWNER_CHOICES = "Owner choices after the plan was finished (2026-11-20)"
 
@@ -542,10 +551,13 @@ ENDED_DELIVERY_NOTE = (
     "other state shows the stage Decision 5 lists, except `approved` in the one case the note "
     "of 2026-11-24 below adds.",
     # Why that stage: what the state machine leaves open.
-    "The state machine has two transitions from `ready_for_delivery`.",
+    # Corrected on 2026-12-07, when `reopen_review` was added (ADR 0014).
+    "The state machine has three transitions from `ready_for_delivery` (corrected on "
+    "2026-12-07; ADR 0014 says what stood here).",
     "`accept_delivery` is the requester's, and its evidence `delivery_manifest_current` fails.",
-    "The other is `request_revision`, for the matter owner, a specialist reviewer or the "
-    "final approver, and it leads to `revision_requested`, which is `in_review` already.",
+    "The other two are `request_revision` and, since 2026-12-07, `reopen_review`, for the "
+    "matter owner, a specialist reviewer or the final approver.",
+    "They lead to `revision_requested` and to `review`, which are `in_review` already.",
     "`approve` and `prepare_delivery` are not open from `ready_for_delivery`.",
     "`approved` would say that the review is approved and a package is being prepared, and "
     "neither is true.",
@@ -558,8 +570,9 @@ ENDED_DELIVERY_NOTE = (
     "A change to a comment has no way back (corrected on 2026-11-30; the note of that day on "
     "an approval that ended says what stood here).",
     "A comment written, resolved or reopened after the package was prepared cannot be taken "
-    "back, so after one a package is offered only after a revision request or a new version, "
-    "a review and a new approval.",
+    "back, so after one a package is offered only after a revision request, a reopened review "
+    "or a new version, a review and a new approval (corrected on 2026-12-07; ADR 0014 says "
+    "what stood here).",
     # What the matter list shows a requester, and every other role.
     "For a requester, each entry of `GET /pilot/api/matters` now also carries "
     "`requester_status_label`, the label of the status in their view of that matter, and the "
@@ -933,7 +946,7 @@ SCOPE_AT_APPROVAL_NOTE = (
     "requester.",
     "The other way out is a withdrawal.",
     "**Nothing else in the state machine changes.** No state and no transition is added, and "
-    "`complete_triage` asks what it asked.",
+    "`complete_triage` asked what it asked until 2026-12-07 (the note of that day).",
     "Change decisions, specialist sign-offs, comments, `request_revision` and `resume_review` "
     "stay open on such a matter.",
     "**The shared contract is unchanged.** A matter under a scope hold is reported `blocked` "
@@ -962,6 +975,234 @@ SCOPE_AT_APPROVAL_NOTE = (
     "The matter of an older store is in "
     "`supervised-agent/tests/test_pilot_package_standing.py`.",
 )
+# The note of 2026-12-07 in ADR 0010: triage holds a matter that lists a matter document
+# (the owner's decision of 2026-12-01). The note in full, in its order.
+LISTED_DOCUMENT_EXCLUSION = (
+    "a listed matter document is outside the pilot, which does not check listed documents"
+)
+THE_TRIAGE_SENTENCE_AS_IT_WAS = (
+    "No state and no transition is added, and `complete_triage` asks what it asked."
+)
+TRIAGE_HOLD_NOTE = (
+    "Note (2026-12-07): triage holds a matter that lists a matter document.",
+    "The owner decided it on 2026-12-01.",
+    "A request can list matter documents by their hash.",
+    "The pilot is given no folder to check them in, so the record of each reads "
+    "`not_checked`, and since 2026-11-30 `approve` refuses such a matter "
+    "(`listed_documents_checked`, the note of that day).",
+    "The matter still passed triage and assignment and went through the whole review before "
+    "it was refused.",
+    "**The rule.** A listed matter document is one more exclusion of the pilot's scope, "
+    "beside a contract value above EUR 1m, a request for uncapped liability, a transfer of "
+    "personal data outside the EEA and a referral out by the parent rules.",
+    f'It is worded "{LISTED_DOCUMENT_EXCLUSION}".',
+    "`pilot_scope_exclusions` in `supervised-agent/src/pilot/parent_bridge.py` asks it of the "
+    "intake, in the one place that words the others.",
+    "**At triage.** `complete_triage` refuses a matter that lists a document, with "
+    "`pilot_scope_met` as the failing evidence and the exclusion as its detail (409 "
+    "`transition_blocked`).",
+    "The matter owner can decline the matter with a reason, the requester can withdraw it, "
+    "and an amendment that removes the listed document lifts the hold: the new version lists "
+    "no document and passes triage where nothing else holds it.",
+    "**After triage.** A matter amended after triage to list a document is held as the other "
+    "exclusions hold one.",
+    "It moves to `revised`, the export gate holds a package on the exclusion, and `approve` "
+    "is refused.",
+    "`approve` keeps `listed_documents_checked` as it is, so for such a matter both pieces of "
+    "evidence fail.",
+    "**The shared contract** reports a matter that lists a document as `blocked`, as it "
+    "reports every matter under a scope hold (Decision 9).",
+    "Until 2026-12-07 a listed document alone did not make a matter `blocked`.",
+    "No schema changes and no value is added.",
+    '**The requester** reads the stage of the state, as for the other exclusions: "Received '
+    'by legal" in triage, and "In review" once an amendment after triage lists a document.',
+    "No cause is shown to them.",
+    "**A version built before 2026-12-07** stores no exclusion for a document it lists.",
+    "Since 2026-12-08 the exclusion is asked of the intake of such a version as well, so its "
+    "matter is held as one built since that day is (the first note of 2026-12-08).",
+    "Its next version is built with the exclusion.",
+    "**The scripts.** None of the three scenario scripts lists a matter document, so their "
+    "steps and the dated rehearsal of 2026-10-06 are unchanged.",
+    f'**Corrected in place.** The note of 2026-11-30 said: "{THE_TRIAGE_SENTENCE_AS_IT_WAS}"',
+    "It now says that `complete_triage` asked what it asked until 2026-12-07.",
+    "The changelog entry of that change said the same in the words \"`complete_triage` asks "
+    'what it asked" and is corrected in the same way.',
+    "The evidence `pilot_scope_met` was described as \"The parent routing decision places the "
+    'matter inside the pilot charter."',
+    'Its description now ends ", and the intake lists no matter document."',
+    "**Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds a matter opened "
+    "with a listed document and one amended to list it, in triage and after it, the refusal "
+    "of `complete_triage` and of `approve` with the exclusion named, the decline, the "
+    "withdrawal, the amendment that lifts the hold, the requester's status in each state, a "
+    "version built before that day, and the scripts.",
+)
+# The changelog entry of that change, in full.
+TRIAGE_HOLD_ENTRY = (
+    "- Pilot: triage holds a matter that lists a matter document. The owner decided it on "
+    "2026-12-01 and it was built on 2026-12-07. "
+    "A request can list matter documents by their hash (`documents` in the `matter` of the "
+    "intake). "
+    "The pilot is given no folder to check them in, so the record of each reads "
+    '`not_checked`, and since the entry "Pilot: a final approval is refused where no delivery '
+    'package could follow it" `approve` refuses such a matter with '
+    "`listed_documents_checked`. "
+    "The matter still passed triage and assignment and went through the whole review before "
+    "it was refused. "
+    "A listed matter document is now one more exclusion of the pilot's scope, beside a "
+    "contract value above EUR 1m, a request for uncapped liability, a transfer of personal "
+    "data outside the EEA and a referral out by the parent rules: `pilot_scope_exclusions` in "
+    f'`supervised-agent/src/pilot/parent_bridge.py` adds "{LISTED_DOCUMENT_EXCLUSION}" for an '
+    "intake that lists one. "
+    "`complete_triage` therefore refuses the matter (409 `transition_blocked`) with "
+    "`pilot_scope_met` as the failing evidence and the exclusion as its detail, and the "
+    "matter owner reads it in the room before the command. "
+    "The matter owner can decline the matter with a reason, the requester can withdraw it, "
+    "and an amendment that removes the listed document lifts the hold. "
+    "A matter amended after triage to list a document moves to `revised` and is held as the "
+    "other exclusions hold one: the export gate holds a package on the exclusion, and "
+    "`approve`, which keeps `listed_documents_checked` as it is, fails both pieces of "
+    "evidence. "
+    "The shared contract reports such a matter as `blocked`, as it reports every matter "
+    "under a scope hold; until this change a listed document alone left it `pending_review`. "
+    "No schema changes and no value is added. "
+    'The requester reads the stage of the state, "Received by legal" in triage and "In '
+    'review" after an amendment that follows triage, and no cause. '
+    "A version built before this change stores no exclusion for a document it lists, and its "
+    'next version is built with the exclusion; since the entry "Pilot: a matter of an older '
+    'store that lists a matter document is held as well" the exclusion is asked of the intake '
+    "of such a version too. "
+    "None of the three scenario scripts lists a matter document, so a fresh rehearsal passes "
+    "the same 27 checks with the same steps as the dated rehearsal of 2026-10-06, and no "
+    "committed file changes. "
+    'The description of `pilot_scope_met` now ends ", and the intake lists no matter '
+    'document." '
+    'The entry "Pilot: a final approval is refused where no delivery package could follow it" '
+    "said that `complete_triage` asks what it asked; it now says that it did so until "
+    "2026-12-07. "
+    "A note of 2026-12-07 in [ADR 0010](docs/adr/0010-triage-verbs.md), which owns the scope "
+    "hold, records the rule and names the sentence of its note of 2026-11-30 that was "
+    "corrected in place. "
+    "The pilot charter (the table of eligible matters and the list of exclusions), the "
+    "runbook (the evidence table and two paragraphs in section 4, and two rows of section 9), "
+    "`supervised-agent/docs/API.md` and the capability record say the same. "
+    "Tests: `supervised-agent/tests/test_pilot_approval_scope.py` holds the matter opened "
+    "with a listed document and the one amended to list it, in triage and after it, the "
+    "refusals with the exclusion named, the decline, the withdrawal, the amendment that lifts "
+    "the hold, the requester's status in each state, a version built before the change and "
+    "the scripts; `supervised-agent/tests/test_pilot_package_standing.py` builds the matter "
+    "of an older store as it was built then; the ADR note and this entry are held in "
+    "`tests/test_research_docs.py`."
+)
+# The note of 2026-12-08 in ADR 0010, in full: the exclusion of a listed matter document is
+# asked of the intake, whenever the version was built. It corrects in place what the note of
+# 2026-12-07 said of a version built before that day, and quotes what stood there.
+THE_OLDER_VERSION_AS_IT_WAS = (
+    "keeps the exclusions it was built with",
+    "It goes on as it did, and `approve` refuses it with `listed_documents_checked` alone.",
+)
+OLDER_STORE_NOTE = (
+    "Note (2026-12-08): the exclusion of a listed matter document is asked of the intake, "
+    "whenever the version was built.",
+    "The note of 2026-12-07 records the owner's decision of 2026-12-01.",
+    "As it was built that day, a version stored the exclusion when it was built, and only the "
+    "stored exclusions were asked.",
+    "A store written before that day can hold a matter that lists a document, and such a matter "
+    "still passed `complete_triage`.",
+    'The room showed it `pilot_scope_met` as met, under a description that ends ", and the '
+    'intake lists no matter document."',
+    "An independent review of 2026-12-07 found it.",
+    "**Asked in one place.** `PilotService._scope_exclusions` in "
+    "`supervised-agent/src/pilot/service.py` answers the exclusions of a version: the ones "
+    "stored with it, and the exclusion of a listed matter document where the intake of the "
+    "version lists one and the stored list does not hold it.",
+    "`pilot_scope_met`, the hold of the export gate and `version.scope_exclusions` in a "
+    "reviewer's view ask there, and the shared contract reads the view.",
+    "**In triage.** `complete_triage` refuses a matter of an older store that lists a document "
+    "as it refuses one opened today, and the ways out are the same.",
+    "**After triage.** A matter of an older store that lists a document and passed triage stays "
+    "in the state it is in, and its review goes on.",
+    "It is held there as a matter amended after triage to list a document is held: the view "
+    "names the exclusion, the export gate holds a package on it, the shared contract reports it "
+    "`blocked`, and `approve` fails both `pilot_scope_met` and `listed_documents_checked`.",
+    "**Nothing is written for it.** The stored version stays as it was built.",
+    "The next version of the matter is built with the exclusion stored.",
+    "**Corrected in place.** The note of 2026-12-07 said of a version built before that day that "
+    'it "keeps the exclusions it was built with", and of a matter of an older store that lists a '
+    "document and passed triage:",
+    '"It goes on as it did, and `approve` refuses it with `listed_documents_checked` alone."',
+    "It now says that such a version stores no exclusion for the document and that the exclusion "
+    "is asked of its intake since 2026-12-08.",
+    "The changelog entry of that change, the runbook and the API guide said the same and are "
+    "corrected in the same way.",
+    "**Unchanged.** A matter that lists no document, the three scenario scripts, the dated "
+    "rehearsal of 2026-10-06, the states and the transitions, and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds a matter of an older "
+    "store in triage and one that passed triage.",
+    "`supervised-agent/tests/test_pilot_package_standing.py` holds one that was approved before "
+    "2026-11-30.",
+)
+# The second note of 2026-12-08 in ADR 0010, in full: a known limit of the reasons, found by
+# an independent review and not closed, because it is the rule of the record itself.
+KNOWN_LIMIT_NOTE = (
+    "Note (2026-12-08): a known limit of the reasons, recorded and not closed.",
+    "Decision 2 counts the characters of a reason that a reader sees: a run of whitespace "
+    "counts as one, and format characters and the default-ignorable code points of a fixed "
+    "list are not counted.",
+    "Every other character is counted, also one that a screen draws as a blank or does not "
+    "draw: a control character, a braille blank (U+2800), a private-use code point or an "
+    "unassigned one.",
+    "A reason of 20 such characters is therefore taken.",
+    "An independent review of 2026-12-07 found it for `reopen_review` ([ADR "
+    "0014](0014-reopen-review.md)), which counts its reason by this rule and cancels a final "
+    "approval on such a reason.",
+    "`decline`, `mark_duplicate` and `withdraw` take one in the same way and close the matter "
+    "on it.",
+    "**Why it is not closed.** The rule was not changed by what was built since.",
+    "It is the one this record decided and the runbook states, and every reason and question "
+    "the pilot counts goes by it (`_visible_length` in `supervised-agent/src/pilot/service.py`).",
+    "Which further characters do not count is a change to that rule for every command at once, "
+    "and the owner has not decided it.",
+    "**What the record keeps.** The reason is stored as typed in the event of the command, with "
+    "the actor who gave it.",
+    "**Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` takes such a reason for "
+    "each of the four commands.",
+)
+# The changelog entry of that change, in full.
+OLDER_STORE_ENTRY = (
+    "- Pilot: a matter of an older store that lists a matter document is held as well. "
+    'Since the entry "Pilot: triage holds a matter that lists a matter document" a listed matter '
+    "document is an exclusion of the pilot's scope, and a version that lists one is built with "
+    "it. "
+    "Only the exclusions stored with a version were asked. "
+    "A version built before 2026-12-07 stores none for its listed document, so a matter of an "
+    "older store that listed one still passed `complete_triage`, and the room showed it "
+    '`pilot_scope_met` as met under the description "The parent routing decision places the '
+    'matter inside the pilot charter, and the intake lists no matter document." '
+    "An independent review of 2026-12-07 found it. "
+    "The exclusion is now asked of the intake as well, in one place "
+    "(`PilotService._scope_exclusions`): "
+    "`pilot_scope_met`, the hold of the export gate and `version.scope_exclusions` in a "
+    "reviewer's view ask there, and the shared contract reads the view. "
+    "`complete_triage` refuses such a matter as it refuses one opened today. "
+    "One that had passed triage stays in its state and is held there as a matter amended after "
+    "triage to list a document is held: the export gate holds a package on the exclusion, the "
+    "shared contract reports it `blocked` where it reported `pending_review`, and `approve` "
+    "fails `pilot_scope_met` and `listed_documents_checked` together where it failed the second "
+    "alone. "
+    "Nothing is written for it: the stored version stays as it was built. "
+    "That entry said that a version built before the change keeps the exclusions it was built "
+    "with and that its matter goes on as it did; it now says what is asked of such a version. "
+    "A matter that lists no document is answered as before, and no script lists one: a fresh "
+    "rehearsal passes the 27 checks of the dated one with the same steps. "
+    "A note of 2026-12-08 in [ADR 0010](docs/adr/0010-triage-verbs.md) records it and names what "
+    "its note of 2026-12-07 said; the runbook (section 4 and a row of section 9) and "
+    "`supervised-agent/docs/API.md` are corrected in the same way. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_approval_scope.py` holds a matter of an older store in "
+    "triage and one that passed triage, and "
+    "`supervised-agent/tests/test_pilot_package_standing.py` one that was approved before "
+    "2026-11-30."
+)
 # ADR 0013, which records what a final approval is bound to and the owner's decision 5 of
 # 2026-11-25. The tuples below hold the record in full, part by part and in its order.
 APPROVAL_RECORD = "0013-approval-bound-to-the-reviewed-state.md"
@@ -987,8 +1228,9 @@ APPROVAL_CONTEXT = (
     "A comment written, resolved or reopened after the approval therefore ends it with no "
     "separate step, and the comment commands write nothing to the decision record.",
     "A proposed change is decided only in `review` and `revision_requested`.",
-    "An approved matter gets there only through a revision request or a new version, and each "
-    "of them cancels the final approval in the decision record.",
+    "An approved matter gets there only through a revision request, a new version or, since "
+    "2026-12-07, a reopened review, and each of them cancels the final approval in the "
+    "decision record.",
     "Because the hash covered only the state of a comment, the opposite step brought an ended "
     "approval back.",
     "A note that was open at the approval could be resolved and reopened.",
@@ -1039,8 +1281,9 @@ APPROVAL_CONSEQUENCES = (
     "A `ready_for_delivery` matter in the same case no longer offers its package.",
     "The gate, `prepare_delivery`, `accept_delivery`, the package route, and the requester's "
     "status, matter view and matter list all go by the one hash, so they give the same answer.",
-    "A reviewer requests a revision that names an open comment, the matter owner answers it "
-    "and submits the revision, and a new final approval and a new package follow.",
+    "Since 2026-12-07 a reviewer reopens the review with `reopen_review`, or requests a "
+    "revision that names an open comment where something has to be revised, and a new final "
+    "approval and a new package follow.",
     "A specialist sign-off is not bound to the reviewed state.",
     "A comment's change of state did not end it before and does not end it now.",
     "A store written before 2026-11-30: a final approval given on a matter in which a comment "
@@ -1165,7 +1408,10 @@ MATTER_ID_NOTE = (
     "**The guard.** The id itself is asked first: it has to be one folder name, and `.` and "
     "`..` are none.",
     "The export of a matter with another id is refused, and nothing is written.",
-    "**Reach.** The API opens a matter under such an id, as before.",
+    # Corrected in place on 2026-12-01, when the API stopped doing so. The note of that day
+    # names the sentence that stood here.
+    "**Reach.** Until 2026-12-01 the API opened a matter under such an id (the note of that "
+    "day).",
     "No route of the API reaches a matter with a slash in its id afterwards, so such an "
     "export is asked on the service and not over the API.",
     "**Tests.** `supervised-agent/tests/test_pilot_export_folders.py` holds the five ids.",
@@ -1877,18 +2123,126 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
 
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
-        # decision and its confirmation and before the alternatives, as the only dated note.
+        # decision and its confirmation, as the first dated note. The note of 2026-12-07
+        # and the two of 2026-12-08 follow it and stand before the alternatives.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"])
+        self.assertEqual(
+            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
+            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08"],
+        )
         before, after = text.split("\nNote (2026-11-30):", 1)
         self.assertIn("\nConfirmed: 2026-11-20,", before)
-        note, rest = after.split("\n## ", 1)
+        notes, rest = after.split("\n## ", 1)
         self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        note = notes.split("\nNote (2026-12-07):", 1)[0]
         self.assert_in_order(_flat("Note (2026-11-30):" + note), SCOPE_AT_APPROVAL_NOTE)
         # In full: what a matter inside the scope keeps is held with the rest.
         self.assertEqual(_prose("Note (2026-11-30):" + note), " ".join(SCOPE_AT_APPROVAL_NOTE))
         # The decision itself is as it was: the note adds no state and no triage verb.
         self.assertNotIn("listed_documents_checked", before)
+
+    def test_the_triage_record_says_that_triage_holds_a_listed_document(self) -> None:
+        # The note of 2026-12-07 records the owner's decision of 2026-12-01. It is held in
+        # full, with the sentences on an older version as the note of 2026-12-08 left them.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        earlier, after = text.split("\nNote (2026-12-07):", 1)
+        note = after.split("\nNote (2026-12-08):", 1)[0]
+        self.assertNotIn("\n## ", note)
+        self.assert_in_order(_flat("Note (2026-12-07):" + note), TRIAGE_HOLD_NOTE)
+        self.assertEqual(_prose("Note (2026-12-07):" + note), " ".join(TRIAGE_HOLD_NOTE))
+        # The sentence of the earlier note that the change made untrue is quoted in this
+        # note once, as what stood there, and the earlier note no longer says it. The note
+        # of 2026-11-30 says in its place since when it is no longer so.
+        self.assertEqual(_flat(note).count(THE_TRIAGE_SENTENCE_AS_IT_WAS), 1)
+        self.assertNotIn(THE_TRIAGE_SENTENCE_AS_IT_WAS, _flat(earlier))
+        self.assertEqual(
+            _flat(earlier).count(
+                "`complete_triage` asked what it asked until 2026-12-07 (the note of that day)."
+            ),
+            1,
+        )
+        # The exclusion is worded in the record as the code words it.
+        bridge = (ROOT / "supervised-agent" / "src" / "pilot" / "parent_bridge.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(f'"{LISTED_DOCUMENT_EXCLUSION}"', bridge)
+        # The decision itself is as it was: no state and no triage verb is added by it.
+        self.assertNotIn("a listed matter document", _flat(text.split("\nNote (2026-11-30):")[0]))
+
+    def test_the_triage_record_says_that_the_exclusion_is_asked_of_the_intake(self) -> None:
+        # The first note of 2026-12-08 is held in full. The note on a known limit of the
+        # reasons follows it.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        earlier, after = text.split("\nNote (2026-12-08):", 1)
+        note = after.split("\nNote (2026-12-08):", 1)[0]
+        self.assertNotIn("\n## ", note)
+        self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(OLDER_STORE_NOTE))
+        # What the note of 2026-12-07 said of an older version is quoted in this note once,
+        # as what stood there, and no earlier part of the record says it any more. The note
+        # of 2026-12-07 says in its place what is asked of such a version.
+        for said in THE_OLDER_VERSION_AS_IT_WAS:
+            with self.subTest(said):
+                self.assertEqual(_flat(note).count(said), 1)
+                self.assertNotIn(said, _flat(earlier))
+        self.assertEqual(
+            _flat(earlier).count(
+                "**A version built before 2026-12-07** stores no exclusion for a document it "
+                "lists."
+            ),
+            1,
+        )
+        # The place the note names is the one the service asks in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(service.count("def _scope_exclusions(body: VersionBody)"), 1)
+        self.assertEqual(service.count("self._scope_exclusions("), 3)
+
+    def test_the_triage_record_names_a_known_limit_of_the_reasons(self) -> None:
+        # The second note of 2026-12-08 is the last dated note of the record and is held
+        # in full. It records a limit and changes no rule: Decision 2 stands as it was.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        note, rest = text.split("\nNote (2026-12-08):")[2].split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(KNOWN_LIMIT_NOTE))
+        self.assertIn(
+            "format characters (general category Cf, such as a zero-width space or a word "
+            "joiner) and, from a fixed list, the other default-ignorable code points",
+            _flat(_section(text, "Decision")),
+        )
+        # The place the note names is the one every reason and question is counted in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(service.count("def _visible_length(text: str) -> int:"), 1)
+        self.assertEqual(service.count("_visible_length("), 4)
+        self.assertEqual(service.count("_require_visible_text("), 6)
+
+    def test_the_changelog_says_that_an_older_matter_is_held_as_well(self) -> None:
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(OLDER_STORE_ENTRY), 1)
+        # The entry it corrects names it, and no longer says what the change made untrue.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(changelog.count(TRIAGE_HOLD_ENTRY), 1)
+        self.assertNotIn("keeps the exclusions it was built with:", changelog)
+
+    def test_the_changelog_says_that_triage_holds_a_listed_document(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        entries = changed.strip().splitlines()
+        self.assertEqual(entries.count(TRIAGE_HOLD_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry of the
+        # change it builds on, which it names and which names it.
+        [earlier] = [
+            line
+            for line in entries
+            if line.startswith(
+                "- Pilot: a final approval is refused where no delivery package could follow it. "
+            )
+        ]
+        self.assertLess(entries.index(TRIAGE_HOLD_ENTRY), entries.index(earlier))
+        self.assertNotIn("`complete_triage` asks what it asked,", earlier)
 
     def test_the_changelog_says_that_approve_refuses_where_no_package_could_follow(self) -> None:
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -1924,8 +2278,10 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
             "the excluded input or the listed document, which the matter owner or the "
             "requester may run, or the matter is withdrawn.",
             "Nothing else in the state machine changes: no state and no transition is added, "
-            "`complete_triage` asks what it asked, and change decisions, specialist sign-offs, "
-            "comments, `request_revision` and `resume_review` stay open on such a matter.",
+            "`complete_triage` asked what it asked until 2026-12-07 (the entry \"Pilot: triage "
+            'holds a matter that lists a matter document"), and change decisions, specialist '
+            "sign-offs, comments, `request_revision` and `resume_review` stay open on such a "
+            "matter.",
             "The shared contract still reports a matter under a scope hold as `blocked`, and "
             "no schema changes.",
             "A matter inside the scope with no listed document is approved exactly as before:",
@@ -2035,7 +2391,8 @@ class ApprovalRecordTest(unittest.TestCase):
         # dated note of the record, and the decision above it is as it was.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         self.assertEqual(
-            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30"] * 3
+            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
+            ["2026-11-30"] * 3 + ["2026-12-01"] * 2 + ["2026-12-07"] + ["2026-12-08"] * 2,
         )
         before, note, later, last = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
@@ -2049,7 +2406,9 @@ class ApprovalRecordTest(unittest.TestCase):
         second = _flat("Note (2026-11-30):" + later)
         self.assert_in_order(second, MATTER_ID_NOTE)
         self.assertEqual(second.replace("- **", "**"), " ".join(MATTER_ID_NOTE))
-        # The third note is not this test's subject; it ends the notes of the record.
+        # The third note and the notes of 2026-12-01 and 2026-12-07 below it are not this
+        # test's subject.
+        # The notes end where the alternatives begin.
         self.assertTrue(last.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
 
     def test_the_record_says_what_is_said_of_an_approval_of_an_older_store(self) -> None:
@@ -2058,8 +2417,10 @@ class ApprovalRecordTest(unittest.TestCase):
         # in the matter has to have changed, and how the service tells it apart.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         before, _, _, last = text.split("\nNote (2026-11-30):")
-        third, rest = last.split("\n## ", 1)
+        notes, rest = last.split("\n## ", 1)
         self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        # The notes of 2026-12-01 stand below it and have their own tests.
+        third = notes.split("\nNote (2026-12-01):", 1)[0]
         note = _flat("Note (2026-11-30):" + third)
         self.assert_in_order(note, EARLIER_RECIPE_NOTE)
         self.assertEqual(note.replace("- **", "**"), " ".join(EARLIER_RECIPE_NOTE))
@@ -2154,14 +2515,12 @@ class ApprovalRecordTest(unittest.TestCase):
         )
 
     def test_the_changelog_says_when_an_ended_delivery_names_no_cause(self) -> None:
-        # The entry on top of the fixes, in full: where a delivery ended and nothing has to
-        # have changed in the matter, nobody is told that it changed.
+        # The entry in full: where a delivery ended and nothing has to have changed in the
+        # matter, nobody is told that it changed. It is found by its opening words, because
+        # entries built later stand on top of it.
         # supervised-agent/tests/test_pilot_package_standing.py and test_pilot_comment_keys.py
         # pin the behaviour.
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
-        entry = fixed.strip().splitlines()[0]
+        [entry] = _fixed_entries("- Pilot: where a delivery ended and nothing has to have ")
         self.assertEqual(
             entry,
             "- Pilot: where a delivery ended and nothing has to have changed in the matter, "
@@ -2213,13 +2572,12 @@ class ApprovalRecordTest(unittest.TestCase):
         )
 
     def test_the_changelog_says_what_an_event_that_names_no_comment_does(self) -> None:
-        # The second entry of the fixes, below the one that was built after it: a payload
-        # whose `comment_id` is no text stops no request.
+        # The entry directly below the one that was built after it: a payload whose
+        # `comment_id` is no text stops no request.
         # supervised-agent/tests/test_pilot_stored_rows.py pins the behaviour.
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
-        entry = fixed.strip().splitlines()[1]
+        fixed = _fixed_entries("- ")
+        [later] = _fixed_entries("- Pilot: where a delivery ended and nothing has to have ")
+        entry = fixed[fixed.index(later) + 1]
         self.assertEqual(
             entry,
             "- Pilot: an event payload that holds a list or an object under `comment_id` no "
@@ -2265,14 +2623,22 @@ class ApprovalRecordTest(unittest.TestCase):
                 title = (adr / name).read_text(encoding="utf-8").splitlines()[0]
                 self.assertTrue(title.startswith(f"# {number}. "), title)
         self.assertEqual(
-            rows[-1],
-            (
-                "0013",
-                APPROVAL_RECORD,
-                "A final approval is bound to the reviewed state, and a comment's change of "
-                "state ends it for good",
-                "Accepted",
-            ),
+            rows[-2:],
+            [
+                (
+                    "0013",
+                    APPROVAL_RECORD,
+                    "A final approval is bound to the reviewed state, and a comment's change "
+                    "of state ends it for good",
+                    "Accepted",
+                ),
+                (
+                    "0014",
+                    REOPEN_RECORD,
+                    "A reviewer reopens the review of an approved matter directly",
+                    "Accepted",
+                ),
+            ],
         )
 
     def test_the_changelog_says_what_changed_and_what_a_store_written_before_it_needs(
@@ -2328,6 +2694,1001 @@ class ApprovalRecordTest(unittest.TestCase):
             with self.subTest(name):
                 [entry] = [line for line in unreleased.splitlines() if line.startswith(name)]
                 self.assertEqual(entry.count(pointer), 1)
+
+
+# The entries of 2026-12-01 on what a second reading of the review fixes found, each in
+# full. supervised-agent/tests pin the behaviour: test_pilot_stored_rows.py the effort,
+# test_export_gate.py the gate's wording, and the three tests the last entry names.
+EFFORT_ENTRY = (
+    "- Pilot: "
+    "`true` or `false` as `effort_minutes` no longer breaks the event chain of a matter. "
+    "The pilot API records the minutes of effort a request declares with the event it writes, "
+    "for `POST /pilot/api/matters` and for a command, where they are an integer from 0 to 1440, "
+    "and leaves any other value out. "
+    "It took `true` and `false` for such integers, because Python counts them as 1 and 0. "
+    "The event was then hashed over the JSON value `true` or `false` while the store kept the "
+    "integer 1 or 0, and the chain check, which reads the stored row, failed at that event from "
+    "then on. "
+    "The request was answered 201 or 200, the chain of the matter failed verification with "
+    '"event_hash mismatch", the export gate failed on `audit_chain_verified` so that no export '
+    "could follow, and nothing repairs an event. "
+    'The entry "`supervised-agent/docs/API.md` lists the answer 400 `pilot_error`" closed this '
+    "for `expected_revision` and left it open for `effort_minutes` in the same body. "
+    "Both values are now left out like every other value that is no such integer: the request is "
+    "served, its event records no effort and the chain verifies. "
+    "The review room never sent either. "
+    "`supervised-agent/docs/API.md` says which values are recorded. "
+    "Test: "
+    "`supervised-agent/tests/test_pilot_stored_rows.py` opens a matter and sends a command with "
+    "`true`, `false`, a text, a fraction and a number on either side of the range, and reads the "
+    "stored events, the chain and the gate."
+)
+GATE_WITHOUT_A_HASH_ENTRY = (
+    "- Pilot: the export gate no longer says of a final approval without a reviewed state that "
+    "it was given under the earlier recipe. "
+    'Since the entry "Pilot: where a delivery ended and nothing has to have changed in the '
+    'matter" the gate has two wordings for a final approval that is not bound to the reviewed '
+    "state as it is. "
+    'It says that the approval "is bound to the reviewed state as it was computed until '
+    "2026-11-30, without the count of how often a comment was reopened; it has to be given "
+    'again" where the hash of the approval is the one the service gives it as the earlier '
+    "recipe's, and that it \"predates a later change decision or comment resolution\" in every "
+    "other case. "
+    "The gate compared the two hashes as they were. "
+    "The application writes a reviewed state with every final approval, so only a store edited "
+    "by hand holds one without, and the service never gives the gate an earlier hash for it. "
+    "The gate then compared nothing with nothing and said the first sentence of an approval that "
+    "is bound to no reviewed state at all. "
+    "It now says that sentence only where the service gave a hash, and such an approval reads "
+    '"predates a later change decision or comment resolution", as it did until 2026-11-30. '
+    "The approval did not count before and does not count now. "
+    "`supervised-agent/tests/test_export_gate.py` holds the case."
+)
+THREE_TESTS_ENTRY = (
+    "- Three tests of 2026-11-30 said more than they held, or held more than they said. "
+    'The test of the entry "Pilot: an event payload that holds a list or an object under '
+    '`comment_id` no longer stops a request" ran `pilot verify` on a store without the matter of '
+    "the first script. "
+    'There `verify` stops on "unknown matter PM-ROUTINE-001" before it reads a payload, so the '
+    "assertions on it could not fail for the payload. "
+    "The test now runs `verify` on a store that holds the three scripted matters, each at the "
+    "end of its script, and requires the report, no traceback and the event chain of the matter "
+    "as the failing check. "
+    "No test held from which event the sentence for a package of an older store is asked: the "
+    "test of a later reopening reopens the comment after the approval and after the package, so "
+    "it cannot tell the two events apart. "
+    "`supervised-agent/tests/test_pilot_package_standing.py` now holds a package that was "
+    "prepared after a comment had been reopened and resolved again since the approval, as a "
+    "store written before 2026-11-30 can hold it. "
+    'The room, the route and the requester are told "The package prepared earlier is no longer '
+    'approved as the matter stands now.", because nothing changed after the package was '
+    'prepared, and the gate says that the approval "predates a later change decision or comment '
+    'resolution", because a comment was reopened after it. '
+    "The runbook's paragraph on the rehearsal's check for lost comments was held as the end of "
+    "section 2, so a paragraph added after it failed the test although the held paragraph was "
+    "unchanged. "
+    "It is now held as one paragraph of that section, in full. "
+    "No behaviour changes with these three."
+)
+
+
+class SecondReadingTest(unittest.TestCase):
+    """The owner's "go, everything included" of 2026-12-01, item 1: the second reading."""
+
+    def test_the_changelog_says_what_the_second_reading_found(self) -> None:
+        fixed = _fixed_entries("- ")
+        for entry in (EFFORT_ENTRY, GATE_WITHOUT_A_HASH_ENTRY, THREE_TESTS_ENTRY):
+            with self.subTest(entry[:60]):
+                self.assertEqual(fixed.count(entry), 1)
+        # New entries go on top of their subsection: the three stand above the entry of
+        # 2026-11-30 that was the first one until then.
+        [earlier] = _fixed_entries("- Pilot: where a delivery ended and nothing has to have ")
+        for entry in (EFFORT_ENTRY, GATE_WITHOUT_A_HASH_ENTRY, THREE_TESTS_ENTRY):
+            self.assertLess(fixed.index(entry), fixed.index(earlier))
+
+
+# The note of 2026-12-01 in ADR 0013 on the id of a new matter, in full, and its changelog
+# entry. supervised-agent/tests/test_pilot_matter_ids.py pins the behaviour.
+NEW_MATTER_ID_NOTE = (
+    "Note (2026-12-01): a matter is opened only under an id that is one folder name.",
+    "The owner decided it on 2026-12-01.",
+    "The notes of 2026-11-30 refuse an export for a matter whose id is not one folder name.",
+    "Such a matter could still be opened: the API took any text as the id of a new matter, and "
+    "the matter could then never be exported.",
+    "**The rule.** The id of a new matter is one folder name of 1 to 64 characters, made of the "
+    "letters A to Z and a to z, the digits, the hyphen, the underscore and the dot.",
+    "It begins with a letter or a digit and does not end with a dot.",
+    "An id that is left out or empty is made by the service, as before (`PM-` and eight "
+    "characters).",
+    "**Why it asks more than one folder name.** The folder has to be the same folder on every "
+    "file system the pilot runs on and its back-up is copied to.",
+    "A backslash or a colon is part of a folder name on one platform and separates folders or "
+    "drives on another.",
+    "A control character cannot be shown in a report or typed again.",
+    "A file system can store a letter outside A to Z in two forms and take two spellings for one "
+    "name.",
+    "A dot or a space at the end is dropped by some, so two ids would name one folder.",
+    "A name that begins with a dot is hidden, and one that begins with a hyphen reads as an "
+    "option on a command line.",
+    "A file system limits the length of a folder name: an id of 300 characters opened a matter "
+    "whose export then failed with an error of the operating system that nothing caught, and 64 "
+    "characters are well inside every such limit.",
+    "**Upper and lower case.** An id that differs from the id of a matter in the store only in "
+    "upper and lower case is refused as an id that exists is (422 `invalid_command`).",
+    "Where the file system ignores case the two would share one export folder, and the export of "
+    "one matter would be written over the files a manifest of the other names.",
+    "**One place.** `is_one_folder_name` in `supervised-agent/src/pilot/service.py` is what the "
+    "export guard asks of the id as text.",
+    "`new_matter_id_problem` beside it asks that and the rest of the rule of the id of a new "
+    "matter.",
+    "`PilotService.create_matter` is the one way a matter is opened: the route of the API, the "
+    "script runner and the command line that runs a script all open a matter through it.",
+    "**The answer.** 400 `pilot_error`, the answer to a request body the route cannot take as it "
+    "is, with a message that says the rule and repeats nothing of the id.",
+    "It is given before the actor is looked up, and nothing is written.",
+    "A value that is not text is answered so too.",
+    "Until this day a number was stored as text and broke the event chain of the new matter, and "
+    "a list or an object raised an error that nothing caught.",
+    "**A store written before 2026-12-01** keeps a matter it holds under another id.",
+    "The matter is listed, read and worked on as before.",
+    "The export guard asks what it asked: an export for a matter whose id is not one folder name "
+    "stays refused, and a matter whose id is one folder name, though not one a new matter may "
+    "have, is exported as before.",
+    "**Not refused.** A name that only Windows reserves, such as `CON` or `NUL`.",
+    "The runbook runs the pilot from a POSIX shell, where these are ordinary folder names.",
+    "**Corrected in place.** The note of 2026-11-30 on the id said under Reach:",
+    '"The API opens a matter under such an id, as before."',
+    "It now says that the API did so until 2026-12-01.",
+    "**Unchanged.** The export guard, the folder of every export, every stored matter, the ids "
+    "of the three scripts and of the room, the state machine and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_matter_ids.py` holds each kind of id that is "
+    "refused, by every way a matter is opened, the ids that are taken, the rule on upper and "
+    "lower case and a store that already holds such a matter.",
+)
+THE_REACH_AS_IT_WAS = "The API opens a matter under such an id, as before."
+NEW_MATTER_ID_ENTRY = (
+    "- Pilot: a matter is opened only under an id that is one folder name. "
+    "The owner decided it on 2026-12-01. "
+    "The id of a matter is the first part of the folder its exports are written into. "
+    "Until then the API took any text as the `matter_id` of a new matter. "
+    'Since the entry "Pilot: a folder that a stored manifest names is never written again" an '
+    "export for a matter whose id is not one folder name is refused, so such a matter could be "
+    "opened and then never exported. "
+    "It is no longer opened. "
+    "The id of a new matter is one folder name of 1 to 64 characters, made of the letters A to Z "
+    "and a to z, the digits, the hyphen, the underscore and the dot; it begins with a letter or "
+    "a digit and does not end with a dot. "
+    "`POST /pilot/api/matters` answers any other id 400 `pilot_error`, with a message that says "
+    "the rule and repeats nothing of the id, before the actor is looked up, and nothing is "
+    "written. "
+    "The rule asks more than one folder name, so that the folder is the same on every file "
+    "system the pilot runs on and its back-up is copied to: no separator of another platform (a "
+    "backslash, a colon), no space, no control character, no letter outside A to Z, which a file "
+    "system can store in two forms, no dot at the end, which some drop, no dot or hyphen at the "
+    "start, and no more than 64 characters. "
+    "A value that is not text is refused as well: a number was stored as text and broke the "
+    "event chain of the new matter, and a list or an object raised an error that nothing caught. "
+    ""
+    "An id of 300 characters opened a matter whose export failed with an error of the operating "
+    "system that nothing caught. "
+    "An id that differs from the id of a stored matter only in upper and lower case is answered "
+    "422 `invalid_command`, as an id that exists is, because the two would share one export "
+    "folder where the file system ignores case. "
+    "An id that is left out or empty is made by the service, as before. "
+    "Every way a matter is opened goes through `PilotService.create_matter`, which asks the "
+    "rule: the route, the script runner and `run-segment`. "
+    "The export guard asks the first part of the rule in the same place (`is_one_folder_name`), "
+    "as before. "
+    "A store written before 2026-12-01 keeps a matter it holds under another id, and its export "
+    "stays refused where the id is not one folder name. "
+    "The ids of the three scripts, of the room (`PM-UI-` and the time) and of the service (`PM-` "
+    "and eight characters) are taken as before, and no schema and no committed example changes. "
+    "A note of 2026-12-01 in [ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) "
+    "records the rule and its reasons and names the sentence of the note of 2026-11-30 that was "
+    "corrected in place. "
+    "The runbook says it in section 7 and in a row of section 9, and the API guide in the row on "
+    "400 `pilot_error` and in a paragraph on the id. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_matter_ids.py`."
+)
+
+
+# ADR 0014, which records the owner's decision of 2026-12-01 on `reopen_review`, built on
+# 2026-12-07. The tuples hold the record in full, part by part and in its order, then the
+# note of that day in ADR 0013 and the changelog entry.
+REOPEN_RECORD = "0014-reopen-review.md"
+REOPEN_HEADER = (
+    "Status: Accepted Date: 2026-12-07 Records the owner's decision of 2026-12-01: one new "
+    "command, `reopen_review`, from `approved` and from `ready_for_delivery` to `review`.",
+    "Built on 2026-12-07.",
+    "Follows [ADR 0013](0013-approval-bound-to-the-reviewed-state.md), which ends a final "
+    "approval for good once the state of a comment changed after it.",
+)
+REOPEN_CONTEXT = (
+    "Since 2026-11-30 a comment written, resolved or reopened after a final approval ends that "
+    "approval for good, and a package prepared from it (ADR 0013).",
+    "`approve` is open from `review` alone.",
+    "Without a new version, the only way back to `review` was a revision request: "
+    "`request_revision` has to name an open comment and moves the matter to `revision_requested`, "
+    "the matter owner answers the comment and runs `submit_revision`, and a reviewer runs "
+    "`resume_review`.",
+    "Where nothing has to be revised, that is four commands before the approval can be given "
+    "again, and a comment has to be open for them.",
+    "A note that was open at the approval and was resolved afterwards is the plain case.",
+    "The approval ended and no comment is open, so a reviewer had to reopen the note or write a "
+    "new comment only to have something a revision request could name.",
+    "The runbook recorded this as the way to go.",
+)
+REOPEN_DECISION = (
+    "**One command.** `reopen_review` moves a matter from `approved` and from "
+    "`ready_for_delivery` to `review`.",
+    "No state is added.",
+    "**Who.** The roles that may request a revision: the matter owner, a specialist reviewer and "
+    "the final approver, each on a matter they are assigned to.",
+    "**A reason.** At least 20 visible characters, asked as a new piece of evidence, "
+    "`reopening_reason_recorded`.",
+    "It is counted as the reasons of the triage verbs and of a withdrawal are: a run of "
+    "whitespace counts as one character, and invisible characters are not counted.",
+    "The reason is kept as typed, with runs of whitespace collapsed to one space.",
+    "A value that is not text counts as no reason.",
+    "A reason that is too short is answered 409 `transition_blocked` with the count.",
+    "**Whether or not the approval still counts.** The command asks nothing about the approval or "
+    "the package.",
+    "A reviewer may have another reason to look again before delivery.",
+    "**The approval, the sign-offs and the package.** The command does to them what "
+    "`request_revision` does.",
+    'Every final approval of the matter is cancelled in the decision record, with "review '
+    'reopened by" and the actor as the reason.',
+    "So every way back to a state in which `approve` is open still cancels the approvals before "
+    "it.",
+    "The assessment of the version gets a review decision in the same step and is no longer "
+    "approved or exportable.",
+    "It reads `needs_review`, where a revision request writes `revision_requested`, because no "
+    "revision was requested.",
+    "A specialist sign-off is left as it is: it is bound to the version and its content, which do "
+    "not change.",
+    "A package that was prepared stays stored with its files and is no longer offered.",
+    "**One event.** `review_reopened`, with the actor, the role and the reason as its note, and "
+    "in its payload the version, the state the matter left and the number of approvals cancelled.",
+    "Nothing else changes: no version, no comment and no assignment, and no row is added to the "
+    "decision record.",
+    "**From `review` the existing commands apply.** A comment is written or resolved, a change is "
+    "decided again, a specialist signs off, a revision is requested or the final approval is "
+    "given.",
+    "After the approval `prepare_delivery` writes the new package into a folder of its own "
+    "(`delivery-2` for the second package of a version).",
+    "**Not open elsewhere.** The command is refused in every other state.",
+    "A closed matter accepts no command, so a delivery that was accepted is not reopened.",
+    '**What is shown.** The requester reads "In review" with the explanation of that stage, and '
+    "does not read the reason.",
+    "The room offers the command where it offers `request_revision`, with a form for the reason.",
+    "Where the review was reopened after a package was prepared, the room and the package route "
+    'say "The package prepared earlier is no longer approved: the review was reopened after it '
+    'was prepared." That sentence is said where the reopening is what took the matter out of the '
+    "delivery of its latest package.",
+    "Where a revision request or a new version did, the sentence on a matter that changed stays.",
+    "**The parent ledger and the shared contract.** No event type and no value is added to a v1 "
+    "format.",
+    "The parent's service-event ledger has no event for a revision request or a resumed review: "
+    "its lifecycle has no way back from an approval, so such a cycle is folded into the working "
+    "state and the approval is reported once, at the latest final approval.",
+    "The reopening is carried in the same way, by no event, and its effort travels with the next "
+    "reported event.",
+    "In `legal-workflow-controls.v1` a revision request and a resumed review are audit events "
+    "with the pilot's event type, which the schema takes as any text, and the reopening is one "
+    "more.",
+    "The review state follows the pilot state: `pending_review` after the reopening and "
+    "`approved` after the new approval.",
+)
+REOPEN_CONSEQUENCES = (
+    "Where nothing has to be revised, one command leads to a new approval: a reviewer runs "
+    "`reopen_review`, the final approver approves, and the matter owner prepares the new package.",
+    "No comment has to be reopened or written for it.",
+    "`request_revision` is unchanged.",
+    "It stays the way where the matter owner has to answer a comment before the review goes on.",
+    "Until the new approval is given, the parent outcome view still shows the request as "
+    "approved, from the approval that was cancelled, as it does after a revision request on an "
+    "approved matter.",
+    "The parent's own `reopened` follows a completed request only and is not used, so the "
+    "parent's reopen count stays zero.",
+    "The pilot's measures count the effort after a reopening as review effort and count no "
+    "revision.",
+    "No scenario script uses the command.",
+    "The three scripts and the dated rehearsal of 2026-10-06 are unchanged, and a fresh rehearsal "
+    "passes the same checks with the same steps.",
+    "Corrected in place in other records, because the command made them untrue.",
+    '[ADR 0010](0010-triage-verbs.md) said under Consequences: "The blocked-matter test now tries '
+    '19 commands as each actor".',
+    "It now says that the test tried 19 then and tries 20 since 2026-12-07.",
+    'In [ADR 0011](0011-requester-vocabulary.md), the note of 2026-11-23 said under "Why '
+    '`in_review`": "The state machine has two transitions from `ready_for_delivery`." and "The '
+    "other is `request_revision`, for the matter owner, a specialist reviewer or the final "
+    'approver, and it leads to `revision_requested`, which is `in_review` already." The same note '
+    'said under "The status follows the delivery, not a stored flag" that after a change to a '
+    'comment "a package is offered only after a revision request or a new version, a review and a '
+    'new approval".',
+    "Both places now name the reopened review as well.",
+    "The note of 2026-12-07 in ADR 0013 names the sentences of that record and of the runbook "
+    "that were corrected.",
+    "Tests: `supervised-agent/tests/test_pilot_reopen_review.py` holds the command over the API "
+    "from both states for each role, the reason, the approval, the sign-offs and the package, a "
+    "new approval and a new package, every other state, the transition table, the parent outcome "
+    "view and the contract.",
+    "The form is in `supervised-agent/tests/test_review_room_browser.py`, and "
+    "`tests/test_research_docs.py` pins this record and its row in the index.",
+)
+REOPEN_ALTERNATIVES = (
+    "**Open `approve` from `approved` and `ready_for_delivery`.** A new approval would then be "
+    "given beside one that still stands in the decision record.",
+    "The rule that every way back to a state in which `approve` is open cancels the earlier "
+    "approval would no longer hold, and the service relies on it to tell which approval is the "
+    "latest.",
+    "**A revision request that names no comment.** The matter would still pass through "
+    "`revision_requested` and wait for the matter owner to submit a revision in which nothing was "
+    "revised.",
+    "**Report the reopening to the parent ledger as `reopened`.** The parent allows that event "
+    "only after `completed` and counts it as a completed request that was reopened.",
+    "A pilot matter whose review is reopened was not completed.",
+    "**Write `revision_requested` on the assessment**, as a revision request does.",
+    "The assessment would say that a revision was requested when none was.",
+)
+REOPENED_REVIEW_NOTE = (
+    "Note (2026-12-07): a reviewer can reopen the review of an approved matter directly.",
+    "The owner decided it on 2026-12-01, and [ADR 0014](0014-reopen-review.md) records the "
+    "command, `reopen_review`.",
+    "This record ends an approval for good once the state of a comment changed after it, and it "
+    "named a revision request as the way to a new one.",
+    "A revision request has to name an open comment and sends the matter through "
+    "`revision_requested`, the matter owner's answer and `submit_revision`, and `resume_review`.",
+    "Where nothing has to be revised, for example after a note was resolved once the approval was "
+    "given, a reviewer had to reopen a comment or write one first.",
+    "**The way to a new approval.** A reviewer runs `reopen_review` with a reason, from "
+    "`approved` or from `ready_for_delivery`, and the matter is in `review`.",
+    "The final approval is given there, and `prepare_delivery` follows.",
+    "No comment has to be open, and the matter owner has nothing to answer or submit.",
+    "A revision request stays the way where something has to be revised.",
+    "**What does not change.** Which approval counts, what the reviewed state covers, and that a "
+    "comment's change of state ends an approval for good.",
+    "`reopen_review` brings no approval back.",
+    "It cancels every final approval of the matter in the decision record, as a revision request "
+    "does, so every way back to a state in which `approve` is open still cancels the approvals "
+    "before it, and the approval that follows is a new one.",
+    "**The package.** A package that was prepared before the reopening stays stored and is no "
+    "longer offered.",
+    'The room and the package route say "The package prepared earlier is no longer approved: the '
+    'review was reopened after it was prepared." The new package of the same version is written '
+    "into a folder of its own, as the first note of 2026-11-30 says.",
+    '**Corrected in place.** The Context said: "An approved matter gets there only through a '
+    "revision request or a new version, and each of them cancels the final approval in the "
+    'decision record." The Consequences said: "A reviewer requests a revision that names an open '
+    "comment, the matter owner answers it and submits the revision, and a new final approval and "
+    'a new package follow." Both now name the reopened review.',
+    'The runbook said in section 7 that from a matter that stays `ready_for_delivery` "a reviewer '
+    'requests a revision", and in three rows of section 9 that a reviewer runs or starts with '
+    "`request_revision`.",
+    'One of those rows added: "Where no comment is open, a reviewer reopens one or writes one '
+    'first." Each of these places now gives `reopen_review` first, and all but the row on a store '
+    "written before 2026-11-30 keep the revision request for a matter in which something has to "
+    "be revised.",
+    "**Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` holds a note resolved after "
+    "the approval, for an approved matter and for one that is ready for delivery, the one command "
+    "that leads to the new approval, and the package line.",
+)
+REOPEN_ENTRY = (
+    "- Pilot: a reviewer reopens the review of an approved matter directly ([ADR "
+    "0014](docs/adr/0014-reopen-review.md)). The owner decided it on 2026-12-01 and it was built "
+    'on 2026-12-07. Since the entry "Pilot: a comment whose state changed after a final approval '
+    'ends that approval for good" a comment written, resolved or reopened after a final approval '
+    "ends that approval for good, and a package prepared from it. The only way to a new approval "
+    "was `request_revision`, which has to name an open comment and sends the matter through "
+    "`revision_requested`, the matter owner's answer and `submit_revision`, and `resume_review`. "
+    "Where nothing had to be revised, for example after a note was resolved once the approval was "
+    "given, a reviewer had to reopen a comment or write one first. One new command, "
+    "`reopen_review`, moves a matter from `approved` and from `ready_for_delivery` to `review`. "
+    "It is open to the roles that may request a revision (the matter owner, a specialist reviewer "
+    "and the final approver, each on a matter they are assigned to), whether or not the approval "
+    "still counts: a reviewer may have another reason to look again before delivery. It needs a "
+    "reason of at least 20 visible characters, counted as the reasons of the triage verbs and of "
+    "a withdrawal are, as a new piece of evidence, `reopening_reason_recorded`. It does to the "
+    "final approval, to the specialist sign-offs and to a prepared package what "
+    "`request_revision` does: every final approval of the matter is cancelled in the decision "
+    "record, the assessment of the version is no longer approved or exportable and reads "
+    "`needs_review`, a specialist sign-off is left as it is, and a package that was prepared "
+    "stays stored and is no longer offered. It writes one event, `review_reopened`, with the "
+    "actor and the reason, and changes nothing else: no version, no comment, no assignment and no "
+    "new row of the decision record. From `review` the existing commands apply: comments, change "
+    "decisions, sign-offs, `approve`, and `prepare_delivery` into a folder of its own. The "
+    "command is refused in every other state, and a closed matter accepts no command, so a "
+    'delivery that was accepted is not reopened. The requester reads "In review" and does not '
+    "read the reason. The review room offers the command with a form for the reason where it "
+    "offers `request_revision`. Where the reopening took the matter out of the delivery of its "
+    'latest package, the room and the package route say "The package prepared earlier is no '
+    'longer approved: the review was reopened after it was prepared." No event type and no value '
+    "is added to a v1 format. The parent's service-event ledger carries the reopening as it "
+    "carries a revision request and a resumed review, by no event: the effort travels with the "
+    "next reported event and the approval is reported once, at the latest final approval. Until "
+    "the new approval is given the parent outcome view still shows the request as approved, as it "
+    "does after a revision request on an approved matter. `legal-workflow-controls.v1` carries "
+    "the reopening as one more audit event, with the review state of the pilot state. No scenario "
+    "script uses the command, so a fresh rehearsal passes the same 27 checks with the same steps "
+    "as the dated rehearsal of 2026-10-06, and no committed file changes. A note of 2026-12-07 in "
+    "[ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) corrects in place what "
+    "that record and the runbook said about the way to a new approval, and ADR 0014 names the "
+    "sentences of [ADR 0010](docs/adr/0010-triage-verbs.md) and [ADR "
+    "0011](docs/adr/0011-requester-vocabulary.md) that were corrected. The runbook (the "
+    "transition table, the evidence table and two paragraphs in section 4, sections 5 and 7 and "
+    "three rows of section 9), `supervised-agent/docs/API.md`, the capability record, the case "
+    "study and the adaptation plan say the same. Tests: "
+    "`supervised-agent/tests/test_pilot_reopen_review.py` holds the command over the API from "
+    "both states for each role, the reason, the approval, the sign-offs and the package, a new "
+    "approval and a new package, every other state, the transition table, the parent outcome view "
+    "and the contract; the form is in `supervised-agent/tests/test_review_room_browser.py`; the "
+    "blocked-matter test in `supervised-agent/tests/test_pilot_workflow.py` tries 20 commands as "
+    "each actor; `supervised-agent/tests/test_pilot_package_standing.py` holds the approval of an "
+    "older store that is given again; the records are held in `tests/test_research_docs.py`."
+)
+# What the earlier records said before `reopen_review` made it untrue. Each is quoted once
+# in the record that names the correction, and the record it stood in no longer says it.
+THE_WAY_TO_REVIEW_AS_IT_WAS = (
+    "An approved matter gets there only through a revision request or a new version, and "
+    "each of them cancels the final approval in the decision record."
+)
+THE_WAY_TO_A_NEW_APPROVAL_AS_IT_WAS = (
+    "A reviewer requests a revision that names an open comment, the matter owner answers it "
+    "and submits the revision, and a new final approval and a new package follow."
+)
+THE_BLOCKED_MATTER_COUNT_AS_IT_WAS = (
+    "The blocked-matter test now tries 19 commands as each actor"
+)
+THE_TRANSITIONS_AS_THEY_WERE = (
+    "The state machine has two transitions from `ready_for_delivery`.",
+    "The other is `request_revision`, for the matter owner, a specialist reviewer or the "
+    "final approver, and it leads to `revision_requested`, which is `in_review` already.",
+    "a package is offered only after a revision request or a new version, a review and a new "
+    "approval",
+)
+
+
+def _notes_of(day: str) -> list[str]:
+    """The notes of ADR 0013 dated ``day``, each flattened, in their order."""
+
+    text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+    notes = text.split("\n## Alternatives rejected\n", 1)[0].split("\nNote (")[1:]
+    return [_flat("Note (" + note) for note in notes if note.startswith(day + "):")]
+
+
+class MatterIdRecordTest(unittest.TestCase):
+    """The owner's decision of 2026-12-01: a matter is opened only under one folder name."""
+
+    def test_the_record_says_which_id_a_new_matter_may_have(self) -> None:
+        note = _notes_of("2026-12-01")[0]
+        self.assertEqual(note.replace("- **", "**"), " ".join(NEW_MATTER_ID_NOTE))
+        # The sentence of the earlier note that the change made untrue is quoted in this
+        # note once, as what stood there, and the earlier note no longer says it.
+        self.assertEqual(note.count(THE_REACH_AS_IT_WAS), 1)
+        earlier = " ".join(_notes_of("2026-11-30"))
+        self.assertNotIn(THE_REACH_AS_IT_WAS, earlier)
+        self.assertIn("Until 2026-12-01 the API opened a matter under such an id", earlier)
+        # The note stands below every note of 2026-11-30.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        self.assertLess(
+            text.rindex("\nNote (2026-11-30):"), text.index("\nNote (2026-12-01): a matter is ")
+        )
+
+    def test_the_changelog_says_which_id_a_new_matter_may_have(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        entries = changed.strip().splitlines()
+        self.assertEqual(entries.count(NEW_MATTER_ID_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry of the
+        # change it builds on.
+        [earlier] = [
+            line
+            for line in entries
+            if line.startswith("- Pilot: a folder that a stored manifest names is never ")
+        ]
+        self.assertLess(entries.index(NEW_MATTER_ID_ENTRY), entries.index(earlier))
+
+
+# The second note of 2026-12-01 in ADR 0013, in full, and the two changelog entries it
+# belongs to. supervised-agent/tests/test_pilot_package_files.py pins the behaviour.
+COMMANDS_AND_LISTED_FILES_NOTE = (
+    "Note (2026-12-01): a command writes nothing where a stored row it relies on cannot be read, "
+    "and a file a manifest lists is one plain file name in the folder of the manifest.",
+    "The owner decided both on 2026-12-01.",
+    "The first note of 2026-11-30 reads the folder with the manifest and stops the two exports "
+    "before anything is written.",
+    "Two things were left.",
+    "A command was committed before its answer was read, so `accept_delivery` on a matter whose "
+    "stored delivery manifest could not be read recorded the acceptance and closed the matter, "
+    "and then answered 422.",
+    "And the rehearsal's integrity check joined the names a stored manifest lists to its folder "
+    "as they were stored, and it and the package route followed a link inside a package folder "
+    "to a file outside it.",
+    "**A command is answered before it is committed.** The answer to a command is the matter as "
+    "its actor sees it afterwards.",
+    "The service reads that view on the connection of the command, after its writes and before "
+    "they are committed.",
+    "A stored row the view cannot read stops the command with the error that names the row, and "
+    "nothing is written: no event, no decision, no revision and no change of state.",
+    "This holds for every command, a withdrawal and a revision request among them.",
+    "A row that the view of the actor does not read stops no command of that actor: a requester "
+    "withdraws a matter one of whose findings cannot be read.",
+    "**The acceptance asks the package as the route does.** `PilotService._standing_manifest` is "
+    "the one place that asks whether the package that is offered can be opened.",
+    "The route asks there before it opens the page and `accept_delivery` before it records the "
+    "acceptance, and both refuse in the same words.",
+    "**The files a manifest lists.** Each is listed by one plain file name in the folder of the "
+    "manifest, with its hash.",
+    "A list that holds anything else, such as a path, `..` or an entry that is no object, is a "
+    "problem in the field `files`, answered in the words of a stored row that cannot be read.",
+    "The route, the acceptance and the integrity check read the list so.",
+    "A view of the matter opens no file.",
+    "A reviewer's view passes the list on as it is stored, and since 2026-12-08 no view offers a "
+    "package whose manifest cannot be read so (the second note of 2026-12-08).",
+    "**No link out of the folder.** A package page that is a link to a file outside the folder "
+    "of its manifest is answered by the route and the acceptance in the same words, and the "
+    "route serves nothing.",
+    "The integrity check follows no such link for any file a manifest lists, nor for the "
+    "reviewed document it reads.",
+    "A link to a file in the same folder stays inside it and is followed.",
+    "**The integrity check reports and does not stop.** For a manifest that lists such a name or "
+    'such a link, the check "package files match the stored manifest" fails and its detail names '
+    "the manifest by its number and its folder.",
+    "A reviewed document that is such a link fails the check on the tracked changes in the same "
+    "way, and so does one that is gone, where the check stopped with an error of the operating "
+    "system until this day.",
+    "A manifest that cannot be read as a whole still stops the check, as before.",
+    "**Unchanged.** What a healthy store answers and writes, the report of a rehearsal whose "
+    "packages are as they were written, the fields of a manifest, the views, when a delivery "
+    "stands, the answer 404 for a package page that is gone, the state machine and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_files.py` holds each damaged manifest "
+    "for the acceptance, six commands on a matter with a row their answer cannot read, the "
+    "command of an actor who reads no such row, each kind of listed name, a link out of the "
+    "folder and one that stays in it, and a package file that is gone.",
+)
+NOTHING_WRITTEN_ENTRY = (
+    "- Pilot: a command writes nothing where a stored row it relies on cannot be read. "
+    "The owner decided it on 2026-12-01. "
+    "Every command answers with the matter as its actor sees it afterwards, and the service read "
+    "that view after the command was committed. "
+    "On a matter one of whose stored rows the view cannot read, the command was therefore "
+    "recorded and the caller was then answered the error of that row, 422 `invalid_command` "
+    'since the entry "Pilot: every stored row the pilot reads answers a worded error when it '
+    'cannot be read". '
+    "`accept_delivery` on a matter whose stored delivery manifest could not be read recorded the "
+    "acceptance and closed the matter, and a withdrawal closed it in the same way. "
+    "The view is now read on the connection of the command, after its writes and before they are "
+    "committed. "
+    "A row it cannot read stops the command with the error that names the row, and no event, "
+    "decision or revision is written and no state changes. "
+    "This holds for every command; "
+    "`prepare_delivery` and `export_internal_review` already read the stored manifests before "
+    'they wrote, and since the entry "Pilot: an export writes no file where the view it answers '
+    'with cannot be read" they read that view as well before they write a file. '
+    "A row that the view of the actor does not read stops no command of that actor: a requester "
+    "withdraws a matter one of whose findings cannot be read. "
+    "`accept_delivery` also asks the package as the package route does, in one place "
+    "(`PilotService._standing_manifest`), before it records the acceptance, and refuses in the "
+    "route's words. "
+    "A healthy store answers and writes what it did: a fresh rehearsal passes the 27 checks of "
+    "the dated one with the same steps. "
+    "A note of 2026-12-01 in [ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) "
+    "records it, the runbook says it in a row of section 9 and the API guide where it lists the "
+    "answers. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` damages the manifest in seven ways for "
+    "the acceptance, and a manifest and a comment for six commands, and compares the store and "
+    "the export folder before and after."
+)
+LISTED_FILES_ENTRY = (
+    "- Pilot: a file a stored manifest lists is one plain file name in the folder of the "
+    "manifest, and no link out of that folder is followed. "
+    "The owner decided it on 2026-12-01. "
+    "The rehearsal's check \"package files match the stored manifest\" joined each name a stored "
+    "manifest lists to the folder of the manifest as it was stored. "
+    "A name such as `../../elsewhere/file`, an absolute path or a name with a separator led to a "
+    "file that is not a file of that folder, and the check passed on it. "
+    "An entry that was no object raised a TypeError that nothing caught. "
+    "The check and the package route also followed a link: a `customer-package.html` replaced by "
+    "a link to a file outside the folder was served by `GET /pilot/api/matters/{id}/package` as "
+    "the package of the matter. "
+    "A list that holds anything but entries with a hash and one plain file name is now a problem "
+    "in the field `files` of the manifest. "
+    'The package route and `accept_delivery` answer it 422 `invalid_command`, "a manifest of '
+    'matter X cannot be read from the store", and so they answer a package page that is a link '
+    "out of the folder; the route serves nothing and the acceptance is not recorded. "
+    "The check reports and does not stop: it fails for such a manifest, with a detail that names "
+    "the manifest by its number and its folder, and it fails in the same way for a link in place "
+    "of any file the manifest lists and opens no file outside the folder. "
+    "A reviewed document that is such a link fails the check on the tracked changes, and so does "
+    "one that is gone, where `verify` stopped with an error of the operating system. "
+    "A link to a file in the same folder is followed. "
+    "A view of the matter opens no file, and a reviewer's view lists the manifest as it is "
+    'stored; since the entry "Pilot: no view offers a package that the package route refuses to '
+    'open" no view offers such a package. '
+    "The report of a rehearsal whose packages are as they were written has the checks and the "
+    "details it had. "
+    "The same note of 2026-12-01 in [ADR "
+    "0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) records it, the runbook says "
+    "it in section 7 and in a row of section 9, and the API guide where it lists the answers. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` lists eight such names, replaces the "
+    "page and the reviewed document by links, and removes a file."
+)
+
+
+# The note of 2026-12-08 in ADR 0013, in full, and its changelog entry: an export writes no
+# file where the view it answers with cannot be read.
+NO_FILE_NOTE = (
+    "Note (2026-12-08): an export writes no file where the view it answers with cannot be read.",
+    "The second note of 2026-12-01 records the owner's decision of that day: a command writes "
+    "nothing where a stored row it relies on cannot be read.",
+    "A command whose answer cannot be read is rolled back, and its rows with it.",
+    "The files of an export are not rows, and no rollback takes a file back.",
+    "An independent review of 2026-12-07 found the case.",
+    "`export_internal_review` on a matter in `revision_requested` whose latest revision request "
+    "could not be read wrote the three files of a draft into a folder of their own and was then "
+    "answered 422.",
+    "No manifest and no event recorded the files.",
+    "**The exports read their answer first.** `prepare_delivery` and `export_internal_review` "
+    "read the view of their actor once they are allowed and before they write a file "
+    "(`PilotService._read_the_answer_before_a_file_is_written`).",
+    "A stored row that view cannot read is answered with the error that names it, and no file "
+    "and no folder is written.",
+    "**The same rows.** The view read before the export is the one of the matter as it is then.",
+    "The view read afterwards, which is the answer, reads the same stored rows and the two the "
+    "export wrote, its manifest and its event.",
+    "**A store that holds such a folder.** No manifest names the folder that was left.",
+    "The next export of that kind for the version is written into it.",
+    "**Unchanged.** What a healthy store answers and writes, the refusals of an export that is "
+    "not allowed, which are answered before the view is read, the fields of a manifest and every "
+    "schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_files.py` exports a draft as each of "
+    "the three reviewers over a revision request that cannot be read, runs both exports under a "
+    "view that cannot be read, and compares the store and the export folder before and after.",
+)
+NO_FILE_ENTRY = (
+    "- Pilot: an export writes no file where the view it answers with cannot be read. "
+    'Since the entry "Pilot: a command writes nothing where a stored row it relies on cannot be '
+    'read" a command whose answer cannot be read is stopped, and its rows are rolled back with '
+    "it. "
+    "`prepare_delivery` and `export_internal_review` also write files, and no rollback takes a "
+    "file back. "
+    "`export_internal_review` on a matter in `revision_requested` whose latest revision request "
+    "could not be read wrote the three files of a draft into a folder of their own and was then "
+    "answered 422 `invalid_command`: the files stayed, and no manifest and no event recorded "
+    "them. "
+    "That row is one a reviewer's view of such a matter reads and the export does not read for "
+    "its own work. "
+    "An independent review of 2026-12-07 found it. "
+    "Both exports now read the view of their actor once they are allowed and before they write a "
+    "file (`PilotService._read_the_answer_before_a_file_is_written`), so the error is answered "
+    "and no file and no folder is written. "
+    "In a store that holds such a folder no manifest names it, and the next export of that kind "
+    "for the version is written into it. "
+    "That entry said that the two exports already read the stored manifests before they wrote; "
+    "it now adds that they read the view as well. "
+    "A healthy store answers and writes what it did: a fresh rehearsal passes the 27 checks of "
+    "the dated one with the same steps. "
+    "A note of 2026-12-08 in [ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) "
+    "records it, and the runbook (the row of section 9 on a command) and "
+    "`supervised-agent/docs/API.md` say the same. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` exports a draft as each of the three "
+    "reviewers over a revision request that cannot be read, runs both exports under a view that "
+    "cannot be read, and compares the store and the export folder before and after."
+)
+
+
+# The second note of 2026-12-08 in ADR 0013, in full, and its changelog entry: no view offers
+# a package that the package route refuses to open. What the second note of 2026-12-01 said of
+# a view is quoted there once, as what stood there.
+THE_VIEW_AS_IT_WAS = (
+    "A view of the matter opens no file and passes the list on as it is stored."
+)
+NO_OFFER_NOTE = (
+    "Note (2026-12-08): no view offers a package that the package route refuses to open.",
+    "The second note of 2026-12-01 has the route and `accept_delivery` ask in one place whether "
+    "the package that is offered can be opened.",
+    "Both answer a manifest that lists a file by something that is not one plain file name, and "
+    "a package page that is a link out of its folder, as a manifest that cannot be read.",
+    "A view of the matter did not ask there.",
+    "It went by the delivery alone, so every view said of such a package that it may be opened, "
+    'and the requester of a matter in `ready_for_delivery` read "Ready for you" and "Accept '
+    'delivery." while the route and the acceptance answered 422.',
+    "An independent review of 2026-12-07 found it.",
+    "**Every view asks there too.** `PilotService._read_for_view`, which every view of a matter "
+    "and the requester's matter list go through, asks `PilotService._standing_manifest` before "
+    "it offers the package of a delivery that stands.",
+    "**A reviewer's view still answers.** Its `package` says that the package may not be opened "
+    "and gives the message of the route as the reason, and the room shows that message where the "
+    "link was.",
+    "Its `manifests` lists the manifest as it is stored.",
+    "**The requester's view is answered the message**, 422 `invalid_command`, because it would "
+    "hand that manifest on as `delivery` and tell the requester to accept.",
+    "The requester's matter list keeps the matter and carries the message in place of a label, "
+    "as for every row of a matter that cannot be read.",
+    "**Once that delivery has ended** the manifest is a stored record that no view asks to open.",
+    "A reviewer can reopen the review from the room.",
+    "The requester's view then answers again, and a new final approval and `prepare_delivery` "
+    "write a new package into a folder of its own.",
+    "**A package that was accepted** is asked in the same way.",
+    "A closed matter takes no command.",
+    "**Corrected in place.** The second note of 2026-12-01 said:",
+    '"A view of the matter opens no file and passes the list on as it is stored."',
+    "It now says that a view opens no file, that a reviewer's view passes the list on as it is "
+    "stored, and that no view offers a package whose manifest cannot be read so.",
+    "The changelog entry of that change, the runbook and the API guide said the same and are "
+    "corrected in the same way.",
+    "**Unchanged.** What a healthy store answers, when a delivery stands, the answers of the "
+    "route and of `accept_delivery`, the integrity check, which reports and does not stop, the "
+    "answer 404 for a package page that is gone, and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_files.py` asks every view and the "
+    "requester's list for each kind of listed name and for a link out of the folder, reopens the "
+    "review of such a matter up to a new package that is accepted, and changes the manifest of "
+    "an accepted delivery.",
+)
+NO_OFFER_ENTRY = (
+    "- Pilot: no view offers a package that the package route refuses to open. "
+    'Since the entry "Pilot: a file a stored manifest lists is one plain file name" the package '
+    "route and `accept_delivery` answer a stored manifest that lists a file by something that is "
+    "not one plain file name, and a package page that is a link out of its folder, as a manifest "
+    "that cannot be read. "
+    "A view of the matter did not ask what they ask. "
+    'It went by the delivery alone, so every view said `"may_open": true` for such a package, '
+    'and the requester of a matter in `ready_for_delivery` read "Ready for you" and "Accept '
+    'delivery." while the acceptance was answered 422. '
+    "An independent review of 2026-12-07 found it. "
+    "Every view of a matter and the requester's matter list now ask in the place the route and "
+    "the acceptance ask in (`PilotService._standing_manifest`) before they offer the package of "
+    "a delivery that stands. "
+    "A reviewer's view still answers: its `package` says that the package may not be opened, "
+    "with the message of the route as the reason, and its `manifests` lists the manifest as it "
+    "is stored. "
+    "The requester's view is answered the message, 422 `invalid_command`, and the requester's "
+    "list keeps the matter and carries the message as `requester_status_error`. "
+    "Once that delivery has ended, for example after `reopen_review`, the requester's view "
+    "answers again, and a new final approval and `prepare_delivery` write a new package into a "
+    "folder of its own. "
+    "A package that was accepted is asked in the same way. "
+    "That entry said that a view of the matter lists the manifest as it is stored, as before; it "
+    "now says that no view offers such a package. "
+    "A healthy store answers what it did: a fresh rehearsal passes the 27 checks of the dated "
+    "one with the same steps. "
+    "A second note of 2026-12-08 in [ADR "
+    "0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) records it and names the "
+    "sentence corrected in place; the runbook (section 7 and a row of section 9) and "
+    "`supervised-agent/docs/API.md` say the same. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` asks every view and the requester's "
+    "list for each kind of listed name and for a link out of the folder, reopens the review of "
+    "such a matter up to a new package that is accepted, and changes the manifest of an accepted "
+    "delivery."
+)
+
+
+class CommandsAndListedFilesRecordTest(unittest.TestCase):
+    """Two decisions of the owner of 2026-12-01: a command writes nothing where a stored
+    row it relies on cannot be read, and a file a manifest lists is one plain file name."""
+
+    def test_the_record_says_what_a_command_writes_and_which_files_a_manifest_lists(
+        self,
+    ) -> None:
+        notes = _notes_of("2026-12-01")
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(
+            notes[1].replace("- **", "**"), " ".join(COMMANDS_AND_LISTED_FILES_NOTE)
+        )
+        # It is the last note of its day, below the one on the id of a new matter.
+        self.assertTrue(notes[0].startswith("Note (2026-12-01): a matter is opened only "))
+
+    def test_the_record_says_that_an_export_writes_no_file(self) -> None:
+        # The first note of 2026-12-08 in ADR 0013 stands below the note of 2026-12-07 and
+        # is held in full.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        note, _ = _notes_of("2026-12-08")
+        self.assertEqual(note.replace("- **", "**"), " ".join(NO_FILE_NOTE))
+        self.assertLess(text.rindex("\nNote (2026-12-07):"), text.index("\nNote (2026-12-08):"))
+        after = text.split("\nNote (2026-12-08):", 1)[1]
+        self.assertTrue(
+            after.split("\n## ", 1)[1].startswith("Alternatives rejected\n"), after[-200:]
+        )
+        # The place the note names is the one both exports ask in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(
+            service.count("self._read_the_answer_before_a_file_is_written(ctx)\n"), 2
+        )
+
+    def test_the_record_says_that_no_view_offers_a_package_the_route_refuses(self) -> None:
+        # The second note of 2026-12-08 in ADR 0013 is the last note of that record, held
+        # in full.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        _, note = _notes_of("2026-12-08")
+        self.assertEqual(note.replace("- **", "**"), " ".join(NO_OFFER_NOTE))
+        last = text.split("\nNote (2026-12-08):")[2]
+        self.assertTrue(last.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
+        # What the second note of 2026-12-01 said of a view is quoted in this note once,
+        # as what stood there, and no earlier part of the record says it any more.
+        self.assertEqual(note.count(THE_VIEW_AS_IT_WAS), 1)
+        earlier = _flat(text.split("\nNote (2026-12-08):", 1)[0])
+        self.assertNotIn(THE_VIEW_AS_IT_WAS, earlier)
+        self.assertEqual(earlier.count("A view of the matter opens no file. A reviewer's view"), 1)
+        # The place the note names is the one the route, the acceptance and the views ask in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(service.count("self._standing_manifest(ctx)"), 2)
+        self.assertEqual(service.count("self._standing_manifest(ctx, standing)"), 1)
+
+    def test_the_changelog_says_that_no_view_offers_such_a_package(self) -> None:
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(NO_OFFER_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry it builds
+        # on, which names it.
+        self.assertLess(fixed.index(NO_OFFER_ENTRY), fixed.index(LISTED_FILES_ENTRY))
+        self.assertEqual(fixed.index(NO_OFFER_ENTRY), 0)
+
+    def test_the_changelog_says_that_an_export_writes_no_file(self) -> None:
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(NO_FILE_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry it builds
+        # on, which names it.
+        self.assertLess(fixed.index(NO_FILE_ENTRY), fixed.index(NOTHING_WRITTEN_ENTRY))
+
+    def test_the_changelog_says_both(self) -> None:
+        fixed = _fixed_entries("- ")
+        for entry in (NOTHING_WRITTEN_ENTRY, LISTED_FILES_ENTRY):
+            with self.subTest(entry[:60]):
+                self.assertEqual(fixed.count(entry), 1)
+        # New entries go on top of their subsection: the two stand above the entries on
+        # the second reading, which were built before them on the same day. They are found
+        # by their text and not by their place, so a later entry can stand on top of them.
+        for entry in (NOTHING_WRITTEN_ENTRY, LISTED_FILES_ENTRY):
+            self.assertLess(fixed.index(entry), fixed.index(EFFORT_ENTRY))
+
+
+class ReopenReviewRecordTest(unittest.TestCase):
+    """ADR 0014: a reviewer reopens the review of an approved matter directly.
+
+    supervised-agent/tests/test_pilot_reopen_review.py pins the behaviour. These pin the
+    record of it, the note in ADR 0013, the sentences of the earlier records that were
+    corrected in place, and the changelog entry.
+    """
+
+    def test_the_record_is_held_in_full(self) -> None:
+        text = (ROOT / "docs" / "adr" / REOPEN_RECORD).read_text(encoding="utf-8")
+        self.assertTrue(
+            text.startswith(
+                "# 0014. A reviewer reopens the review of an approved matter directly\n\n"
+                "- Status: Accepted\n- Date: 2026-12-07\n"
+            )
+        )
+        self.assertEqual(
+            re.findall(r"^## (.+)$", text, re.M),
+            ["Context", "Decision", "Consequences", "Alternatives rejected"],
+        )
+        header = text.split("\n## Context\n", 1)[0].split("\n", 1)[1]
+        self.assertEqual(_prose(header), " ".join(REOPEN_HEADER))
+        self.assertEqual(_prose(_section(text, "Context")), " ".join(REOPEN_CONTEXT))
+        decision = _section(text, "Decision")
+        self.assertEqual(
+            re.findall(r"^(\d+)\. ", decision, re.M), [str(n) for n in range(1, 11)]
+        )
+        self.assertEqual(_prose(decision), " ".join(REOPEN_DECISION))
+        self.assertEqual(_prose(_section(text, "Consequences")), " ".join(REOPEN_CONSEQUENCES))
+        self.assertEqual(
+            _prose(text.split("\n## Alternatives rejected\n", 1)[1]),
+            " ".join(REOPEN_ALTERNATIVES),
+        )
+        # The record has no dated note: it is the record of the day it was built.
+        self.assertEqual(re.findall(r"^Note \(", text, re.M), [])
+        # The sentence the room and the route say is the one the service holds.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        said = (
+            "The package prepared earlier is no longer approved: the review was reopened "
+            "after it was prepared."
+        )
+        self.assertIn(f'"{said}"', _flat(text))
+        # The constant is written over two lines; joined, it is the sentence.
+        self.assertIn(f'"{said}"', re.sub(r'"\n\s+"', "", service))
+
+    def test_the_approval_record_says_that_a_reviewer_can_reopen_the_review(self) -> None:
+        # The note of 2026-12-07 in ADR 0013 stands below the notes of 2026-12-01 and is
+        # held in full.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        [note] = _notes_of("2026-12-07")
+        self.assertEqual(note.replace("- **", "**"), " ".join(REOPENED_REVIEW_NOTE))
+        self.assertLess(text.rindex("\nNote (2026-12-01):"), text.index("\nNote (2026-12-07):"))
+        after = text.split("\nNote (2026-12-07):", 1)[1]
+        self.assertTrue(
+            after.split("\n## ", 1)[1].startswith("Alternatives rejected\n"), after[-200:]
+        )
+        # The two sentences of the record that the command made untrue are quoted in the
+        # note once each, as what stood there, and the record no longer says them.
+        before = _flat(text.split("\nNote (2026-12-07):", 1)[0])
+        for sentence in (THE_WAY_TO_REVIEW_AS_IT_WAS, THE_WAY_TO_A_NEW_APPROVAL_AS_IT_WAS):
+            with self.subTest(sentence):
+                self.assertEqual(note.count(sentence), 1)
+                self.assertNotIn(sentence, before)
+        self.assertIn("a new version or, since 2026-12-07, a reopened review", before)
+        self.assertIn("Since 2026-12-07 a reviewer reopens the review with", before)
+
+    def test_the_other_records_were_corrected_in_place(self) -> None:
+        # ADR 0014 names the sentences of ADR 0010 and ADR 0011 that the command made
+        # untrue. Each is quoted there once, and the record it stood in no longer says it.
+        record = _flat((ROOT / "docs" / "adr" / REOPEN_RECORD).read_text(encoding="utf-8"))
+        triage = _flat(
+            (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        )
+        self.assertEqual(record.count(THE_BLOCKED_MATTER_COUNT_AS_IT_WAS), 1)
+        self.assertNotIn(THE_BLOCKED_MATTER_COUNT_AS_IT_WAS, triage)
+        self.assertIn(
+            "The blocked-matter test then tried 19 commands as each actor, and tries 20 since "
+            "2026-12-07 with `reopen_review` ([ADR 0014](0014-reopen-review.md)):",
+            triage,
+        )
+        before, first, *later = _dated_notes()
+        for sentence in THE_TRANSITIONS_AS_THEY_WERE:
+            with self.subTest(sentence):
+                self.assertEqual(record.count(sentence), 1)
+                self.assertNotIn(sentence, first)
+        corrected = "(corrected on 2026-12-07; ADR 0014 says what stood here)"
+        self.assertEqual(first.count(corrected), 2)
+        self.assertEqual(sum(note.count(corrected) for note in (before, *later)), 0)
+        # The plan and the case study give the count of commands as it is.
+        plan = _flat((RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "The blocked-matter test then tried 19 commands as each actor, and tries 20 since "
+            "`reopen_review` was added on 2026-12-07 ([ADR 0014](../adr/0014-reopen-review.md)).",
+            plan,
+        )
+        study = (
+            ROOT / "supervised-agent" / "docs" / "pilot" / "CASE_STUDY.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("tries 20 commands as each of six actors.", study)
+
+    def test_the_changelog_says_that_a_reviewer_reopens_the_review(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        entries = added.strip().splitlines()
+        # New entries go on top of their subsection.
+        self.assertEqual(entries[0], REOPEN_ENTRY)
+        # Two entries said what the command made untrue. Each now names this entry.
+        name = 'the entry "Pilot: a reviewer reopens the review of an approved matter directly"'
+        [ended] = [
+            line
+            for line in unreleased.splitlines()
+            if line.startswith("- Pilot: a comment whose state changed after a final approval ")
+        ]
+        self.assertEqual(
+            ended.count(
+                "and `resume_review`, the approval and the package follow, or a reviewer runs "
+                f"`reopen_review` and the approval and the package follow ({name})."
+            ),
+            1,
+        )
+        [told] = [
+            line
+            for line in unreleased.splitlines()
+            if line.startswith(
+                "- Pilot: the requester is no longer told to accept a delivery that has ended. "
+            )
+        ]
+        self.assertEqual(
+            told.count(
+                "acceptance is refused, and the transitions left to anyone but the requester "
+                f"are a reviewer's: a revision request and, since {name}, `reopen_review`."
+            ),
+            1,
+        )
+        self.assertNotIn("the one transition left to anyone but the requester", told)
 
 
 if __name__ == "__main__":

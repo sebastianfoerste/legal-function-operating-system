@@ -123,8 +123,22 @@ def tier_covers(held: str | None, required: str) -> bool:
     )
 
 
+# The exclusion of a matter that lists a matter document (the owner's decision of
+# 2026-12-01, built on 2026-12-07). The pilot is given no documents folder, so the record
+# of every listed document reads ``not_checked`` and no final approval over it allows
+# export.
+LISTED_DOCUMENT_EXCLUSION = (
+    "a listed matter document is outside the pilot, which does not check listed documents"
+)
+
+
 def pilot_scope_exclusions(routing: ParentRouting, intake: PilotIntake) -> list[str]:
-    """Charter exclusions, derived from the parent decision. Empty means in scope."""
+    """Charter exclusions, derived from the parent decision and the intake. Empty means in scope.
+
+    The last one is asked of the intake alone: a matter that lists a matter document is
+    outside the pilot. Until 2026-12-07 such a matter passed triage and was reviewed, and
+    only its final approval was refused (``listed_documents_checked``).
+    """
 
     exclusions: list[str] = []
     if intake.value_band == ">1m" or "Board note" in routing.approval_chain:
@@ -135,4 +149,6 @@ def pilot_scope_exclusions(routing: ParentRouting, intake: PilotIntake) -> list[
         exclusions.append("a transfer of personal data outside the EEA is outside the pilot")
     if routing.external_counsel != "in-house":
         exclusions.append(f"the parent rules refer the matter out ({routing.external_counsel})")
+    if intake.matter.documents:
+        exclusions.append(LISTED_DOCUMENT_EXCLUSION)
     return exclusions

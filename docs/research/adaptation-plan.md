@@ -612,8 +612,9 @@ playbook position next to each change, and the evidence next to each resolution.
     pilot metrics; on a request legal has not acknowledged it is legal's first response.
     A decline or duplicate has no resolution target, as for a withdrawal.
   - Tests: `supervised-agent/tests/test_pilot_triage_verbs.py`, and the triage step in
-    `supervised-agent/tests/test_review_room_browser.py`. The blocked-matter test now
-    tries 19 commands as each actor.
+    `supervised-agent/tests/test_review_room_browser.py`. The blocked-matter test then
+    tried 19 commands as each actor, and tries 20 since `reopen_review` was added on
+    2026-12-07 ([ADR 0014](../adr/0014-reopen-review.md)).
 - **Done differently.**
   - Only decline and duplicate are states. A `snoozed` state would need a timer to leave
     it, which would act on the matter without a person.

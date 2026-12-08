@@ -167,7 +167,10 @@ class PilotApi:
             intake,
             name,
             document,
-            matter_id=body.get("matter_id") or None,
+            # Given as it was sent: the service refuses an id that is not one a new
+            # matter may have, a value that is not text among them, and makes the id
+            # where none or an empty one is given.
+            matter_id=body.get("matter_id"),
             stamp=Stamp(effort_minutes=_effort(body)),
         )
 
@@ -239,8 +242,18 @@ class PilotApi:
 
 
 def _effort(body: dict[str, Any]) -> int | None:
+    """The minutes of effort a body declares: an integer from 0 to 1440, or nothing.
+
+    Any other value is left out and the request is served without it. True and false are
+    such values, although Python counts them as 1 and 0: the event is hashed over the
+    value as it is given and the store keeps an integer, so a boolean recorded here broke
+    the event chain of the matter for good.
+    """
+
     minutes = body.get("effort_minutes")
-    return minutes if isinstance(minutes, int) and 0 <= minutes <= 24 * 60 else None
+    if isinstance(minutes, bool) or not isinstance(minutes, int):
+        return None
+    return minutes if 0 <= minutes <= 24 * 60 else None
 
 
 def encode(payload: Any) -> bytes:

@@ -27,7 +27,13 @@ from src.pilot.scenario_runner import (
     seed_actors,
     segments,
 )
-from src.pilot.service import InvalidCommandError, NotFoundError, PilotError, PilotService
+from src.pilot.service import (
+    InvalidCommandError,
+    NotFoundError,
+    PilotError,
+    PilotService,
+    UnreadableRowError,
+)
 from src.pilot.store import PilotStore
 
 DEFAULT_DB = Path(".pilot") / "pilot.sqlite3"
@@ -173,15 +179,42 @@ def _verify(
             # export root or the manifest could not have been read. Each package of one
             # version has its own, so each manifest is compared with its own files.
             folder = service._manifest_folder(matter_id, body)
-            intact = all(
-                (folder / f["name"]).is_file()
-                and hashlib.sha256((folder / f["name"]).read_bytes()).hexdigest() == f["sha256"]
-                for f in body["files"]
+            # A file the manifest lists is one plain file name in that folder, and no
+            # link is followed out of it. Until 2026-12-01 each listed name was joined to
+            # the folder as it was stored and a link was followed, so the check read
+            # files from outside the folder. Either is a failing check that names the
+            # manifest, and no such file is opened.
+            named = f"manifest {delivery['manifest_id']} ({body['folder']})"
+            try:
+                listed = service._listed_files(matter_id, body)
+            except UnreadableRowError:
+                listed = []
+                problem = f"{named} lists a name that is not one plain file name in its folder"
+            else:
+                links = [name for name, _ in listed if service._leads_out(folder, name)]
+                problem = (
+                    f"{named} lists {', '.join(links)}: a link that leads out of its folder"
+                    if links
+                    else ""
+                )
+            intact = not problem and all(
+                (folder / name).is_file()
+                and hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest
+                for name, digest in listed
             )
-            check(f"{matter_id}: package files match the stored manifest", intact, body["folder"])
-            reviewed = (folder / "reviewed-document.docx").read_bytes()
             check(
-                f"{matter_id}: rejecting every tracked change restores the customer draft",
+                f"{matter_id}: package files match the stored manifest",
+                intact,
+                problem or body["folder"],
+            )
+            restores = f"{matter_id}: rejecting every tracked change restores the customer draft"
+            document = folder / "reviewed-document.docx"
+            if service._leads_out(folder, document.name) or not document.is_file():
+                check(restores, False, f"{named}: {document.name} is not a file in its folder")
+                continue
+            reviewed = document.read_bytes()
+            check(
+                restores,
                 read_paragraph_texts(reviewed, "rejected")
                 == read_paragraph_texts(source, "accepted"),
                 f"{len(list_tracked_changes(reviewed))} tracked changes",

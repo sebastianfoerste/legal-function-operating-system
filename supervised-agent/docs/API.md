@@ -271,12 +271,27 @@ needs `X-Pilot-Actor`.
 | `GET /pilot/api/matters/{id}/package` | The approved customer package, while its delivery stands |
 | `POST /pilot/api/matters/{id}/commands` | `{"command", "expected_revision", "args", "effort_minutes"}` |
 
+`POST /pilot/api/matters` takes an optional `matter_id`. Where it is left out or empty,
+the service makes the id (`PM-` and eight characters). An id that is given has to be one
+folder name, because the exports of the matter are written into the folder by that name
+under the export root: 1 to 64 characters from the letters A to Z and a to z, the digits,
+the hyphen, the underscore and the dot, beginning with a letter or a digit and not ending
+with a dot. Any other id is answered 400 `pilot_error` with a message that says this rule
+and repeats nothing of the id, before the actor is looked up, and no matter is opened:
+`..`, an id with a slash, a backslash, a colon, a space, a control character or a letter
+outside A to Z, an id of more than 64 characters, and a value that is not text. An id that
+differs from the id of a matter in the store only in upper and lower case is answered 422
+`invalid_command`, as an id that exists is: the two would share one export folder where
+the file system ignores case. A store written before 2026-12-01 can hold a matter under
+another id. It keeps the matter, and an export for a matter whose id is not one folder
+name stays refused.
+
 The package is served only while its delivery stands: the matter is `ready_for_delivery`
 and the evidence `delivery_manifest_current` passes, or the matter is `closed` with the
-outcome `delivered_locally_and_accepted`. A withdrawal, a revision request, a new version,
-a comment written, resolved or reopened after the package was prepared (any change to the
-state of a comment) or another final approver assigned in place of the one who approved
-ends the delivery. The route then answers 403
+outcome `delivered_locally_and_accepted`. A withdrawal, a revision request, a reopened
+review, a new version, a comment written, resolved or reopened after the package was
+prepared (any change to the state of a comment) or another final approver assigned in
+place of the one who approved ends the delivery. The route then answers 403
 `permission_denied` with a sentence that says why, and the stored manifest and its files
 are kept. In two cases nothing has to have changed in the matter after the package was
 prepared, and the sentence names no cause: a package of a store written before 2026-11-30
@@ -300,7 +315,10 @@ requester "Accept delivery" only while `may_open` is true. The requester's
 open, the next step "No action needed from you.", not `ready` and "Accept delivery.". If
 the delivery stands but its
 `customer-package.html` is missing from the export folder, the route answers 404
-`not_found` and names the missing file.
+`not_found` and names the missing file. A package whose stored manifest lists a file by
+something that is not one plain file name, or whose page is a link out of its folder, is
+not offered either: the paragraph above the table of answers says what the route and each
+view answer.
 
 The route opens the file from the folder the manifest of that delivery names. The first
 package of a version is in `<matter>/v<n>/delivery`. A later package for the same version
@@ -335,6 +353,40 @@ document. A reviewer's view lists both under `allowed`, in the evidence of `appr
 before the command is sent. A store written before that day can hold a matter that was
 approved in such a case. It stays `approved`, with the stage `in_review` for its
 requester, until it is amended, sent back with `request_revision` or withdrawn.
+
+`complete_triage` answers 409 `transition_blocked` for a matter that lists a matter
+document (`documents` in the `matter` of the intake). Since 2026-12-07 a listed matter
+document is a charter exclusion of the pilot, which is given no folder to check such a
+document in. A reviewer's view carries the exclusion in `version.scope_exclusions`, and
+`pilot_scope_met` fails with it as its `detail`: "a listed matter document is outside the
+pilot, which does not check listed documents". `decline` and `withdraw` close such a
+matter, and `amend_matter` with `{"matter_fields": {"documents": []}}` makes a version
+that lists none. A matter amended after triage to list a document moves to `revised`, and
+`approve` then fails both `pilot_scope_met` and `listed_documents_checked`. A version
+built before that day stores no exclusion for a document it lists. Since 2026-12-08 the
+exclusion is asked of the intake of such a version as well, so `version.scope_exclusions`
+carries it and `complete_triage` and `approve` refuse that matter too. The owner decided
+the change on 2026-12-01.
+
+`reopen_review` takes `{"reason"}` and moves a matter from `approved` or from
+`ready_for_delivery` to `review`. It exists since 2026-12-07; the owner decided it on
+2026-12-01. It is open to the matter owner, a specialist reviewer and the final approver
+of the matter, whether or not the approval still counts. The reason needs at least 20
+visible characters: a shorter one is answered 409 `transition_blocked` with the evidence
+`reopening_reason_recorded`, and a command without `reason` 422 `invalid_command`. The
+command cancels every final approval of the matter in the decision record, with
+"review reopened by" and the actor as `invalidated_reason`. It leaves the specialist
+sign-offs, and it records a review decision on the assessment, whose `review_state` is
+then `needs_review`. It writes one event, `review_reopened`, and no version, comment or
+assignment. A package that was prepared is no longer offered: `package` is
+`{"may_open": false, "reason": "The package prepared earlier is no longer approved: the
+review was reopened after it was prepared."}`, and the package route answers 403 with
+that sentence. The requester's `requester_status` has the stage `in_review` and does not
+carry the reason. From `review` the existing commands apply, and `approve` and
+`prepare_delivery` give a new approval and a new package. In every other state the
+command is answered 409 `transition_blocked` to an actor who is on the matter, its
+requester included. An actor who is not on the matter is answered 403 `permission_denied`
+in every state, and so is the requester in `approved` and `ready_for_delivery`.
 
 `package` is the answer to whether a package may be opened. The lists of manifests in the
 matter view do not say it. In a requester's view, `delivery` holds the manifest of the
@@ -401,11 +453,37 @@ decided, which the gate gives first. Both commands also read every stored manife
 matter, for the folders that are taken, and stop on one that cannot be read before they
 write anything.
 
+A command writes nothing where a stored row it relies on cannot be read. The answer to a
+command is the matter as its actor sees it afterwards, and the service reads that view
+before the command is committed. A row the view cannot read stops the command with the 422
+`invalid_command` of that row, and no event, decision or revision is written and no state
+changes. Until 2026-12-01 the command was committed first and the caller was then answered
+the error: an acceptance or a withdrawal closed the matter all the same.
+`prepare_delivery` and `export_internal_review` write files, which a command that is
+stopped does not take back, so they read that view once before they write a file, and no
+file is written either. Until 2026-12-08 `export_internal_review` on a matter in
+`revision_requested` whose latest revision request could not be read wrote the files of a
+draft before it was answered the error. A row that the view of the actor does not read,
+such as a finding for a requester, stops no command of that actor. `accept_delivery` also
+asks the package as the package route does, before it records the acceptance. The route
+and that command read the files the manifest of the package lists: each has to be listed
+by one plain file name with its hash, and the package page must not be a link that leads
+out of the folder of the manifest. Otherwise both answer 422 `invalid_command`, "a
+manifest of matter X cannot be read from the store" with the problem in the field `files`,
+the route serves nothing and the acceptance is not recorded. Since 2026-12-08 no view
+offers such a package either. A reviewer's view of the matter still answers: its `package`
+is `{"may_open": false, "reason": "<that message>"}`, and its `manifests` lists the
+manifest as it is stored. The requester's view is answered the same 422, and the
+requester's list keeps the matter and carries the message as `requester_status_error`.
+Until that day every view said `"may_open": true` for such a package, and the requester of
+a matter in `ready_for_delivery` read "Ready for you" and "Accept delivery." A view opens
+no file.
+
 Answers to a refused request or command:
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
-| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer (`true` and `false` are not integers here) or whose `args` is not an object (a command without arguments may leave `args` out or send `null`); a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, or with a `document_base64` that is not base64; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
+| 400 | `pilot_error` | A request body the route cannot take as it is: a command whose `command` is not text, whose `expected_revision` is not an integer (`true` and `false` are not integers here) or whose `args` is not an object (a command without arguments may leave `args` out or send `null`); a matter opened with an unknown `scenario_id`, with `facts` that do not map required fact names to text, with a `document_base64` that is not base64, or with a `matter_id` that is not one a new matter may have; or a presence check-in whose `revision` is not an integer from 0 to the matter's current revision. A command is answered so before the actor is looked up, and nothing is written |
 | 401 | `actor_required` | No actor header |
 | 403 | `host_not_allowed` | The `Host` header is not this server |
 | 403 | `origin_not_allowed` | The `Origin` header names another origin |
@@ -421,7 +499,10 @@ alone: 415 `unsupported_media_type` unless the content type is `application/json
 `invalid_content_length`, 413 `payload_too_large` for a body above 1 MiB, and 400
 `invalid_json` for a body that is not a JSON object.
 
-Scripted fixture timestamps cannot be set through this API.
+`effort_minutes` is recorded with the event of a command, and with the event of a matter
+that is opened, where it is an integer from 0 to 1440. Any other value is left out and the
+request is served without it, `true` and `false` among them, which are not integers here
+either. Scripted fixture timestamps cannot be set through this API.
 
 ## `document.change-set.v2`
 

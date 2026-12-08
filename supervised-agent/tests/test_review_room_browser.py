@@ -34,6 +34,7 @@ from tests.pilot_support import (
     make_service,
     revision,
     run_until,
+    state,
 )
 
 UNAVAILABLE = 3
@@ -386,6 +387,74 @@ try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
   out.requesterAfter = await section(page, "status-h");
   page = await room(OWNER, open);
   out.ownerAfter = await section(page, "next-h");
+  out.errors = errors;
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+REOPEN_SCRIPT = r"""
+let chromium;
+try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
+(async () => {
+  let browser;
+  try { browser = await chromium.launch(); } catch (e) { process.exit(3); }
+  const [base, matter, REQUESTER, APPROVER, REASON] = process.argv.slice(2);
+  const out = {};
+  const errors = [];
+  async function room(actor) {
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
+    await page.goto(base + "/pilot");
+    await page.waitForSelector("#actor option", { state: "attached" });
+    await page.selectOption("#actor", actor);
+    await page.waitForTimeout(300);
+    await page.locator("#list button", { hasText: matter }).first().click();
+    await page.waitForSelector("#matter h2.title");
+    await page.waitForTimeout(300);
+    return page;
+  }
+  const section = (page, id) => page.locator("section", { has: page.locator("#" + id) }).innerText();
+  const reopen = "reopen review → review";
+
+  // The requester is offered the package and its acceptance, and no way to reopen the review.
+  let page = await room(REQUESTER);
+  out.requesterBefore = await section(page, "status-h");
+  out.acceptBefore = await page.getByRole("button", { name: "Accept delivery" }).count();
+  out.requesterReopen = await page.getByRole("button", { name: reopen }).count();
+
+  // The final approver finds the command beside the revision request, with a form of its own.
+  page = await room(APPROVER);
+  out.before = await section(page, "next-h");
+  out.revisionBlocked = await page.getByRole("button", { name: "request revision → revision requested" }).isDisabled();
+  await page.getByRole("button", { name: reopen }).click();
+  out.title = await page.locator("form.inline h3").innerText();
+  out.labels = await page.locator("form.inline label").allInnerTexts();
+  out.hint = await page.locator("form.inline .hint").first().innerText();
+  out.empty = await page.locator("form.inline textarea").inputValue();
+  await page.getByRole("button", { name: "Reopen the review", exact: true }).click();
+  out.emptySummary = await page.locator(".error-summary").innerText();
+  await page.locator("form.inline textarea").fill("Too short.");
+  await page.getByRole("button", { name: "Reopen the review", exact: true }).click();
+  out.shortSummary = await page.locator(".error-summary").innerText();
+  out.stateWhileRefused = await page.locator("#next-h + p .pill").first().innerText();
+  await page.locator("form.inline textarea").fill(REASON);
+  await page.getByRole("button", { name: "Reopen the review", exact: true }).click();
+  await page.waitForTimeout(500);
+  out.flash = await page.locator("#flash").innerText();
+  out.after = await section(page, "next-h");
+  out.reopenAfter = await page.getByRole("button", { name: reopen }).count();
+  out.approveAfter = await page.getByRole("button", { name: "approve → approved" }).count();
+  out.timeline = await section(page, "timeline-h");
+
+  // The requester reads "In review" and the reason of the package line, and is offered no acceptance.
+  page = await room(REQUESTER);
+  out.requesterAfter = await section(page, "status-h");
+  out.requesterPackage = await section(page, "d-h");
+  out.acceptAfter = await page.getByRole("button", { name: "Accept delivery" }).count();
+  out.requesterPage = await page.locator("#matter").innerText();
   out.errors = errors;
   console.log(JSON.stringify(out));
   await browser.close();
@@ -1348,3 +1417,65 @@ def test_triage_verbs_take_a_typed_reason_in_the_room(tmp_path, monkeypatch) -> 
     assert "Paused by legal" not in out["requesterAfter"]
     assert "Last snooze" in out["ownerAfter"] and "the requester answered" in out["ownerAfter"]
     assert answer in out["ownerAfter"]
+
+
+def test_a_reviewer_reopens_the_review_with_a_typed_reason_in_the_room(
+    tmp_path, monkeypatch
+) -> None:
+    # The first scripted matter, ready for delivery with no open comment: a revision
+    # request has nothing to name, and the review is reopened directly (ADR 0014).
+    service = make_service(tmp_path)
+    matter = run_until(service, "routine", "A12")
+    reason = "One more look at the liability clause before the package goes out."
+    out = _run_node(
+        tmp_path, monkeypatch, service, REOPEN_SCRIPT, matter, REQUESTER, APPROVER_LEAD, reason
+    )
+
+    assert out["errors"] == []
+    # Before: the requester is offered the package, and the command is not theirs.
+    assert "Status: Ready for you" in out["requesterBefore"]
+    assert (out["acceptBefore"], out["requesterReopen"]) == (1, 0)
+    # The approver reads the two ways back to review. The revision request cannot be used
+    # while no comment is open, and says so; the reopening needs no comment.
+    assert "ready for delivery" in out["before"]
+    assert "reopen review → review" in out["before"]
+    assert out["revisionBlocked"] is True
+    assert "a revision request must name an open comment" in out["before"]
+    assert "Open the approved customer package" in out["before"]
+    # The form follows the other forms: a title, one labelled field with a hint, nothing
+    # proposed, and a summary of what is wrong before anything is sent.
+    assert out["title"] == "Reopen the review"
+    assert out["labels"] == ["Reason for reopening the review"]
+    assert out["hint"] == (
+        "At least 20 visible characters. Saved in the matter history; the requester does "
+        "not see it."
+    )
+    assert out["empty"] == ""
+    assert "There is a problem" in out["emptySummary"]
+    assert "Enter reason for reopening the review" in out["emptySummary"]
+    assert (
+        "Reason for reopening the review needs at least 20 characters (now 10)"
+        in out["shortSummary"]
+    )
+    assert out["stateWhileRefused"] == "ready for delivery"
+    # Sent with a reason, the matter is in review, the approval is open and the package
+    # line says why the package is no longer offered.
+    assert "reopen review saved." in out["flash"]
+    assert "review" in out["after"] and "ready for delivery" not in out["after"]
+    assert (out["reopenAfter"], out["approveAfter"]) == (0, 1)
+    sentence = (
+        "The package prepared earlier is no longer approved: the review was reopened after "
+        "it was prepared."
+    )
+    assert sentence in out["after"]
+    assert "Open the approved customer package" not in out["after"]
+    # The timeline shows the reopening with its reason and the approval it set aside.
+    assert "review reopened" in out["timeline"] and reason in out["timeline"]
+    assert f"review reopened by {APPROVER_LEAD}" in out["timeline"]
+    # The requester reads the stage of the state and the same sentence, and not the reason.
+    assert "Status: In review" in out["requesterAfter"]
+    assert "Reviewers are working on the customer's draft." in out["requesterAfter"]
+    assert sentence in out["requesterPackage"]
+    assert out["acceptAfter"] == 0
+    assert reason not in out["requesterPage"]
+    assert state(service, matter) == "review"
