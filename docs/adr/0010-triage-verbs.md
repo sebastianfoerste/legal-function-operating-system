@@ -323,26 +323,86 @@ no matter document." An independent review of 2026-12-07 found it.
   `supervised-agent/tests/test_pilot_package_standing.py` holds one that was approved
   before 2026-11-30.
 
-Note (2026-12-08): a known limit of the reasons, recorded and not closed. Decision 2
-counts the characters of a reason that a reader sees: a run of whitespace counts as one,
-and format characters and the default-ignorable code points of a fixed list are not
-counted. Every other character is counted, also one that a screen draws as a blank or
-does not draw: a control character, a braille blank (U+2800), a private-use code point or
-an unassigned one. A reason of 20 such characters is therefore taken. An independent
-review of 2026-12-07 found it for `reopen_review` ([ADR 0014](0014-reopen-review.md)),
-which counts its reason by this rule and cancels a final approval on such a reason.
-`decline`, `mark_duplicate` and `withdraw` take one in the same way and close the matter
-on it.
+Note (2026-12-08): a known limit of the reasons, recorded here and closed the same day
+for the characters a fixed list can name (corrected in place; the third note of
+2026-12-08 says what stood here). Decision 2 counts the characters of a reason that a
+reader sees: a run of whitespace counts as one, and format characters and the
+default-ignorable code points of a fixed list are not counted. Until the third note every
+other character was counted, also one that a screen draws as a blank or does not draw: a
+control character, a braille blank (U+2800), a private-use code point or an unassigned
+one. A reason of 20 such characters was therefore taken. An independent review of
+2026-12-07 found it for `reopen_review` ([ADR 0014](0014-reopen-review.md)), which counts
+its reason by this rule and cancelled a final approval on such a reason. `decline`,
+`mark_duplicate` and `withdraw` took one in the same way and closed the matter on it.
 
-- **Why it is not closed.** The rule was not changed by what was built since. It is the
-  one this record decided and the runbook states, and every reason and question the pilot
-  counts goes by it (`_visible_length` in `supervised-agent/src/pilot/service.py`). Which
-  further characters do not count is a change to that rule for every command at once, and
-  the owner has not decided it.
+- **Why it was not closed here.** The rule had not been changed by what was built since.
+  It was the one this record decided and the runbook stated, and every reason and question
+  the pilot counts goes by it (`_visible_length` in `supervised-agent/src/pilot/service.py`).
+  Which further characters do not count is a change to that rule for every command at
+  once, and it had not been decided when this note was written.
 - **What the record keeps.** The reason is stored as typed in the event of the command,
   with the actor who gave it.
-- **Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` takes such a reason for
-  each of the four commands.
+- **Tests.** `supervised-agent/tests/test_pilot_reopen_review.py` took such a reason for
+  each of the four commands. It now refuses one, and takes a reason of the characters
+  that are still counted.
+
+Note (2026-12-08): a reason nobody can read does not count as a reason. The second note
+of 2026-12-08 recorded as a known limit that a reason of 20 control characters, braille
+blanks or private-use code points was taken. The owner's delegate decided it on
+2026-12-08, under the owner's decision of 2026-12-01 on the next steps. The fixed list of
+Decision 2 is extended. A fixed list does not depend on the Unicode tables of the Python
+version, so the characters it names are left out whichever version runs the pilot.
+
+- **Not counted since this note.** The C0 control characters other than tab, line feed and
+  carriage return (U+0000 to U+0008, U+000B, U+000C and U+000E to U+001F), U+007F, the C1
+  control characters (U+0080 to U+009F), the blank Braille pattern (U+2800), the object
+  replacement character (U+FFFC) and the private-use code points (U+E000 to U+F8FF,
+  U+F0000 to U+FFFFD and U+100000 to U+10FFFD). `_UNREADABLE` in
+  `supervised-agent/src/pilot/service.py` is the list.
+- **Tab, line feed and carriage return** are whitespace and count as before: a run of
+  whitespace counts as one character, and as none at an end of the text.
+- **Seven of the control characters are whitespace to Python**, which collapses the text
+  that is kept: U+000B, U+000C, U+001C to U+001F and U+0085. Until this note a run of them
+  counted as one character, as a space does. They are left out before the whitespace is
+  counted, so they are no longer counted, and a reason of 19 letters with one of them
+  between two words is refused where it was taken. The text that is kept holds one space
+  where a run of them was typed, as before.
+- **Every text that is counted.** The reasons of `decline`, `mark_duplicate`, `withdraw`,
+  `reopen_review` and `snooze`, the question of a snooze, the answer to it and a
+  clarification question are counted in one place (`_visible_length`), on the text as it
+  was typed. Each refuses a text of such characters with the error it had: 409
+  `transition_blocked` with the count for `decline`, `mark_duplicate` and `reopen_review`,
+  and 422 `invalid_command` for the other five. Nothing is written on a refusal but the
+  log entry that a command answered 409 leaves on the chain of the matter.
+- **What is kept is unchanged.** The text as typed, with runs of whitespace collapsed to
+  one space. A text with enough characters a reader sees is taken with such characters
+  among them. Each of them is kept where it was typed, and the seven that are whitespace
+  to Python are kept as a space.
+- **What remains of the limit.** Unassigned code points and combining marks are counted as
+  before, so a reason of 20 of them is still taken. Which code points are unassigned and
+  which are combining marks is in the Unicode tables, and those differ between Python
+  versions. Leaving them out would make the count depend on the version that runs the
+  pilot.
+- **A reason taken before this note** stays in the record as it was typed. The count is
+  asked when a command is given, and no stored reason is counted again.
+- **Corrected in place.** The second note of 2026-12-08 was headed "a known limit of the
+  reasons, recorded and not closed." It said: "Every other character is counted, also one
+  that a screen draws as a blank or does not draw: a control character, a braille blank
+  (U+2800), a private-use code point or an unassigned one. A reason of 20 such characters
+  is therefore taken." It said of the rule: "Which further characters do not count is a
+  change to that rule for every command at once, and the owner has not decided it." It
+  said of its test that it "takes such a reason for each of the four commands." The note
+  now says what was counted until this one. Section 4 of the runbook said the same and is
+  corrected in the same way.
+- **Unchanged.** Decision 2 and the format characters, which are still found by their
+  general category. The minimums, the errors, the states and the transitions, the three
+  scenario scripts, the dated rehearsal of 2026-10-06 and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_unreadable_text.py` holds the list, each
+  of the eight texts, the seven control characters that are whitespace to Python, the
+  three that stay whitespace, the count under other Unicode tables and a reason taken
+  before this note. `supervised-agent/tests/test_pilot_reopen_review.py` refuses such a
+  reason for each of the four commands and takes one of the characters that are still
+  counted.
 
 ## Alternatives rejected
 
