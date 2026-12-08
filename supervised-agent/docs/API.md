@@ -360,8 +360,10 @@ pilot, which does not check listed documents". `decline` and `withdraw` close su
 matter, and `amend_matter` with `{"matter_fields": {"documents": []}}` makes a version
 that lists none. A matter amended after triage to list a document moves to `revised`, and
 `approve` then fails both `pilot_scope_met` and `listed_documents_checked`. A version
-built before that day keeps the exclusions it was built with, so `approve` refuses it
-with `listed_documents_checked` alone. The owner decided the change on 2026-12-01.
+built before that day stores no exclusion for a document it lists. Since 2026-12-08 the
+exclusion is asked of the intake of such a version as well, so `version.scope_exclusions`
+carries it and `complete_triage` and `approve` refuse that matter too. The owner decided
+the change on 2026-12-01.
 
 `reopen_review` takes `{"reason"}` and moves a matter from `approved` or from
 `ready_for_delivery` to `review`. It exists since 2026-12-07; the owner decided it on
@@ -449,18 +451,23 @@ write anything.
 
 A command writes nothing where a stored row it relies on cannot be read. The answer to a
 command is the matter as its actor sees it afterwards, and the service reads that view
-before the command is committed. A row the view cannot read stops the command with the
-422 `invalid_command` of that row, and no event, decision or revision is written and no
-state changes. Until 2026-12-01 the command was committed first and the caller was then
-answered the error: an acceptance or a withdrawal closed the matter all the same. A row
-that the view of the actor does not read, such as a finding for a requester, stops no
-command of that actor. `accept_delivery` also asks the package as the package route does,
-before it records the acceptance. The route and that command read the files the manifest
-of the package lists: each has to be listed by one plain file name with its hash, and the
-package page must not be a link that leads out of the folder of the manifest. Otherwise
-both answer 422 `invalid_command`, "a manifest of matter X cannot be read from the store"
-with the problem in the field `files`, the route serves nothing and the acceptance is not
-recorded. A view of the matter opens no file and lists the manifest as it is stored.
+before the command is committed. A row the view cannot read stops the command with the 422
+`invalid_command` of that row, and no event, decision or revision is written and no state
+changes. Until 2026-12-01 the command was committed first and the caller was then answered
+the error: an acceptance or a withdrawal closed the matter all the same.
+`prepare_delivery` and `export_internal_review` write files, which a command that is
+stopped does not take back, so they read that view once before they write a file, and no
+file is written either. Until 2026-12-08 `export_internal_review` on a matter in
+`revision_requested` whose latest revision request could not be read wrote the files of a
+draft before it was answered the error. A row that the view of the actor does not read,
+such as a finding for a requester, stops no command of that actor. `accept_delivery` also
+asks the package as the package route does, before it records the acceptance. The route
+and that command read the files the manifest of the package lists: each has to be listed
+by one plain file name with its hash, and the package page must not be a link that leads
+out of the folder of the manifest. Otherwise both answer 422 `invalid_command`, "a
+manifest of matter X cannot be read from the store" with the problem in the field `files`,
+the route serves nothing and the acceptance is not recorded. A view of the matter opens no
+file and lists the manifest as it is stored.
 
 Answers to a refused request or command:
 

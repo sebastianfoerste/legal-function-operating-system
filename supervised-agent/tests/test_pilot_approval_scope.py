@@ -17,8 +17,10 @@ and went through the whole review before its approval was refused. Now ``complet
 refuses it with ``pilot_scope_met``, the matter owner can decline it, the requester can
 withdraw it, and an amendment that removes the listed document lifts the hold. A matter
 amended after triage to list one is held as the other exclusions hold it, and ``approve``
-then fails both pieces of evidence. A version built before that day keeps the exclusions
-it was built with. Everything here is synthetic.
+then fails both pieces of evidence. A version built before that day stores no exclusion for
+its listed document. Since 2026-12-08 the exclusion is asked of the intake of such a version
+as well, so triage holds that matter too, and one that had passed triage is held where it
+is. Everything here is synthetic.
 """
 
 from __future__ import annotations
@@ -58,6 +60,7 @@ from tests.pilot_support import (
     run_until,
     scenario,
     state,
+    stored_scope_exclusions,
 )
 
 APPROVAL = "Both deviations are settled and evidenced; approved for return to the customer."
@@ -664,17 +667,46 @@ def test_a_matter_amended_in_review_to_list_a_document_is_held_and_not_approved(
     assert state(service, matter) == "ready_for_delivery"
 
 
-def test_a_version_built_before_2026_12_07_keeps_the_exclusions_it_was_built_with(
-    tmp_path,
-) -> None:
-    # A store written before that day can hold a matter that lists a document and passed
-    # triage. Its version stores no exclusion for the document. The matter goes on as it
-    # did, and `approve` still refuses it with the piece of evidence it asked before.
+def test_triage_holds_a_matter_whose_version_was_built_before_2026_12_07(tmp_path) -> None:
+    # A store written before that day can hold a matter that lists a document and has not
+    # left triage. Its version stores no exclusion for the document. Until 2026-12-08 only
+    # the stored exclusions were asked: the room showed `pilot_scope_met` as met under the
+    # requirement that the intake lists no matter document, and `complete_triage` passed.
+    # The exclusion is now asked of the intake as well, so triage holds the matter as it
+    # holds one opened today, and the stored version stays as it was built.
     with listing_as_until_2026_12_07():
         api, matter = _opened_with(tmp_path, [ORDER_FORM])
-    service = api.service
+    assert stored_scope_exclusions(api.service, matter) == []
+    _held_in_triage(api, matter)
+    assert stored_scope_exclusions(api.service, matter) == []
+    # The way out is the one of a matter opened today: a version that lists no document.
+    _do(
+        api,
+        REQUESTER,
+        matter,
+        "amend_matter",
+        reason="The order form is not part of this review.",
+        matter_fields={"documents": []},
+    )
     assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == []
     _do(api, OWNER, matter, "complete_triage")
+    assert state(api.service, matter) == "assignment"
+
+
+def test_a_matter_that_passed_triage_before_2026_12_07_is_held_where_it_is(tmp_path) -> None:
+    # A store written before that day can also hold a matter that lists a document and
+    # passed triage. Nothing moves it back, and its review goes on. It is held as a matter
+    # amended after triage to list a document is held: the view names the exclusion, the
+    # export gate holds a package on it, the shared contract reports it blocked and
+    # `approve` fails both pieces of evidence. Until 2026-12-08 only the stored exclusions
+    # were asked, so `approve` failed `listed_documents_checked` alone beside a
+    # `pilot_scope_met` that was shown as met, and the contract reported `pending_review`.
+    with listing_as_until_2026_12_07():
+        api, matter = _opened_with(tmp_path, [ORDER_FORM])
+        _do(api, OWNER, matter, "complete_triage")
+    service = api.service
+    assert state(service, matter) == "assignment"
+    assert stored_scope_exclusions(service, matter) == []
     _do(api, OWNER, matter, "assign", role="final_approver", assignee_id=APPROVER_GC)
     _do(api, OWNER, matter, "start_review")
     for rule in ("payment-terms", "audit-right"):
@@ -687,10 +719,22 @@ def test_a_version_built_before_2026_12_07_keeps_the_exclusions_it_was_built_wit
             outcome="accepted",
             source_support_confirmed=True,
         )
-    _refused_for(api, matter, "listed_documents_checked", UNCHECKED)
+    owner = _view(api, OWNER, matter)
+    assert (owner["matter"]["state"], owner["matter"]["current_version"]) == ("review", 1)
+    assert owner["version"]["scope_exclusions"] == [LISTED]
+    [blockers] = [
+        c for c in owner["eligibility"]["checks"] if c["check_id"] == "no_unresolved_blockers"
+    ]
+    assert blockers["detail"] == f"unresolved: hold: {LISTED}"
+    _refused_for(
+        api, matter, "pilot_scope_met", LISTED, also={"listed_documents_checked": UNCHECKED}
+    )
     contract = control_contract(_view(api, OWNER, matter), service.history(OWNER, matter)["events"])
-    assert contract["review_state"] == "pending_review"
-    # Its next version is built today and is held.
+    assert contract["review_state"] == "blocked"
+    assert _told(api, matter) == ("In review", "Reviewers are working on the customer's draft.")
+    # Nothing was written for it: the stored version is as it was built.
+    assert stored_scope_exclusions(service, matter) == []
+    # Its next version is built today, with the exclusion stored.
     _do(
         api,
         OWNER,
@@ -699,6 +743,7 @@ def test_a_version_built_before_2026_12_07_keeps_the_exclusions_it_was_built_wit
         reason="The signature date moved by a week.",
         facts={"signature_target_date": "2026-09-25"},
     )
+    assert stored_scope_exclusions(service, matter) == [LISTED]
     assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == [LISTED]
 
 
@@ -976,7 +1021,8 @@ SECTION_4 = (
     "parent repository, note of 2026-11-30).",
 )
 # The paragraph below it, on the triage hold of 2026-12-07 (the owner's decision of
-# 2026-12-01), in full. The tests above run each sentence.
+# 2026-12-01), in full, with what is asked of an older version since 2026-12-08. The tests
+# above run each sentence.
 SECTION_4_TRIAGE = (
     "Triage holds a matter that lists a matter document.",
     "Since 2026-12-07 a listed matter document is a charter exclusion of its own, worded "
@@ -994,10 +1040,12 @@ SECTION_4_TRIAGE = (
     'review" after an amendment that follows triage, and no cause.',
     "Until 2026-12-07 such a matter passed triage and assignment and was reviewed before its "
     "approval was refused.",
-    "A version built before that day keeps the exclusions it was built with: `approve` "
-    "refuses it with `listed_documents_checked` alone, and its next version is held.",
+    "A version built before that day stores no exclusion for a document it lists.",
+    "Since 2026-12-08 the exclusion is asked of the intake of such a version as well: triage "
+    "holds its matter too, and a matter that had passed triage stays in its state and is held "
+    "there as one amended to list a document is held.",
     "The owner decided the change on 2026-12-01 (`docs/adr/0010-triage-verbs.md` in the "
-    "parent repository, note of 2026-12-07).",
+    "parent repository, notes of 2026-12-07 and 2026-12-08).",
 )
 REFUSED_ROW = "`approve` refused with `pilot_scope_met` or `listed_documents_checked`"
 TRIAGE_ROW = f'`complete_triage` refused with `pilot_scope_met` and "{LISTED}"'
@@ -1031,8 +1079,8 @@ def test_the_runbook_says_what_approve_asks_and_how_a_refused_matter_gets_out() 
         "(section 4). `pilot_scope_met` names the charter exclusion that an amendment brought "
         "the matter under, and `listed_documents_checked` names a listed matter document that "
         "was not checked against its recorded hash. Since 2026-12-07 a listed matter document "
-        "is a charter exclusion too, so both fail for a version built since that day that "
-        "lists one. Another review does not help. "
+        "is a charter exclusion too, so both fail for a matter that lists one. Another review "
+        "does not help. "
         "`amend_matter` makes a version without the excluded input or the listed document, "
         "which the matter owner or the requester may run, and `resume_review` and the final "
         "approval follow. The only other way out is to withdraw the matter. Its requester "
@@ -1087,8 +1135,10 @@ def test_the_api_guide_and_the_other_records_say_what_approve_refuses() -> None:
         '`{"matter_fields": {"documents": []}}` makes a version that lists none.',
         "A matter amended after triage to list a document moves to `revised`, and `approve` "
         "then fails both `pilot_scope_met` and `listed_documents_checked`.",
-        "A version built before that day keeps the exclusions it was built with, so `approve` "
-        "refuses it with `listed_documents_checked` alone.",
+        "A version built before that day stores no exclusion for a document it lists.",
+        "Since 2026-12-08 the exclusion is asked of the intake of such a version as well, so "
+        "`version.scope_exclusions` carries it and `complete_triage` and `approve` refuse that "
+        "matter too.",
         "The owner decided the change on 2026-12-01.",
     ):
         assert sentence in room, sentence

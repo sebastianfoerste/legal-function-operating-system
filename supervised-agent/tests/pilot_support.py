@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from src.pilot import service as service_module
 from src.pilot import state_machine
@@ -138,12 +139,15 @@ def opening_as_until_2026_12_01() -> Iterator[None]:
 
 @contextmanager
 def listing_as_until_2026_12_07() -> Iterator[None]:
-    """Inside, a version that lists a matter document is built as it was until 2026-12-07.
+    """Inside, a matter that lists a matter document is built and asked as until 2026-12-07.
 
     For the rows of a store written before that day: a matter that lists a matter document
     and passed triage, or was amended to list one, with no charter exclusion stored for it
-    in its version. A version is built as it was built then; only the exclusion of a listed
-    document is left out for the time of the call and restored afterwards.
+    in its version. A version is built as it was built then, and the exclusions of a
+    version are the stored ones, as they were asked then. Only the exclusion of a listed
+    document is left out, where a version is built and where its exclusions are asked, for
+    the time of the call. Both are restored afterwards, and then the exclusion is asked of
+    the intake of such a version as well (`PilotService._scope_exclusions`).
     """
 
     rule = service_module.pilot_scope_exclusions
@@ -151,8 +155,21 @@ def listing_as_until_2026_12_07() -> Iterator[None]:
     def as_before(routing: Any, intake: Any) -> list[str]:
         return [e for e in rule(routing, intake) if e != LISTED_DOCUMENT_EXCLUSION]
 
+    def stored(body: Any) -> list[str]:
+        return list(body.scope_exclusions)
+
     service_module.pilot_scope_exclusions = as_before
     try:
-        yield
+        with mock.patch.object(PilotService, "_scope_exclusions", staticmethod(stored)):
+            yield
     finally:
         service_module.pilot_scope_exclusions = rule
+
+
+def stored_scope_exclusions(service: PilotService, matter_id: str) -> list[str]:
+    """The exclusions stored with the current version of a matter, read from the store."""
+
+    with service.store.reading() as connection:
+        version = service._matter(connection, matter_id)["current_version"]
+        body, _ = service._version(connection, matter_id, version)
+    return list(body.scope_exclusions)

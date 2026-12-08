@@ -1017,10 +1017,9 @@ TRIAGE_HOLD_NOTE = (
     '**The requester** reads the stage of the state, as for the other exclusions: "Received '
     'by legal" in triage, and "In review" once an amendment after triage lists a document.',
     "No cause is shown to them.",
-    "**A version built before 2026-12-07** keeps the exclusions it was built with.",
-    "A store written before that day can hold a matter that lists a document and passed "
-    "triage.",
-    "It goes on as it did, and `approve` refuses it with `listed_documents_checked` alone.",
+    "**A version built before 2026-12-07** stores no exclusion for a document it lists.",
+    "Since 2026-12-08 the exclusion is asked of the intake of such a version as well, so its "
+    "matter is held as one built since that day is (the note of 2026-12-08).",
     "Its next version is built with the exclusion.",
     "**The scripts.** None of the three scenario scripts lists a matter document, so their "
     "steps and the dated rehearsal of 2026-10-06 are unchanged.",
@@ -1068,10 +1067,10 @@ TRIAGE_HOLD_ENTRY = (
     "No schema changes and no value is added. "
     'The requester reads the stage of the state, "Received by legal" in triage and "In '
     'review" after an amendment that follows triage, and no cause. '
-    "A version built before this change keeps the exclusions it was built with: a store "
-    "written before it can hold a matter that lists a document and passed triage, which goes "
-    "on as it did and whose approval is refused with `listed_documents_checked` alone, and "
-    "its next version is built with the exclusion. "
+    "A version built before this change stores no exclusion for a document it lists, and its "
+    'next version is built with the exclusion; since the entry "Pilot: a matter of an older '
+    'store that lists a matter document is held as well" the exclusion is asked of the intake '
+    "of such a version too. "
     "None of the three scenario scripts lists a matter document, so a fresh rehearsal passes "
     "the same 27 checks with the same steps as the dated rehearsal of 2026-10-06, and no "
     "committed file changes. "
@@ -1093,6 +1092,90 @@ TRIAGE_HOLD_ENTRY = (
     "the scripts; `supervised-agent/tests/test_pilot_package_standing.py` builds the matter "
     "of an older store as it was built then; the ADR note and this entry are held in "
     "`tests/test_research_docs.py`."
+)
+# The note of 2026-12-08 in ADR 0010, in full: the exclusion of a listed matter document is
+# asked of the intake, whenever the version was built. It corrects in place what the note of
+# 2026-12-07 said of a version built before that day, and quotes what stood there.
+THE_OLDER_VERSION_AS_IT_WAS = (
+    "keeps the exclusions it was built with",
+    "It goes on as it did, and `approve` refuses it with `listed_documents_checked` alone.",
+)
+OLDER_STORE_NOTE = (
+    "Note (2026-12-08): the exclusion of a listed matter document is asked of the intake, "
+    "whenever the version was built.",
+    "The note of 2026-12-07 records the owner's decision of 2026-12-01.",
+    "As it was built that day, a version stored the exclusion when it was built, and only the "
+    "stored exclusions were asked.",
+    "A store written before that day can hold a matter that lists a document, and such a matter "
+    "still passed `complete_triage`.",
+    'The room showed it `pilot_scope_met` as met, under a description that ends ", and the '
+    'intake lists no matter document."',
+    "An independent review of 2026-12-07 found it.",
+    "**Asked in one place.** `PilotService._scope_exclusions` in "
+    "`supervised-agent/src/pilot/service.py` answers the exclusions of a version: the ones "
+    "stored with it, and the exclusion of a listed matter document where the intake of the "
+    "version lists one and the stored list does not hold it.",
+    "`pilot_scope_met`, the hold of the export gate and `version.scope_exclusions` in a "
+    "reviewer's view ask there, and the shared contract reads the view.",
+    "**In triage.** `complete_triage` refuses a matter of an older store that lists a document "
+    "as it refuses one opened today, and the ways out are the same.",
+    "**After triage.** A matter of an older store that lists a document and passed triage stays "
+    "in the state it is in, and its review goes on.",
+    "It is held there as a matter amended after triage to list a document is held: the view "
+    "names the exclusion, the export gate holds a package on it, the shared contract reports it "
+    "`blocked`, and `approve` fails both `pilot_scope_met` and `listed_documents_checked`.",
+    "**Nothing is written for it.** The stored version stays as it was built.",
+    "The next version of the matter is built with the exclusion stored.",
+    "**Corrected in place.** The note of 2026-12-07 said of a version built before that day that "
+    'it "keeps the exclusions it was built with", and of a matter of an older store that lists a '
+    "document and passed triage:",
+    '"It goes on as it did, and `approve` refuses it with `listed_documents_checked` alone."',
+    "It now says that such a version stores no exclusion for the document and that the exclusion "
+    "is asked of its intake since 2026-12-08.",
+    "The changelog entry of that change, the runbook and the API guide said the same and are "
+    "corrected in the same way.",
+    "**Unchanged.** A matter that lists no document, the three scenario scripts, the dated "
+    "rehearsal of 2026-10-06, the states and the transitions, and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds a matter of an older "
+    "store in triage and one that passed triage.",
+    "`supervised-agent/tests/test_pilot_package_standing.py` holds one that was approved before "
+    "2026-11-30.",
+)
+# The changelog entry of that change, in full.
+OLDER_STORE_ENTRY = (
+    "- Pilot: a matter of an older store that lists a matter document is held as well. "
+    'Since the entry "Pilot: triage holds a matter that lists a matter document" a listed matter '
+    "document is an exclusion of the pilot's scope, and a version that lists one is built with "
+    "it. "
+    "Only the exclusions stored with a version were asked. "
+    "A version built before 2026-12-07 stores none for its listed document, so a matter of an "
+    "older store that listed one still passed `complete_triage`, and the room showed it "
+    '`pilot_scope_met` as met under the description "The parent routing decision places the '
+    'matter inside the pilot charter, and the intake lists no matter document." '
+    "An independent review of 2026-12-07 found it. "
+    "The exclusion is now asked of the intake as well, in one place "
+    "(`PilotService._scope_exclusions`): "
+    "`pilot_scope_met`, the hold of the export gate and `version.scope_exclusions` in a "
+    "reviewer's view ask there, and the shared contract reads the view. "
+    "`complete_triage` refuses such a matter as it refuses one opened today. "
+    "One that had passed triage stays in its state and is held there as a matter amended after "
+    "triage to list a document is held: the export gate holds a package on the exclusion, the "
+    "shared contract reports it `blocked` where it reported `pending_review`, and `approve` "
+    "fails `pilot_scope_met` and `listed_documents_checked` together where it failed the second "
+    "alone. "
+    "Nothing is written for it: the stored version stays as it was built. "
+    "That entry said that a version built before the change keeps the exclusions it was built "
+    "with and that its matter goes on as it did; it now says what is asked of such a version. "
+    "A matter that lists no document is answered as before, and no script lists one: a fresh "
+    "rehearsal passes the 27 checks of the dated one with the same steps. "
+    "A note of 2026-12-08 in [ADR 0010](docs/adr/0010-triage-verbs.md) records it and names what "
+    "its note of 2026-12-07 said; the runbook (section 4 and a row of section 9) and "
+    "`supervised-agent/docs/API.md` are corrected in the same way. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_approval_scope.py` holds a matter of an older store in "
+    "triage and one that passed triage, and "
+    "`supervised-agent/tests/test_pilot_package_standing.py` one that was approved before "
+    "2026-11-30."
 )
 # ADR 0013, which records what a final approval is bound to and the owner's decision 5 of
 # 2026-11-25. The tuples below hold the record in full, part by part and in its order.
@@ -2014,11 +2097,12 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
 
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
-        # decision and its confirmation, as the first dated note. The note of 2026-12-07
-        # follows it and stands before the alternatives.
+        # decision and its confirmation, as the first dated note. The notes of 2026-12-07
+        # and 2026-12-08 follow it and stand before the alternatives.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         self.assertEqual(
-            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M), ["2026-11-30", "2026-12-07"]
+            re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
+            ["2026-11-30", "2026-12-07", "2026-12-08"],
         )
         before, after = text.split("\nNote (2026-11-30):", 1)
         self.assertIn("\nConfirmed: 2026-11-20,", before)
@@ -2032,12 +2116,12 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("listed_documents_checked", before)
 
     def test_the_triage_record_says_that_triage_holds_a_listed_document(self) -> None:
-        # The note of 2026-12-07 records the owner's decision of 2026-12-01. It is the last
-        # dated note of the record and is held in full.
+        # The note of 2026-12-07 records the owner's decision of 2026-12-01. It is held in
+        # full, with the sentences on an older version as the note of 2026-12-08 left them.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         earlier, after = text.split("\nNote (2026-12-07):", 1)
-        note, rest = after.split("\n## ", 1)
-        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        note = after.split("\nNote (2026-12-08):", 1)[0]
+        self.assertNotIn("\n## ", note)
         self.assert_in_order(_flat("Note (2026-12-07):" + note), TRIAGE_HOLD_NOTE)
         self.assertEqual(_prose("Note (2026-12-07):" + note), " ".join(TRIAGE_HOLD_NOTE))
         # The sentence of the earlier note that the change made untrue is quoted in this
@@ -2058,6 +2142,42 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertIn(f'"{LISTED_DOCUMENT_EXCLUSION}"', bridge)
         # The decision itself is as it was: no state and no triage verb is added by it.
         self.assertNotIn("a listed matter document", _flat(text.split("\nNote (2026-11-30):")[0]))
+
+    def test_the_triage_record_says_that_the_exclusion_is_asked_of_the_intake(self) -> None:
+        # The note of 2026-12-08 is the last dated note of the record and is held in full.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        earlier, after = text.split("\nNote (2026-12-08):", 1)
+        note, rest = after.split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(OLDER_STORE_NOTE))
+        # What the note of 2026-12-07 said of an older version is quoted in this note once,
+        # as what stood there, and no earlier part of the record says it any more. The note
+        # of 2026-12-07 says in its place what is asked of such a version.
+        for said in THE_OLDER_VERSION_AS_IT_WAS:
+            with self.subTest(said):
+                self.assertEqual(_flat(note).count(said), 1)
+                self.assertNotIn(said, _flat(earlier))
+        self.assertEqual(
+            _flat(earlier).count(
+                "**A version built before 2026-12-07** stores no exclusion for a document it "
+                "lists."
+            ),
+            1,
+        )
+        # The place the note names is the one the service asks in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(service.count("def _scope_exclusions(body: VersionBody)"), 1)
+        self.assertEqual(service.count("self._scope_exclusions("), 3)
+
+    def test_the_changelog_says_that_an_older_matter_is_held_as_well(self) -> None:
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(OLDER_STORE_ENTRY), 1)
+        # The entry it corrects names it, and no longer says what the change made untrue.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(changelog.count(TRIAGE_HOLD_ENTRY), 1)
+        self.assertNotIn("keeps the exclusions it was built with:", changelog)
 
     def test_the_changelog_says_that_triage_holds_a_listed_document(self) -> None:
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -2225,7 +2345,7 @@ class ApprovalRecordTest(unittest.TestCase):
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30"] * 3 + ["2026-12-01"] * 2 + ["2026-12-07"],
+            ["2026-11-30"] * 3 + ["2026-12-01"] * 2 + ["2026-12-07", "2026-12-08"],
         )
         before, note, later, last = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
@@ -3096,7 +3216,8 @@ NOTHING_WRITTEN_ENTRY = (
     "decision or revision is written and no state changes. "
     "This holds for every command; "
     "`prepare_delivery` and `export_internal_review` already read the stored manifests before "
-    "they wrote. "
+    'they wrote, and since the entry "Pilot: an export writes no file where the view it answers '
+    'with cannot be read" they read that view as well before they write a file. '
     "A row that the view of the actor does not read stops no command of that actor: a requester "
     "withdraws a matter one of whose findings cannot be read. "
     "`accept_delivery` also asks the package as the package route does, in one place "
@@ -3147,6 +3268,69 @@ LISTED_FILES_ENTRY = (
 )
 
 
+# The note of 2026-12-08 in ADR 0013, in full, and its changelog entry: an export writes no
+# file where the view it answers with cannot be read.
+NO_FILE_NOTE = (
+    "Note (2026-12-08): an export writes no file where the view it answers with cannot be read.",
+    "The second note of 2026-12-01 records the owner's decision of that day: a command writes "
+    "nothing where a stored row it relies on cannot be read.",
+    "A command whose answer cannot be read is rolled back, and its rows with it.",
+    "The files of an export are not rows, and no rollback takes a file back.",
+    "An independent review of 2026-12-07 found the case.",
+    "`export_internal_review` on a matter in `revision_requested` whose latest revision request "
+    "could not be read wrote the three files of a draft into a folder of their own and was then "
+    "answered 422.",
+    "No manifest and no event recorded the files.",
+    "**The exports read their answer first.** `prepare_delivery` and `export_internal_review` "
+    "read the view of their actor once they are allowed and before they write a file "
+    "(`PilotService._read_the_answer_before_a_file_is_written`).",
+    "A stored row that view cannot read is answered with the error that names it, and no file "
+    "and no folder is written.",
+    "**The same rows.** The view read before the export is the one of the matter as it is then.",
+    "The view read afterwards, which is the answer, reads the same stored rows and the two the "
+    "export wrote, its manifest and its event.",
+    "**A store that holds such a folder.** No manifest names the folder that was left.",
+    "The next export of that kind for the version is written into it.",
+    "**Unchanged.** What a healthy store answers and writes, the refusals of an export that is "
+    "not allowed, which are answered before the view is read, the fields of a manifest and every "
+    "schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_files.py` exports a draft as each of "
+    "the three reviewers over a revision request that cannot be read, runs both exports under a "
+    "view that cannot be read, and compares the store and the export folder before and after.",
+)
+NO_FILE_ENTRY = (
+    "- Pilot: an export writes no file where the view it answers with cannot be read. "
+    'Since the entry "Pilot: a command writes nothing where a stored row it relies on cannot be '
+    'read" a command whose answer cannot be read is stopped, and its rows are rolled back with '
+    "it. "
+    "`prepare_delivery` and `export_internal_review` also write files, and no rollback takes a "
+    "file back. "
+    "`export_internal_review` on a matter in `revision_requested` whose latest revision request "
+    "could not be read wrote the three files of a draft into a folder of their own and was then "
+    "answered 422 `invalid_command`: the files stayed, and no manifest and no event recorded "
+    "them. "
+    "That row is one a reviewer's view of such a matter reads and the export does not read for "
+    "its own work. "
+    "An independent review of 2026-12-07 found it. "
+    "Both exports now read the view of their actor once they are allowed and before they write a "
+    "file (`PilotService._read_the_answer_before_a_file_is_written`), so the error is answered "
+    "and no file and no folder is written. "
+    "In a store that holds such a folder no manifest names it, and the next export of that kind "
+    "for the version is written into it. "
+    "That entry said that the two exports already read the stored manifests before they wrote; "
+    "it now adds that they read the view as well. "
+    "A healthy store answers and writes what it did: a fresh rehearsal passes the 27 checks of "
+    "the dated one with the same steps. "
+    "A note of 2026-12-08 in [ADR 0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) "
+    "records it, and the runbook (the row of section 9 on a command) and "
+    "`supervised-agent/docs/API.md` say the same. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` exports a draft as each of the three "
+    "reviewers over a revision request that cannot be read, runs both exports under a view that "
+    "cannot be read, and compares the store and the export folder before and after."
+)
+
+
 class CommandsAndListedFilesRecordTest(unittest.TestCase):
     """Two decisions of the owner of 2026-12-01: a command writes nothing where a stored
     row it relies on cannot be read, and a file a manifest lists is one plain file name."""
@@ -3161,6 +3345,31 @@ class CommandsAndListedFilesRecordTest(unittest.TestCase):
         )
         # It is the last note of its day, below the one on the id of a new matter.
         self.assertTrue(notes[0].startswith("Note (2026-12-01): a matter is opened only "))
+
+    def test_the_record_says_that_an_export_writes_no_file(self) -> None:
+        # The note of 2026-12-08 in ADR 0013 is the last note of that record, held in full.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        [note] = _notes_of("2026-12-08")
+        self.assertEqual(note.replace("- **", "**"), " ".join(NO_FILE_NOTE))
+        self.assertLess(text.rindex("\nNote (2026-12-07):"), text.index("\nNote (2026-12-08):"))
+        after = text.split("\nNote (2026-12-08):", 1)[1]
+        self.assertTrue(
+            after.split("\n## ", 1)[1].startswith("Alternatives rejected\n"), after[-200:]
+        )
+        # The place the note names is the one both exports ask in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(
+            service.count("self._read_the_answer_before_a_file_is_written(ctx)\n"), 2
+        )
+
+    def test_the_changelog_says_that_an_export_writes_no_file(self) -> None:
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(NO_FILE_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry it builds
+        # on, which names it.
+        self.assertLess(fixed.index(NO_FILE_ENTRY), fixed.index(NOTHING_WRITTEN_ENTRY))
 
     def test_the_changelog_says_both(self) -> None:
         fixed = _fixed_entries("- ")
@@ -3222,7 +3431,8 @@ class ReopenReviewRecordTest(unittest.TestCase):
         self.assertIn(f'"{said}"', re.sub(r'"\n\s+"', "", service))
 
     def test_the_approval_record_says_that_a_reviewer_can_reopen_the_review(self) -> None:
-        # The note of 2026-12-07 in ADR 0013 is the last note of that record, held in full.
+        # The note of 2026-12-07 in ADR 0013 stands below the notes of 2026-12-01 and is
+        # held in full.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         [note] = _notes_of("2026-12-07")
         self.assertEqual(note.replace("- **", "**"), " ".join(REOPENED_REVIEW_NOTE))

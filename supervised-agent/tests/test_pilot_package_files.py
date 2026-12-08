@@ -6,11 +6,18 @@ answer was read: `accept_delivery` on a matter whose stored delivery manifest co
 read closed the matter and recorded the acceptance, and then answered 422. And `pilot
 verify` joined the names a stored manifest lists to the manifest's folder as they were
 stored, and it and the package route followed a link inside a package folder to a file
-outside it. Everything here is synthetic.
+outside it.
+
+An export writes files, and no rollback takes a file back. Until 2026-12-08
+`export_internal_review` on a matter whose latest revision request could not be read wrote
+the files of a draft and was then answered the error, with no manifest and no event for
+them. The two exports now read their answer before they write a file. Everything here is
+synthetic.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from collections.abc import Callable
@@ -27,6 +34,7 @@ from tests.pilot_support import (
     APPROVER_GC,
     OWNER,
     REQUESTER,
+    SPECIALIST,
     make_service,
     revision,
     run_until,
@@ -281,6 +289,120 @@ def test_a_command_is_taken_where_its_actor_reads_no_row_that_cannot_be_read(
     assert view["requester_status"]["label"] == "Closed: withdrawn without delivery"
 
 
+@pytest.fixture(scope="module")
+def sent_back(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The second script up to its revision request, built once and copied for every case."""
+
+    root = tmp_path_factory.mktemp("package-files-sent-back")
+    service = make_service(root)
+    assert run_until(service, "specialist-revision", "B28") == MATTER
+    assert state(service, MATTER) == "revision_requested"
+    return root
+
+
+@pytest.fixture(scope="module")
+def approved(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The second script up to its final approval, built once and copied for every case."""
+
+    root = tmp_path_factory.mktemp("package-files-approved")
+    service = make_service(root)
+    assert run_until(service, "specialist-revision", "B43") == MATTER
+    assert state(service, MATTER) == "approved"
+    return root
+
+
+def _files_of(service: PilotService, folder: str) -> list[str]:
+    return sorted(path.name for path in (service.export_root / folder).iterdir())
+
+
+@pytest.mark.parametrize("actor", [OWNER, SPECIALIST, APPROVER_GC])
+def test_an_export_writes_no_file_where_the_view_it_answers_with_cannot_be_read(
+    sent_back: Path, tmp_path, actor: str
+) -> None:
+    # The files of an export are written by the command, and no rollback takes a file
+    # back. The latest revision request is a row that a reviewer's view of a matter in
+    # `revision_requested` reads and the export does not read for its own work. Until
+    # 2026-12-08 the export wrote the three files of a draft and was then answered that
+    # the row cannot be read: the files stayed, with no manifest and no event for them.
+    api, service = _copy(sent_back, tmp_path)
+    with service.store.transaction() as connection:
+        decision_id, stored = connection.execute(
+            "SELECT decision_id, payload FROM decisions WHERE matter_id = ? AND kind = "
+            "'revision_request' ORDER BY decision_id DESC LIMIT 1",
+            (MATTER,),
+        ).fetchone()
+        connection.execute(
+            "UPDATE decisions SET payload = '[]' WHERE decision_id = ?", (decision_id,)
+        )
+    before = _everything(service, tmp_path)
+    assert _post(api, actor, "export_internal_review") == _refused(
+        f"the latest revision request on matter {MATTER} cannot be read from the store: "
+        "1 problem(s) in the stored revision request, the first in the text as a whole "
+        "(dict_type)"
+    )
+    # Nothing was written: no manifest, no event, no revision, and no file or folder.
+    assert _everything(service, tmp_path) == before
+    # An export that is not allowed is refused as it was, before the view is read.
+    status, answer = _post(api, REQUESTER, "export_internal_review")
+    assert (status, answer["error"]) == (403, "permission_denied")
+    status, answer = _post(api, OWNER, "prepare_delivery")
+    assert (status, answer["error"]) == (409, "transition_blocked")
+    # A store that met the defect holds the folder it left, which no manifest names.
+    folder = f"{MATTER}/v2/internal-review-2"
+    (service.export_root / folder).mkdir()
+    (service.export_root / folder / "internal-review.md").write_text("left", encoding="utf-8")
+    # The row put back, the export is taken. It is written into that folder, and its
+    # files are the ones its manifest lists, with the hashes the manifest records.
+    with service.store.transaction() as connection:
+        connection.execute(
+            "UPDATE decisions SET payload = ? WHERE decision_id = ?", (stored, decision_id)
+        )
+    status, view = _post(api, actor, "export_internal_review")
+    assert status == 200, view
+    manifest = view["manifests"][-1]
+    assert manifest["folder"] == folder
+    assert _files_of(service, folder) == [
+        "draft-redline.docx",
+        "internal-review.md",
+        "manifest.json",
+    ]
+    for listed in manifest["files"]:
+        written = (service.export_root / folder / listed["name"]).read_bytes()
+        assert hashlib.sha256(written).hexdigest() == listed["sha256"], listed["name"]
+
+
+@pytest.mark.parametrize(
+    ("command", "folder", "files"),
+    [
+        pytest.param("prepare_delivery", f"{MATTER}/v3/delivery", 5, id="a package"),
+        pytest.param("export_internal_review", f"{MATTER}/v3/internal-review", 3, id="a draft"),
+    ],
+)
+def test_an_export_reads_its_answer_before_it_writes_a_file(
+    approved: Path, tmp_path, monkeypatch: pytest.MonkeyPatch, command: str, folder: str, files: int
+) -> None:
+    # Both exports ask in one place, whatever the row is. No stored row is known that the
+    # view of an approved matter reads and `prepare_delivery` does not read before it
+    # writes, so here the view itself answers what it answers for a row it cannot read.
+    api, service = _copy(approved, tmp_path)
+    message = f"a row of matter {MATTER} cannot be read from the store: made up for this test"
+
+    def unreadable(self: PilotService, connection: Any, actor_id: str, matter_id: str) -> Any:
+        raise UnreadableRowError(message, matter_id)
+
+    before = _everything(service, tmp_path)
+    with monkeypatch.context() as patched:
+        patched.setattr(PilotService, "_view", unreadable)
+        assert _post(api, OWNER, command) == _refused(message)
+    assert _everything(service, tmp_path) == before
+    assert not (service.export_root / folder).exists()
+    # With a view that can be read, the export is taken and writes its files.
+    status, view = _post(api, OWNER, command)
+    assert status == 200, view
+    assert view["manifests"][-1]["folder"] == folder
+    assert len(_files_of(service, folder)) == files
+
+
 def test_the_answer_to_a_command_is_the_view_of_what_it_wrote(base: Path, tmp_path) -> None:
     # The view is read on the connection of the command, after its writes. It is the view
     # a request made afterwards gets, but for what depends on the time of the request.
@@ -489,6 +611,12 @@ GUIDE = (
     "and no event, decision or revision is written and no state changes.",
     "Until 2026-12-01 the command was committed first and the caller was then answered the "
     "error: an acceptance or a withdrawal closed the matter all the same.",
+    "`prepare_delivery` and `export_internal_review` write files, which a command that is "
+    "stopped does not take back, so they read that view once before they write a file, and no "
+    "file is written either.",
+    "Until 2026-12-08 `export_internal_review` on a matter in `revision_requested` whose latest "
+    "revision request could not be read wrote the files of a draft before it was answered the "
+    "error.",
     "A row that the view of the actor does not read, such as a finding for a requester, stops no "
     "command of that actor.",
     "`accept_delivery` also asks the package as the package route does, before it records the "
@@ -544,6 +672,12 @@ ROW_ON_A_COMMAND = (
     "recorded and the state of the matter is as it was.",
     "Until that day the command was recorded first, so an acceptance or a withdrawal closed the "
     "matter although the caller read the error.",
+    "No file was written either: `prepare_delivery` and `export_internal_review` read that view "
+    "before they write one.",
+    "Until 2026-12-08 `export_internal_review` on a matter in `revision_requested` whose latest "
+    "revision request could not be read left the three files of a draft in a folder of their "
+    "own, with no manifest in the store and no event for them.",
+    "Such a folder can stay: the next draft exported for that version is written into it.",
     "The rows of this table on a version, a comment, a manifest and an actor record say what "
     "each message means.",
     "A command of an actor whose view does not read the row is still taken: a requester can "

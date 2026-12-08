@@ -338,6 +338,33 @@ to reopen a comment or write one first.
   after the approval, for an approved matter and for one that is ready for delivery, the
   one command that leads to the new approval, and the package line.
 
+Note (2026-12-08): an export writes no file where the view it answers with cannot be read.
+The second note of 2026-12-01 records the owner's decision of that day: a command writes
+nothing where a stored row it relies on cannot be read. A command whose answer cannot be
+read is rolled back, and its rows with it. The files of an export are not rows, and no
+rollback takes a file back. An independent review of 2026-12-07 found the case.
+`export_internal_review` on a matter in `revision_requested` whose latest revision request
+could not be read wrote the three files of a draft into a folder of their own and was then
+answered 422. No manifest and no event recorded the files.
+
+- **The exports read their answer first.** `prepare_delivery` and `export_internal_review`
+  read the view of their actor once they are allowed and before they write a file
+  (`PilotService._read_the_answer_before_a_file_is_written`). A stored row that view
+  cannot read is answered with the error that names it, and no file and no folder is
+  written.
+- **The same rows.** The view read before the export is the one of the matter as it is
+  then. The view read afterwards, which is the answer, reads the same stored rows and the
+  two the export wrote, its manifest and its event.
+- **A store that holds such a folder.** No manifest names the folder that was left. The
+  next export of that kind for the version is written into it.
+- **Unchanged.** What a healthy store answers and writes, the refusals of an export that
+  is not allowed, which are answered before the view is read, the fields of a manifest and
+  every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_package_files.py` exports a draft as each
+  of the three reviewers over a revision request that cannot be read, runs both exports
+  under a view that cannot be read, and compares the store and the export folder before
+  and after.
+
 ## Alternatives rejected
 
 - **Mark the approval as invalidated when a comment is resolved or reopened.** The comment

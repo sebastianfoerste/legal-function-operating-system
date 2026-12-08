@@ -58,6 +58,7 @@ from src.pilot.models import (
 )
 from src.pilot.onboarding import missing_tasks
 from src.pilot.parent_bridge import (
+    LISTED_DOCUMENT_EXCLUSION,
     pilot_scope_exclusions,
     required_approval_tier,
     route,
@@ -1282,19 +1283,40 @@ class PilotService:
         ]
         return (not unusable, "; ".join(unusable) or "all source references pass the boundary")
 
+    @staticmethod
+    def _scope_exclusions(body: VersionBody) -> list[str]:
+        """The charter exclusions of a version, as every reader of them is answered.
+
+        They are the ones stored with the version when it was built, and one that is asked
+        of the intake here: a listed matter document. Since 2026-12-07 a version that lists
+        one is built with that exclusion (``pilot_scope_exclusions``). A version built
+        before that day stores none for it, and until 2026-12-08 only the stored ones were
+        read, so such a matter still passed triage and was shown ``pilot_scope_met`` as met.
+        The exclusion is added here where the intake lists a document and the stored list
+        does not hold it. Nothing is written: the stored version stays as it was built.
+
+        The one place that answers it. ``pilot_scope_met``, the hold of the export gate and
+        the ``scope_exclusions`` of a reviewer's view ask here, and the shared contract
+        reads the view, so none of them can say of one matter what another does not.
+        """
+
+        exclusions = list(body.scope_exclusions)
+        if body.intake.matter.documents and LISTED_DOCUMENT_EXCLUSION not in exclusions:
+            exclusions.append(LISTED_DOCUMENT_EXCLUSION)
+        return exclusions
+
     def _ev_pilot_scope_met(self, ctx: _Ctx) -> tuple[bool, str]:
         """The pilot scope hold. ``complete_triage`` asks it, and ``approve`` since 2026-11-30.
 
-        The exclusions are the ones stored with the version when it was built, which the
+        The exclusions are the ones of the version (``_scope_exclusions``), which the
         export gate holds a package on as well (``_eligibility``). An amendment after
         triage can bring a matter under one. Such a matter is not approved: no package
         could be prepared from the approval until the matter is amended again. Since
         2026-12-07 a listed matter document is one of them (``pilot_scope_exclusions``), so
-        a matter that lists one does not leave triage. A version built before that day
-        keeps the exclusions it was built with.
+        a matter that lists one does not leave triage, whenever its version was built.
         """
 
-        exclusions = ctx.body.scope_exclusions
+        exclusions = self._scope_exclusions(ctx.body)
         return (not exclusions, "; ".join(exclusions) or "inside the pilot charter")
 
     def _ev_listed_documents_checked(self, ctx: _Ctx) -> tuple[bool, str]:
@@ -1308,8 +1330,8 @@ class PilotService:
         export over such a record (``unverified_documents``, the rule the decision itself
         asks), and the export gate then fails its check of the assessment. The gate is not
         asked here. Until 2026-11-30 such a matter was approved and could get no package.
-        A version built since 2026-12-07 that lists a document fails ``pilot_scope_met``
-        as well; this piece alone fails for a version built before that day.
+        A version that lists a document fails ``pilot_scope_met`` as well, whenever it was
+        built (``_scope_exclusions``).
         """
 
         unverified = unverified_documents(ctx.body.assessment)
@@ -1587,7 +1609,7 @@ class PilotService:
             f"hold: comment {lost} is named in the records of this matter and is not in the store"
             for lost in self._comments_not_in_store(ctx.connection, ctx.matter_id, [body])
         ]
-        open_items += [f"hold: {reason}" for reason in body.scope_exclusions]
+        open_items += [f"hold: {reason}" for reason in self._scope_exclusions(body)]
         open_items += [
             f"hold: source {s.source_ref.split(':', 1)[0]}: requires review"
             for s in body.assessment.source_verifications
@@ -1804,6 +1826,9 @@ class PilotService:
                 # names the row, and nothing is written. Until 2026-12-01 the view was
                 # read after the command was committed: the command was recorded, a
                 # matter closed for example, and the caller was answered the error.
+                # The two exports write files, which no rollback takes back, so they
+                # read this view once before they write
+                # (``_read_the_answer_before_a_file_is_written``).
                 view = self._view(connection, actor_id, matter_id)
         except (TransitionBlockedError, PermissionDeniedError, ExportBlockedError) as error:
             self._record_refusal(actor_id, matter_id, command, error, stamp or Stamp())
@@ -2796,12 +2821,31 @@ class PilotService:
             stamp=stamp,
         )
 
+    def _read_the_answer_before_a_file_is_written(self, ctx: _Ctx) -> None:
+        """Read the view an export is answered with before the export writes a file.
+
+        A command is answered with the matter as its actor sees it afterwards, and a
+        stored row that view cannot read rolls the command back (``_execute``). The rows
+        of a command are rolled back with it. The files of an export are not: they are on
+        the disk when the handler returns. Until 2026-12-08 ``export_internal_review`` on
+        a matter in ``revision_requested`` whose latest revision request could not be read
+        was answered that error and left the files of a draft that no manifest and no
+        event recorded. So the two exports ask here, once they are allowed and before
+        their first file is written, and the error of the row is answered with nothing on
+        the disk. The view read here is the one of the matter before the export. The view
+        ``_execute`` reads afterwards reads the same stored rows and the two the export
+        wrote, the manifest and the event. Reads only.
+        """
+
+        self._view(ctx.connection, ctx.actor.actor_id, ctx.matter_id)
+
     def export_internal_review(self, actor_id, matter_id, expected_revision, *, stamp=None):
         def handler(ctx: _Ctx) -> None:
             self._require_access(ctx, REVIEW_ROLES)
             eligibility = self._eligibility(ctx, "internal_review")
             if not eligibility.eligible:
                 raise ExportBlockedError(eligibility)
+            self._read_the_answer_before_a_file_is_written(ctx)
             started = time.perf_counter()
             manifest = deliverable.write_internal_review_export(
                 self._package_data(ctx, eligibility),
@@ -2826,6 +2870,7 @@ class PilotService:
             eligibility = self._eligibility(ctx, "delivery_package")
             if not eligibility.eligible:
                 raise ExportBlockedError(eligibility)
+            self._read_the_answer_before_a_file_is_written(ctx)
             started = time.perf_counter()
             manifest = deliverable.write_delivery_package(
                 self._package_data(ctx, eligibility),
@@ -3517,7 +3562,7 @@ class PilotService:
                     "routing": ctx.body.routing.model_dump(),
                     "required_final_tier": ctx.body.required_final_tier,
                     "required_specialties": ctx.body.required_specialties,
-                    "scope_exclusions": ctx.body.scope_exclusions,
+                    "scope_exclusions": self._scope_exclusions(ctx.body),
                     "missing_facts": ctx.body.missing_facts,
                 },
                 "assessment": ctx.body.assessment.model_dump(mode="json"),

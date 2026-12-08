@@ -58,6 +58,7 @@ from tests.pilot_support import (
     run_until,
     scenario,
     state,
+    stored_scope_exclusions,
 )
 
 # The sentences a reader gets, as the route answers them and the room shows them.
@@ -1975,6 +1976,10 @@ ORDER_FORM = {
     "sha256": "a" * 64,
     "source_ref": "synthetic:order-form",
 }
+# The charter exclusion of a matter that lists a matter document, as it is worded.
+LISTED_DOCUMENT = (
+    "a listed matter document is outside the pilot, which does not check listed documents"
+)
 # The keys of a reviewer's matter view over the API, presence included. No key is added.
 REVIEWER_VIEW_KEYS = [
     "actor",
@@ -2107,8 +2112,9 @@ def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
     # A store written before 2026-11-30 as well: until that day `approve` did not ask whether
     # a listed matter document was checked, and the approval it gave did not allow export.
     # The version that lists the document is built as it was built then, with no charter
-    # exclusion for the document: since 2026-12-07 a listed document is one
-    # (test_pilot_approval_scope.py), and a version keeps the exclusions it was built with.
+    # exclusion stored for the document. Since 2026-12-07 a listed document is one
+    # (test_pilot_approval_scope.py), and since 2026-12-08 it is asked of the intake of
+    # such a version as well, so the view names it.
     api, service = _a_room(tmp_path)
     matter = run_until(service, "routine", "A09")
     with listing_as_until_2026_12_07():
@@ -2120,7 +2126,8 @@ def _an_unchecked_listed_document(tmp_path: Path) -> tuple[PilotApi, str, str]:
             reason="The order form belongs to the matter file.",
             matter_fields={"documents": [ORDER_FORM]},
         )
-    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == []
+    assert stored_scope_exclusions(service, matter) == []
+    assert _view(api, OWNER, matter)["version"]["scope_exclusions"] == [LISTED_DOCUMENT]
     _do(api, OWNER, matter, "resume_review")
     with approving_as_until_2026_11_30():
         _do(api, APPROVER_LEAD, matter, "approve", note=APPROVAL)
@@ -2850,6 +2857,7 @@ def test_a_comment_written_after_the_approval_takes_a_new_review_and_approval(tm
         ),
         pytest.param(
             _an_unchecked_listed_document,
+            f"pilot_scope_met: {LISTED_DOCUMENT}; "
             "listed_documents_checked: order_form (not_checked): a final approval would allow "
             "no delivery package over a listed matter document that was not verified against "
             "its recorded hash; amend the matter so that it lists no such document, or "

@@ -267,10 +267,10 @@ refused.
 - **The requester** reads the stage of the state, as for the other exclusions: "Received
   by legal" in triage, and "In review" once an amendment after triage lists a document. No
   cause is shown to them.
-- **A version built before 2026-12-07** keeps the exclusions it was built with. A store
-  written before that day can hold a matter that lists a document and passed triage. It
-  goes on as it did, and `approve` refuses it with `listed_documents_checked` alone. Its
-  next version is built with the exclusion.
+- **A version built before 2026-12-07** stores no exclusion for a document it lists. Since
+  2026-12-08 the exclusion is asked of the intake of such a version as well, so its matter
+  is held as one built since that day is (the note of 2026-12-08). Its next version is
+  built with the exclusion.
 - **The scripts.** None of the three scenario scripts lists a matter document, so their
   steps and the dated rehearsal of 2026-10-06 are unchanged.
 - **Corrected in place.** The note of 2026-11-30 said: "No state and no transition is
@@ -285,6 +285,43 @@ refused.
   of `complete_triage` and of `approve` with the exclusion named, the decline, the
   withdrawal, the amendment that lifts the hold, the requester's status in each state, a
   version built before that day, and the scripts.
+
+Note (2026-12-08): the exclusion of a listed matter document is asked of the intake,
+whenever the version was built. The note of 2026-12-07 records the owner's decision of
+2026-12-01. As it was built that day, a version stored the exclusion when it was built,
+and only the stored exclusions were asked. A store written before that day can hold a
+matter that lists a document, and such a matter still passed `complete_triage`. The room
+showed it `pilot_scope_met` as met, under a description that ends ", and the intake lists
+no matter document." An independent review of 2026-12-07 found it.
+
+- **Asked in one place.** `PilotService._scope_exclusions` in
+  `supervised-agent/src/pilot/service.py` answers the exclusions of a version: the ones
+  stored with it, and the exclusion of a listed matter document where the intake of the
+  version lists one and the stored list does not hold it. `pilot_scope_met`, the hold of
+  the export gate and `version.scope_exclusions` in a reviewer's view ask there, and the
+  shared contract reads the view.
+- **In triage.** `complete_triage` refuses a matter of an older store that lists a
+  document as it refuses one opened today, and the ways out are the same.
+- **After triage.** A matter of an older store that lists a document and passed triage
+  stays in the state it is in, and its review goes on. It is held there as a matter
+  amended after triage to list a document is held: the view names the exclusion, the
+  export gate holds a package on it, the shared contract reports it `blocked`, and
+  `approve` fails both `pilot_scope_met` and `listed_documents_checked`.
+- **Nothing is written for it.** The stored version stays as it was built. The next
+  version of the matter is built with the exclusion stored.
+- **Corrected in place.** The note of 2026-12-07 said of a version built before that day
+  that it "keeps the exclusions it was built with", and of a matter of an older store that
+  lists a document and passed triage: "It goes on as it did, and `approve` refuses it with
+  `listed_documents_checked` alone." It now says that such a version stores no exclusion
+  for the document and that the exclusion is asked of its intake since 2026-12-08. The
+  changelog entry of that change, the runbook and the API guide said the same and are
+  corrected in the same way.
+- **Unchanged.** A matter that lists no document, the three scenario scripts, the dated
+  rehearsal of 2026-10-06, the states and the transitions, and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_approval_scope.py` holds a matter of an
+  older store in triage and one that passed triage.
+  `supervised-agent/tests/test_pilot_package_standing.py` holds one that was approved
+  before 2026-11-30.
 
 ## Alternatives rejected
 
