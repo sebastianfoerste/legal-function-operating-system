@@ -315,7 +315,10 @@ requester "Accept delivery" only while `may_open` is true. The requester's
 open, the next step "No action needed from you.", not `ready` and "Accept delivery.". If
 the delivery stands but its
 `customer-package.html` is missing from the export folder, the route answers 404
-`not_found` and names the missing file.
+`not_found` and names the missing file. A package whose stored manifest lists a file by
+something that is not one plain file name, or whose page is a link out of its folder, is
+not offered either: the paragraph above the table of answers says what the route and each
+view answer.
 
 The route opens the file from the folder the manifest of that delivery names. The first
 package of a version is in `<matter>/v<n>/delivery`. A later package for the same version
@@ -467,8 +470,14 @@ and that command read the files the manifest of the package lists: each has to b
 by one plain file name with its hash, and the package page must not be a link that leads
 out of the folder of the manifest. Otherwise both answer 422 `invalid_command`, "a
 manifest of matter X cannot be read from the store" with the problem in the field `files`,
-the route serves nothing and the acceptance is not recorded. A view of the matter opens no
-file and lists the manifest as it is stored.
+the route serves nothing and the acceptance is not recorded. Since 2026-12-08 no view
+offers such a package either. A reviewer's view of the matter still answers: its `package`
+is `{"may_open": false, "reason": "<that message>"}`, and its `manifests` lists the
+manifest as it is stored. The requester's view is answered the same 422, and the
+requester's list keeps the matter and carries the message as `requester_status_error`.
+Until that day every view said `"may_open": true` for such a package, and the requester of
+a matter in `ready_for_delivery` read "Ready for you" and "Accept delivery." A view opens
+no file.
 
 Answers to a refused request or command:
 

@@ -756,8 +756,10 @@ class PilotService:
         no file is opened.
 
         Asked by the readers that open what a manifest lists or act on the package: the
-        package route, ``accept_delivery`` and ``pilot verify``. A view of the matter
-        opens no file and passes the list on as it is stored (``_manifest_body``).
+        package route, ``accept_delivery`` and ``pilot verify``, and since 2026-12-08 a
+        view of the matter, for the one manifest whose package it would offer
+        (``_read_for_view``). A view opens no file, and a reviewer's view passes the list
+        of every manifest on as it is stored (``_manifest_body``).
         """
 
         listed = []
@@ -791,7 +793,9 @@ class PilotService:
         except (OSError, RuntimeError, ValueError):
             return True
 
-    def _standing_manifest(self, ctx: _Ctx) -> tuple[dict[str, Any], Path]:
+    def _standing_manifest(
+        self, ctx: _Ctx, standing: sqlite3.Row | None = None
+    ) -> tuple[dict[str, Any], Path]:
         """The manifest and the folder of the package whose delivery stands, or a refusal.
 
         The one place that asks whether the package that is offered can be opened. The
@@ -802,11 +806,20 @@ class PilotService:
         files it lists, and a package page that is a link out of that folder, which no
         reader follows. Whether the page is there at all is the route's own question,
         because only the route opens it. Reads only.
+
+        Since 2026-12-08 every view of the matter and the requester's list ask here too,
+        before they offer the package (``_read_for_view``). They hand in the manifest
+        ``_standing_package`` gave them as ``standing``, so the delivery is not asked a
+        second time. Until that day a view went by the delivery alone, and a requester
+        was told to accept a delivery that the route and ``accept_delivery`` refused. No
+        file is opened here: the names are stored text, and the link is resolved, not
+        followed.
         """
 
-        standing, reason = self._standing_package(ctx)
         if standing is None:
-            raise PermissionDeniedError(reason or NO_PACKAGE)
+            standing, reason = self._standing_package(ctx)
+            if standing is None:
+                raise PermissionDeniedError(reason or NO_PACKAGE)
         body = self._manifest_body(standing)
         self._listed_files(ctx.matter_id, body)
         folder = self._manifest_folder(ctx.matter_id, body)
@@ -3010,6 +3023,11 @@ class PilotService:
         ends it for good (``_reviewed_comment``); the earlier approver assigned again
         brings it back. The stored manifest and its files stay where they are, for the
         audit trail.
+
+        Whether the package of a delivery that stands can be opened is asked apart, of
+        its stored manifest and its page, in one place for ``accept_delivery``, the route
+        and every view (``_standing_manifest``).
+
         ``(None, None)`` means that no package was ever prepared.
         """
 
@@ -3320,8 +3338,9 @@ class PilotService:
         that the status contradicts. Every other role gets the entry as it always was.
 
         The label is built from the matter's stored rows, the ones the requester's view of
-        it reads: its current version, its comments, its manifests and, where the export
-        gate is asked, its proposed changes and the records of the actors who decided. If
+        it reads: its current version, its comments, its manifests, with the files the
+        manifest of an offered package lists and its page, and, where the export gate is
+        asked, its proposed changes and the records of the actors who decided. If
         one of them cannot be read, or the row of the current version is missing, the list
         keeps the matter and every other one. That entry has no label. It carries
         ``requester_status_error`` instead, the message the matter's own view answers
@@ -3375,7 +3394,9 @@ class PilotService:
 
         The matter view reads them here, in this order, and so does the requester's matter
         list. A row that cannot be read therefore gives the list the error the view
-        answers with, also where more than one row of the matter is damaged. Reads only.
+        answers with, also where more than one row of the matter is damaged. The package
+        of a delivery that stands is offered only if it can be opened
+        (``_standing_manifest``). Reads only.
         """
 
         comments = self._comments(ctx.connection, ctx.matter_id)
@@ -3396,6 +3417,18 @@ class PilotService:
         # it as it is. The reason is null while a package may be opened and when none was
         # ever prepared.
         standing, reason = self._standing_package(ctx)
+        if standing is not None:
+            # The package of a delivery that stands is offered only if it can be opened,
+            # asked as the route and ``accept_delivery`` ask it. The requester's view hands
+            # that manifest on and tells the requester to accept, so it is answered the
+            # error, and their list carries it. A reviewer's view still answers: it says
+            # that the package may not be opened, with the route's message as the reason.
+            try:
+                self._standing_manifest(ctx, standing)
+            except UnreadableRowError as error:
+                if ctx.actor.role == "business_requester":
+                    raise
+                standing, reason = None, str(error)
         return comments, manifests, standing, reason
 
     def _requester_status(

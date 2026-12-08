@@ -2392,7 +2392,7 @@ class ApprovalRecordTest(unittest.TestCase):
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30"] * 3 + ["2026-12-01"] * 2 + ["2026-12-07", "2026-12-08"],
+            ["2026-11-30"] * 3 + ["2026-12-01"] * 2 + ["2026-12-07"] + ["2026-12-08"] * 2,
         )
         before, note, later, last = text.split("\nNote (2026-11-30):")
         self.assertIn("\n## Consequences\n", before)
@@ -3224,7 +3224,9 @@ COMMANDS_AND_LISTED_FILES_NOTE = (
     "A list that holds anything else, such as a path, `..` or an entry that is no object, is a "
     "problem in the field `files`, answered in the words of a stored row that cannot be read.",
     "The route, the acceptance and the integrity check read the list so.",
-    "A view of the matter opens no file and passes the list on as it is stored.",
+    "A view of the matter opens no file.",
+    "A reviewer's view passes the list on as it is stored, and since 2026-12-08 no view offers a "
+    "package whose manifest cannot be read so (the second note of 2026-12-08).",
     "**No link out of the folder.** A package page that is a link to a file outside the folder "
     "of its manifest is answered by the route and the acceptance in the same words, and the "
     "route serves nothing.",
@@ -3303,8 +3305,10 @@ LISTED_FILES_ENTRY = (
     "A reviewed document that is such a link fails the check on the tracked changes, and so does "
     "one that is gone, where `verify` stopped with an error of the operating system. "
     "A link to a file in the same folder is followed. "
-    "A view of the matter opens no file and lists the manifest as it is stored, as before, and "
-    "the report of a rehearsal whose packages are as they were written has the checks and the "
+    "A view of the matter opens no file, and a reviewer's view lists the manifest as it is "
+    'stored; since the entry "Pilot: no view offers a package that the package route refuses to '
+    'open" no view offers such a package. '
+    "The report of a rehearsal whose packages are as they were written has the checks and the "
     "details it had. "
     "The same note of 2026-12-01 in [ADR "
     "0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) records it, the runbook says "
@@ -3378,6 +3382,93 @@ NO_FILE_ENTRY = (
 )
 
 
+# The second note of 2026-12-08 in ADR 0013, in full, and its changelog entry: no view offers
+# a package that the package route refuses to open. What the second note of 2026-12-01 said of
+# a view is quoted there once, as what stood there.
+THE_VIEW_AS_IT_WAS = (
+    "A view of the matter opens no file and passes the list on as it is stored."
+)
+NO_OFFER_NOTE = (
+    "Note (2026-12-08): no view offers a package that the package route refuses to open.",
+    "The second note of 2026-12-01 has the route and `accept_delivery` ask in one place whether "
+    "the package that is offered can be opened.",
+    "Both answer a manifest that lists a file by something that is not one plain file name, and "
+    "a package page that is a link out of its folder, as a manifest that cannot be read.",
+    "A view of the matter did not ask there.",
+    "It went by the delivery alone, so every view said of such a package that it may be opened, "
+    'and the requester of a matter in `ready_for_delivery` read "Ready for you" and "Accept '
+    'delivery." while the route and the acceptance answered 422.',
+    "An independent review of 2026-12-07 found it.",
+    "**Every view asks there too.** `PilotService._read_for_view`, which every view of a matter "
+    "and the requester's matter list go through, asks `PilotService._standing_manifest` before "
+    "it offers the package of a delivery that stands.",
+    "**A reviewer's view still answers.** Its `package` says that the package may not be opened "
+    "and gives the message of the route as the reason, and the room shows that message where the "
+    "link was.",
+    "Its `manifests` lists the manifest as it is stored.",
+    "**The requester's view is answered the message**, 422 `invalid_command`, because it would "
+    "hand that manifest on as `delivery` and tell the requester to accept.",
+    "The requester's matter list keeps the matter and carries the message in place of a label, "
+    "as for every row of a matter that cannot be read.",
+    "**Once that delivery has ended** the manifest is a stored record that no view asks to open.",
+    "A reviewer can reopen the review from the room.",
+    "The requester's view then answers again, and a new final approval and `prepare_delivery` "
+    "write a new package into a folder of its own.",
+    "**A package that was accepted** is asked in the same way.",
+    "A closed matter takes no command.",
+    "**Corrected in place.** The second note of 2026-12-01 said:",
+    '"A view of the matter opens no file and passes the list on as it is stored."',
+    "It now says that a view opens no file, that a reviewer's view passes the list on as it is "
+    "stored, and that no view offers a package whose manifest cannot be read so.",
+    "The changelog entry of that change, the runbook and the API guide said the same and are "
+    "corrected in the same way.",
+    "**Unchanged.** What a healthy store answers, when a delivery stands, the answers of the "
+    "route and of `accept_delivery`, the integrity check, which reports and does not stop, the "
+    "answer 404 for a package page that is gone, and every schema.",
+    "**Tests.** `supervised-agent/tests/test_pilot_package_files.py` asks every view and the "
+    "requester's list for each kind of listed name and for a link out of the folder, reopens the "
+    "review of such a matter up to a new package that is accepted, and changes the manifest of "
+    "an accepted delivery.",
+)
+NO_OFFER_ENTRY = (
+    "- Pilot: no view offers a package that the package route refuses to open. "
+    'Since the entry "Pilot: a file a stored manifest lists is one plain file name" the package '
+    "route and `accept_delivery` answer a stored manifest that lists a file by something that is "
+    "not one plain file name, and a package page that is a link out of its folder, as a manifest "
+    "that cannot be read. "
+    "A view of the matter did not ask what they ask. "
+    'It went by the delivery alone, so every view said `"may_open": true` for such a package, '
+    'and the requester of a matter in `ready_for_delivery` read "Ready for you" and "Accept '
+    'delivery." while the acceptance was answered 422. '
+    "An independent review of 2026-12-07 found it. "
+    "Every view of a matter and the requester's matter list now ask in the place the route and "
+    "the acceptance ask in (`PilotService._standing_manifest`) before they offer the package of "
+    "a delivery that stands. "
+    "A reviewer's view still answers: its `package` says that the package may not be opened, "
+    "with the message of the route as the reason, and its `manifests` lists the manifest as it "
+    "is stored. "
+    "The requester's view is answered the message, 422 `invalid_command`, and the requester's "
+    "list keeps the matter and carries the message as `requester_status_error`. "
+    "Once that delivery has ended, for example after `reopen_review`, the requester's view "
+    "answers again, and a new final approval and `prepare_delivery` write a new package into a "
+    "folder of its own. "
+    "A package that was accepted is asked in the same way. "
+    "That entry said that a view of the matter lists the manifest as it is stored, as before; it "
+    "now says that no view offers such a package. "
+    "A healthy store answers what it did: a fresh rehearsal passes the 27 checks of the dated "
+    "one with the same steps. "
+    "A second note of 2026-12-08 in [ADR "
+    "0013](docs/adr/0013-approval-bound-to-the-reviewed-state.md) records it and names the "
+    "sentence corrected in place; the runbook (section 7 and a row of section 9) and "
+    "`supervised-agent/docs/API.md` say the same. "
+    "Tests: "
+    "`supervised-agent/tests/test_pilot_package_files.py` asks every view and the requester's "
+    "list for each kind of listed name and for a link out of the folder, reopens the review of "
+    "such a matter up to a new package that is accepted, and changes the manifest of an accepted "
+    "delivery."
+)
+
+
 class CommandsAndListedFilesRecordTest(unittest.TestCase):
     """Two decisions of the owner of 2026-12-01: a command writes nothing where a stored
     row it relies on cannot be read, and a file a manifest lists is one plain file name."""
@@ -3394,9 +3485,10 @@ class CommandsAndListedFilesRecordTest(unittest.TestCase):
         self.assertTrue(notes[0].startswith("Note (2026-12-01): a matter is opened only "))
 
     def test_the_record_says_that_an_export_writes_no_file(self) -> None:
-        # The note of 2026-12-08 in ADR 0013 is the last note of that record, held in full.
+        # The first note of 2026-12-08 in ADR 0013 stands below the note of 2026-12-07 and
+        # is held in full.
         text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
-        [note] = _notes_of("2026-12-08")
+        note, _ = _notes_of("2026-12-08")
         self.assertEqual(note.replace("- **", "**"), " ".join(NO_FILE_NOTE))
         self.assertLess(text.rindex("\nNote (2026-12-07):"), text.index("\nNote (2026-12-08):"))
         after = text.split("\nNote (2026-12-08):", 1)[1]
@@ -3410,6 +3502,35 @@ class CommandsAndListedFilesRecordTest(unittest.TestCase):
         self.assertEqual(
             service.count("self._read_the_answer_before_a_file_is_written(ctx)\n"), 2
         )
+
+    def test_the_record_says_that_no_view_offers_a_package_the_route_refuses(self) -> None:
+        # The second note of 2026-12-08 in ADR 0013 is the last note of that record, held
+        # in full.
+        text = (ROOT / "docs" / "adr" / APPROVAL_RECORD).read_text(encoding="utf-8")
+        _, note = _notes_of("2026-12-08")
+        self.assertEqual(note.replace("- **", "**"), " ".join(NO_OFFER_NOTE))
+        last = text.split("\nNote (2026-12-08):")[2]
+        self.assertTrue(last.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
+        # What the second note of 2026-12-01 said of a view is quoted in this note once,
+        # as what stood there, and no earlier part of the record says it any more.
+        self.assertEqual(note.count(THE_VIEW_AS_IT_WAS), 1)
+        earlier = _flat(text.split("\nNote (2026-12-08):", 1)[0])
+        self.assertNotIn(THE_VIEW_AS_IT_WAS, earlier)
+        self.assertEqual(earlier.count("A view of the matter opens no file. A reviewer's view"), 1)
+        # The place the note names is the one the route, the acceptance and the views ask in.
+        service = (ROOT / "supervised-agent" / "src" / "pilot" / "service.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(service.count("self._standing_manifest(ctx)"), 2)
+        self.assertEqual(service.count("self._standing_manifest(ctx, standing)"), 1)
+
+    def test_the_changelog_says_that_no_view_offers_such_a_package(self) -> None:
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(NO_OFFER_ENTRY), 1)
+        # New entries go on top of their subsection: it stands above the entry it builds
+        # on, which names it.
+        self.assertLess(fixed.index(NO_OFFER_ENTRY), fixed.index(LISTED_FILES_ENTRY))
+        self.assertEqual(fixed.index(NO_OFFER_ENTRY), 0)
 
     def test_the_changelog_says_that_an_export_writes_no_file(self) -> None:
         fixed = _fixed_entries("- ")

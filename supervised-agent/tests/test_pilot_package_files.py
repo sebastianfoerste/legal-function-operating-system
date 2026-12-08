@@ -11,8 +11,12 @@ outside it.
 An export writes files, and no rollback takes a file back. Until 2026-12-08
 `export_internal_review` on a matter whose latest revision request could not be read wrote
 the files of a draft and was then answered the error, with no manifest and no event for
-them. The two exports now read their answer before they write a file. Everything here is
-synthetic.
+them. The two exports now read their answer before they write a file.
+
+Until 2026-12-08 a view of the matter went by the delivery alone. For a package whose
+manifest lists such a name, or whose page is such a link, the requester read "Ready for
+you" and "Accept delivery." while the route and `accept_delivery` refused. Every view now
+asks the package as they do. Everything here is synthetic.
 """
 
 from __future__ import annotations
@@ -127,6 +131,40 @@ def _checks(service: PilotService) -> dict[str, tuple[bool, str]]:
 
 def _refused(message: str) -> tuple[int, Any]:
     return 422, {"error": "invalid_command", "message": message}
+
+
+def _no_view_offers_the_package(api: PilotApi, manifest_id: int, message: str) -> None:
+    """Every view of the matter gives the answer of the route for a package it refuses.
+
+    A reviewer's view still answers. It says that the package may not be opened, with the
+    route's message as the reason, and lists the manifest as it is stored. The requester's
+    view would hand that manifest on and tell the requester to accept, so it is answered
+    the message, and the requester's list keeps the matter and carries the message in
+    place of a label. Until 2026-12-08 every view said that the package may be opened,
+    and the requester read "Ready for you" and "Accept delivery."
+    """
+
+    with api.service.store.reading() as connection:
+        stored = json.loads(
+            connection.execute(
+                "SELECT body FROM deliverable_manifests WHERE manifest_id = ?", (manifest_id,)
+            ).fetchone()["body"]
+        )
+    for actor in (OWNER, SPECIALIST, APPROVER_GC):
+        status, view = _get(api, actor, VIEW)
+        assert status == 200, (actor, view)
+        assert view["package"] == {"may_open": False, "reason": message}, actor
+        [listed] = [m for m in view["manifests"] if m["manifest_id"] == manifest_id]
+        assert listed["files"] == stored["files"], actor
+    assert _get(api, REQUESTER, VIEW) == _refused(message)
+    status, matters = _get(api, REQUESTER, "/pilot/api/matters")
+    [entry] = matters["matters"]
+    assert (status, entry["matter_id"], entry["state"]) == (200, MATTER, state(api.service, MATTER))
+    assert entry["requester_status_error"] == message
+    assert "requester_status_label" not in entry
+    # A reviewer's list shows the pilot state and reads no manifest.
+    status, matters = _get(api, OWNER, "/pilot/api/matters")
+    assert status == 200 and [m["matter_id"] for m in matters["matters"]] == [MATTER]
 
 
 # -- a command writes nothing where a row it relies on cannot be read -----------------------
@@ -491,12 +529,9 @@ def test_a_manifest_that_lists_what_is_no_plain_file_name_is_refused_and_no_file
         ),
         RESTORES: (True, TRACKED),
     }
-    # A view opens no file. It lists the manifest as it is stored, as before.
-    for actor in (REQUESTER, OWNER):
-        status, view = _get(api, actor, VIEW)
-        assert status == 200 and view["package"] == {"may_open": True, "reason": None}, actor
-    status, listed = _get(api, REQUESTER, "/pilot/api/matters")
-    assert status == 200 and listed["matters"][0]["requester_status_label"] == "Ready for you"
+    # No view offers that package, and a view opens no file and writes nothing.
+    _no_view_offers_the_package(api, manifest_id, NOT_A_PLAIN_NAME)
+    assert _everything(service, tmp_path) == before
     # The service refuses the list for every reader that opens the files.
     with pytest.raises(UnreadableRowError) as stopped:
         service._listed_files(MATTER, body)
@@ -538,6 +573,76 @@ def test_the_route_and_the_acceptance_follow_no_link_out_of_the_folder(
         ),
         RESTORES: (True, TRACKED),
     }
+    # No view offers that package either, and none follows the link.
+    _no_view_offers_the_package(api, manifest_id, A_LINK_OUT)
+    assert _everything(service, tmp_path) == before
+
+
+def _list_a_path(service: PilotService) -> int:
+    """The manifest of the package now lists its first file by a path. Its number."""
+
+    manifest_id, body = _manifest(service)
+    body["files"] = [{**body["files"][0], "name": "../customer-package.md"}, *body["files"][1:]]
+    _store_body(service, manifest_id, json.dumps(body, sort_keys=True))
+    return manifest_id
+
+
+def test_a_package_that_cannot_be_opened_is_offered_again_by_no_view_until_a_new_one_stands(
+    base: Path, tmp_path
+) -> None:
+    # The manifest of the package that is offered lists a path. Nobody is offered that
+    # package. A reviewer's view still answers, so a reviewer can reopen the review from
+    # the room. That ends the delivery of the package, and from then on the manifest is a
+    # stored record that no view asks to open: the requester's view answers again.
+    api, service = _copy(base, tmp_path)
+    manifest_id = _list_a_path(service)
+    _no_view_offers_the_package(api, manifest_id, NOT_A_PLAIN_NAME)
+    status, view = _post(api, APPROVER_GC, "reopen_review", reason="The package cannot be opened.")
+    assert status == 200 and view["matter"]["state"] == "review"
+    assert view["package"] == {
+        "may_open": False,
+        "reason": "The package prepared earlier is no longer approved: the review was reopened "
+        "after it was prepared.",
+    }
+    status, told = _get(api, REQUESTER, VIEW)
+    assert status == 200 and told["requester_status"]["label"] == "In review"
+    assert told["package"] == view["package"] and told["delivery"] == []
+    # A new approval and a new package follow. The new package has a folder and a manifest
+    # of its own, it is the one that is offered, and the requester accepts it.
+    status, view = _post(api, APPROVER_GC, "approve", note="Approved again, as reviewed before.")
+    assert status == 200, view
+    status, view = _post(api, OWNER, "prepare_delivery")
+    assert status == 200 and view["package"] == {"may_open": True, "reason": None}
+    assert view["manifests"][-1]["folder"] == f"{FOLDER}-2"
+    status, told = _get(api, REQUESTER, VIEW)
+    assert status == 200 and told["requester_status"]["label"] == "Ready for you"
+    assert [m["folder"] for m in told["delivery"]] == [f"{FOLDER}-2"]
+    assert _get(api, REQUESTER, PACKAGE)[0] == 200
+    status, view = _post(api, REQUESTER, "accept_delivery", note=ACCEPTANCE)
+    assert status == 200 and view["matter"]["state"] == "closed"
+    # The earlier manifest is still stored as it was changed, for the record.
+    earlier = [m for m in _get(api, OWNER, VIEW)[1]["manifests"] if m["manifest_id"] == manifest_id]
+    assert earlier[0]["files"][0]["name"] == "../customer-package.md"
+
+
+def test_the_package_of_an_accepted_delivery_is_asked_in_the_same_way(base: Path, tmp_path) -> None:
+    # After the acceptance the package stays offered, and a closed matter takes no command.
+    # A manifest that is changed then is answered as before the acceptance: by the route,
+    # by every view and by the requester's list. `verify` still reports and does not stop,
+    # and the matter owner's view, which it reads for the shared contract, answers.
+    api, service = _copy(base, tmp_path)
+    status, view = _post(api, REQUESTER, "accept_delivery", note=ACCEPTANCE)
+    assert status == 200 and view["matter"]["state"] == "closed"
+    assert view["package"] == {"may_open": True, "reason": None}
+    assert view["requester_status"]["label"] == "Closed: delivered locally and accepted"
+    manifest_id = _list_a_path(service)
+    assert _get(api, REQUESTER, PACKAGE) == _refused(NOT_A_PLAIN_NAME)
+    _no_view_offers_the_package(api, manifest_id, NOT_A_PLAIN_NAME)
+    assert _checks(service)[FILES_MATCH] == (
+        False,
+        f"manifest {manifest_id} ({FOLDER}) lists a name that is not one plain file name in its "
+        "folder",
+    )
 
 
 def test_verify_follows_no_link_out_of_the_folder_for_any_listed_file(base: Path, tmp_path) -> None:
@@ -627,7 +732,15 @@ GUIDE = (
     'Otherwise both answer 422 `invalid_command`, "a manifest of matter X cannot be read from '
     'the store" with the problem in the field `files`, the route serves nothing and the '
     "acceptance is not recorded.",
-    "A view of the matter opens no file and lists the manifest as it is stored.",
+    "Since 2026-12-08 no view offers such a package either.",
+    "A reviewer's view of the matter still answers: its `package` is "
+    '`{"may_open": false, "reason": "<that message>"}`, and its `manifests` lists the manifest '
+    "as it is stored.",
+    "The requester's view is answered the same 422, and the requester's list keeps the matter "
+    "and carries the message as `requester_status_error`.",
+    'Until that day every view said `"may_open": true` for such a package, and the requester '
+    'of a matter in `ready_for_delivery` read "Ready for you" and "Accept delivery."',
+    "A view opens no file.",
 )
 # The paragraph of the runbook's section 7 on the files a manifest lists.
 LISTED_FILES = (
@@ -638,6 +751,9 @@ LISTED_FILES = (
     "such a link are answered by the route and by `accept_delivery` as a manifest that cannot be "
     "read, with the problem in the field `files`: the route serves nothing and the acceptance is "
     "not recorded.",
+    "Since 2026-12-08 no view offers such a package either: a reviewer's view of the matter "
+    "shows the message of the route where the link was, and the requester's view is answered "
+    "that message, so the requester is not told to accept a delivery that would be refused.",
     'The check "package files match the stored manifest" does not stop.',
     "It fails for such a manifest and names it by its number and its folder, and it fails in the "
     "same way for a link in place of any file the manifest lists.",
@@ -647,17 +763,27 @@ LISTED_FILES = (
 )
 # The two rows of the runbook's troubleshooting table.
 ROW_ON_THE_FILES = (
-    '| The package route or `accept_delivery` answers "a manifest of matter X cannot be read '
-    'from the store" with the problem "in the field files '
+    "| The package route, `accept_delivery` or the requester's view of a matter answers "
+    '"a manifest of matter X cannot be read from the store" with the problem "in the field files '
     '(not_a_plain_file_name_in_the_folder_of_the_manifest)" or "in the field files '
-    '(a_link_that_leads_out_of_the_folder_of_the_manifest)" | The stored manifest of the package '
+    '(a_link_that_leads_out_of_the_folder_of_the_manifest)", or a reviewer reads that message '
+    "where the link to the package was | The stored manifest of the package "
     "lists a file by something that is not one plain file name in its folder, such as a path, "
     "`..` or an entry without a name and a hash, or the package page in that folder is a link to "
     "a file outside it.",
     "The application writes plain files and lists them by their names, so the store or the "
     "export folder was changed by hand.",
     "The route serves nothing and the acceptance is not recorded.",
-    "A view of the matter opens no file and still answers.",
+    "Since 2026-12-08 no view offers that package.",
+    "A reviewer's view of the matter still answers and shows the message in place of the link.",
+    "The requester's view is answered the message, and the requester's matter list keeps the "
+    'matter and shows "Cannot be read" for it.',
+    "Until that day the requester of a matter that was `ready_for_delivery` read "
+    '"Ready for you" and "Accept delivery." for such a package.',
+    "Once the delivery of that package has ended, for example after a reviewer ran "
+    "`reopen_review`, the requester's view answers again, and a new final approval and "
+    "`prepare_delivery` write a new package into a folder of its own.",
+    "A view opens no file.",
     'The rehearsal\'s check "package files match the stored manifest" fails for that manifest '
     "and names it, for a link in place of any file it lists as well, and it opens no file "
     "outside the folder.",

@@ -277,8 +277,9 @@ followed a link inside a package folder to a file outside it.
   the manifest, with its hash. A list that holds anything else, such as a path, `..` or
   an entry that is no object, is a problem in the field `files`, answered in the words of
   a stored row that cannot be read. The route, the acceptance and the integrity check
-  read the list so. A view of the matter opens no file and passes the list on as it is
-  stored.
+  read the list so. A view of the matter opens no file. A reviewer's view passes the list
+  on as it is stored, and since 2026-12-08 no view offers a package whose manifest cannot
+  be read so (the second note of 2026-12-08).
 - **No link out of the folder.** A package page that is a link to a file outside the
   folder of its manifest is answered by the route and the acceptance in the same words,
   and the route serves nothing. The integrity check follows no such link for any file a
@@ -364,6 +365,46 @@ answered 422. No manifest and no event recorded the files.
   of the three reviewers over a revision request that cannot be read, runs both exports
   under a view that cannot be read, and compares the store and the export folder before
   and after.
+
+Note (2026-12-08): no view offers a package that the package route refuses to open. The
+second note of 2026-12-01 has the route and `accept_delivery` ask in one place whether the
+package that is offered can be opened. Both answer a manifest that lists a file by
+something that is not one plain file name, and a package page that is a link out of its
+folder, as a manifest that cannot be read. A view of the matter did not ask there. It went
+by the delivery alone, so every view said of such a package that it may be opened, and the
+requester of a matter in `ready_for_delivery` read "Ready for you" and "Accept delivery."
+while the route and the acceptance answered 422. An independent review of 2026-12-07 found
+it.
+
+- **Every view asks there too.** `PilotService._read_for_view`, which every view of a
+  matter and the requester's matter list go through, asks
+  `PilotService._standing_manifest` before it offers the package of a delivery that
+  stands.
+- **A reviewer's view still answers.** Its `package` says that the package may not be
+  opened and gives the message of the route as the reason, and the room shows that message
+  where the link was. Its `manifests` lists the manifest as it is stored.
+- **The requester's view is answered the message**, 422 `invalid_command`, because it
+  would hand that manifest on as `delivery` and tell the requester to accept. The
+  requester's matter list keeps the matter and carries the message in place of a label, as
+  for every row of a matter that cannot be read.
+- **Once that delivery has ended** the manifest is a stored record that no view asks to
+  open. A reviewer can reopen the review from the room. The requester's view then answers
+  again, and a new final approval and `prepare_delivery` write a new package into a folder
+  of its own.
+- **A package that was accepted** is asked in the same way. A closed matter takes no
+  command.
+- **Corrected in place.** The second note of 2026-12-01 said: "A view of the matter opens
+  no file and passes the list on as it is stored." It now says that a view opens no file,
+  that a reviewer's view passes the list on as it is stored, and that no view offers a
+  package whose manifest cannot be read so. The changelog entry of that change, the
+  runbook and the API guide said the same and are corrected in the same way.
+- **Unchanged.** What a healthy store answers, when a delivery stands, the answers of the
+  route and of `accept_delivery`, the integrity check, which reports and does not stop,
+  the answer 404 for a package page that is gone, and every schema.
+- **Tests.** `supervised-agent/tests/test_pilot_package_files.py` asks every view and the
+  requester's list for each kind of listed name and for a link out of the folder, reopens
+  the review of such a matter up to a new package that is accepted, and changes the
+  manifest of an accepted delivery.
 
 ## Alternatives rejected
 
