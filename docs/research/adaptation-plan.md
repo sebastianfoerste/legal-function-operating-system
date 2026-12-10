@@ -623,9 +623,11 @@ playbook position next to each change, and the evidence next to each resolution.
   contract. It is now `rejected`, like a declined or duplicate one, and only a delivered
   and accepted matter closes `approved`
   ([owner choice 2](#owner-choices-after-the-plan-was-finished-2026-11-20)).
-- **Known limit.** Parent tower rows for matters closed without delivery stay open and
-  can be counted as stalled, because the parent ledger has no event for closing without
-  completion ([ADR 0010](../adr/0010-triage-verbs.md), Consequences).
+- **Known limit, closed on 2026-12-10.** Parent tower rows for matters closed without
+  delivery stayed open and could be counted as stalled, because the parent ledger had no
+  event for closing without completion ([ADR 0010](../adr/0010-triage-verbs.md),
+  Consequences). A second ledger format has that event since 2026-12-10, and such a row
+  closes ([ADR 0015](../adr/0015-ledger-closed-without-completion.md)).
 
 ### F11. Local inbound adapter (built; the Slack, Teams and email decision)
 
@@ -981,10 +983,12 @@ owner took the recommended option for each.
    the state table has a `closed` entry, if a closing-outcome entry is missing or
    changed, or if `contract_review_state` does not begin with the closed branch that
    returns `CLOSED_OUTCOME_REVIEW_STATE.get(closed_outcome or "", "rejected")`
-   (`tests/test_shared_contract_check.py`). One limit stays and is recorded in
+   (`tests/test_shared_contract_check.py`). One limit stayed and was recorded in
    [ADR 0010](../adr/0010-triage-verbs.md), amended: parent tower rows for matters closed
-   without delivery stay open, because the parent ledger has no event for closing without
-   completion, and a new event type there is its own decision.
+   without delivery stayed open, because the parent ledger had no event for closing
+   without completion, and a new event type there was its own decision. The owner took
+   that decision on 2026-12-01, and since 2026-12-10 such a row closes
+   ([ADR 0015](../adr/0015-ledger-closed-without-completion.md)).
 3. **No German requester labels.** [ADR 0011](../adr/0011-requester-vocabulary.md) stands.
    No German stage label is added in the pilot or in the core, the two German sentences in
    `legal-function-os.shared-space.v1` stay as they are, and German comes back only

@@ -16,6 +16,7 @@ BUNDLED = (
     "capacity_scenarios.json",
     "outcome_config.json",
     "service_events.json",
+    "service_events_v2.json",
     "raas_deal.json",
     "dpa_documents.json",
     "default_policy.json",

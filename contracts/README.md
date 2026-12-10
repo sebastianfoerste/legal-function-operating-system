@@ -22,7 +22,7 @@ The contract keeps external actions disabled. Export can become allowed only aft
 
 The contract does not create legal conclusions and does not authorize publication, filing, delivery or outreach.
 
-The pilot workflow in `supervised-agent/src/pilot` consumes this repository's own contracts instead of defining new ones. It takes queue, service levels and the approval tier from `legal_function_os.rules.decide`, exports its events in `legal-function-os.service-event-ledger.v1` for the outcome control tower, and exports each matter in this shared contract.
+The pilot workflow in `supervised-agent/src/pilot` consumes this repository's own contracts instead of defining new ones. It takes queue, service levels and the approval tier from `legal_function_os.rules.decide`, exports its events in `legal-function-os.service-event-ledger.v1` for the outcome control tower, and exports each matter in this shared contract. A submitted matter that was withdrawn, declined or marked a duplicate closes in that ledger with the event `closed_without_completion` and a reason category, at the scripted time of its closing. v1 has no such event, so a ledger that holds one is written in `legal-function-os.service-event-ledger.v2`, which is v1 plus that event, and a ledger that holds none is written in v1 as before ([ADR 0015](../docs/adr/0015-ledger-closed-without-completion.md)). Neither ledger format has a schema file here: `src/legal_function_os/outcome_control_tower.py` defines both, and ADR 0015 holds the second in full.
 
 ## Request input contract
 
