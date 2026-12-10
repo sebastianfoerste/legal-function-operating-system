@@ -169,17 +169,19 @@ Four constraints shape it here:
   `end_snooze` are refused like the rest, and the three triage verbs are tested apart, as
   legitimate ways to close or pause that matter.
 - Known and out of scope:
-  - Parent tower rows for matters closed without delivery (withdrawn, declined or
-    duplicate) stay open, and the tower counts such a row as stalled once it has been
-    inactive for the configured time (16 business hours in the bundled outcome config).
+  - Closed on 2026-12-10 (corrected in place; the note of 2026-12-10 says what stood
+    here). Parent tower rows for matters closed without delivery (withdrawn, declined or
+    duplicate) stayed open until that day, and the tower counted such a row as stalled
+    once it had been inactive for the configured time (16 business hours in the bundled
+    outcome config).
     The parent ledger, `legal-function-os.service-event-ledger.v1`, has no event for
     closing without completion. Its only closing event, `completed`, counts the request
     as completed work and measures it against the resolution target, and it cannot
-    follow `submitted`, `acknowledged` or `assigned`. Closing these rows needs a new event
-    type in that contract, which is its own decision. Until then the review room marks
-    their resolution target not applicable and measures them to their closing event, and
-    only the rehearsal's parent outcome view shows them open. No scenario script closes a
-    matter without delivery.
+    follow `submitted`, `acknowledged` or `assigned`. Since 2026-12-10 a second format of
+    the ledger has an event for it, and such a row closes
+    ([ADR 0015](0015-ledger-closed-without-completion.md)). The review room marks the
+    resolution target of such a matter not applicable and measures it to its closing
+    event, as before. No scenario script closes a matter without delivery.
   - A snooze's `until` is checked on the clock of the command that sets it. A scripted
     matter that later gets a command from the room moves to the recorded clock, as
     before, and its scripted `until` is then read on that clock.
@@ -403,6 +405,41 @@ version, so the characters it names are left out whichever version runs the pilo
   before this note. `supervised-agent/tests/test_pilot_reopen_review.py` refuses such a
   reason for each of the four commands and takes one of the characters that are still
   counted.
+
+Note (2026-12-10): parent tower rows for matters closed without delivery close. The owner
+decided it on 2026-12-01: such a row closes, it is not counted as completed work, not
+measured against the resolution target and not counted as stalled, and it is counted on
+its own. [ADR 0015](0015-ledger-closed-without-completion.md) records how.
+
+- **A second ledger format.** `legal-function-os.service-event-ledger.v2` is v1 plus one
+  event, `closed_without_completion`, with a reason category: `withdrawn`, `declined` or
+  `duplicate`. v1 is unchanged and still has no such event.
+- **What the bridge writes.** The ledger of a matter that was withdrawn, declined or
+  marked a duplicate ends with that event, at the time of the closing event. It follows
+  what Decision 10 reports: a decline or a duplicate on an unacknowledged request is
+  `acknowledged` and then closed, and a closing that ends a snooze is `resumed` and then
+  closed.
+- **What the parent outcome view shows.** The row is closed. It is not counted as
+  completed, open or stalled, its resolution target reads `not_applicable`, and it is
+  counted under its reason category. Its response target is measured as before.
+- **The room is unchanged.** It marked the resolution target of such a matter not
+  applicable and measured it to its closing event, and it does so now.
+- **Corrected in place.** The first item under "Known and out of scope" said that such
+  rows "stay open, and the tower counts such a row as stalled once it has been inactive
+  for the configured time". It said: "Closing these rows needs a new event type in that
+  contract, which is its own decision. Until then the review room marks their resolution
+  target not applicable and measures them to their closing event, and only the
+  rehearsal's parent outcome view shows them open." The item now says what held until
+  2026-12-10 and what holds since. The adaptation plan said the same in two places and
+  is corrected in the same way.
+- **What remains.** A matter of a scripted store that was closed by a command without a
+  scripted time keeps its row open in the parent outcome view, because the rehearsal's
+  ledger holds scripted events only.
+- **Unchanged.** The states, the transitions, the three scenario scripts, the dated
+  rehearsal of 2026-10-06, the shared contract and every schema file.
+- **Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds a
+  withdrawal, a decline and a duplicate in each state a matter can be closed in, the
+  store this limit was shown on, and a store without such a matter.
 
 ## Alternatives rejected
 

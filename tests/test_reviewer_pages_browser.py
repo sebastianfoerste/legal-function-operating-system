@@ -1,7 +1,8 @@
 """The reviewer pages on the shared tokens, in a real browser.
 
-Opens the published control tower and RaaS deal room, and a freshly rendered knowledge
-portal, from files at phone width in light and dark mode. Each page must fit the
+Opens the published control tower and RaaS deal room, the committed control tower page
+for the second ledger format, and a freshly rendered knowledge portal, from files at
+phone width in light and dark mode. Each page must fit the
 phone without sideways scroll, follow the colour scheme, load nothing from the
 network, let the keyboard reach every scrolling table, and print in the light palette
 even when the reader uses dark mode. Chromium makes a scroller with no focusable content
@@ -31,6 +32,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = {
     "control tower": ROOT / "examples" / "legal-outcome-control-tower.html",
     "deal room": ROOT / "examples" / "raas-deal-room.html",
+}
+# The tower's page for the bundled v2 ledger (ADR 0015) has one more section and one more
+# column in its queue table. It is committed beside the published pages and not published.
+COMMITTED = {
+    "control tower, second ledger format": ROOT
+    / "examples"
+    / "service-event-ledger-v2"
+    / "legal-outcome-control-tower.html",
 }
 UNAVAILABLE = 3
 REQUIRE_BROWSER_TESTS = "REQUIRE_BROWSER_TESTS"
@@ -135,6 +144,7 @@ class ReviewerPagesBrowserTests(unittest.TestCase):
         portal = build_collaboration_workspace(requests, "Q2 2026 (synthetic)")["knowledge_portal"]
         cls.pages = {
             **PUBLISHED,
+            **COMMITTED,
             "knowledge portal": render_portal(portal, Path(cls.tmp.name) / "knowledge-portal.html"),
         }
         try:
@@ -168,7 +178,7 @@ class ReviewerPagesBrowserTests(unittest.TestCase):
                 self.assertNotEqual(result["bg-dark-390"], result["bg-light-390"])
 
     def test_the_keyboard_reaches_every_scrolling_table(self) -> None:
-        for name in PUBLISHED:
+        for name in (*PUBLISHED, *COMMITTED):
             result = self.out[name]
             with self.subTest(page=name):
                 for scheme in ("light", "dark"):

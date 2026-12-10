@@ -75,7 +75,7 @@ def matter_timing(
         result = tower.build_outcome_control_tower(
             [parent_request(matter_id, intake)],
             {
-                "schema": tower.LEDGER_SCHEMA,
+                "schema": tower.ledger_schema_for(entries),
                 "as_of_utc": as_of,
                 "events": entries,
             },

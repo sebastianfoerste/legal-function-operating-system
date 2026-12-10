@@ -1,8 +1,11 @@
 """The pilot's events in the parent's service-event ledger, one matter at a time.
 
 The parent lifecycle has no revision loop, so revision cycles are folded into the
-working state and the approval request is reported once, at final approval. Used by
-``metrics.to_parent_ledger`` for the rehearsal report and by the review room's timing.
+working state and the approval request is reported once, at final approval. A matter
+closed without delivery (withdrawn, declined or marked a duplicate) ends with the
+parent's ``closed_without_completion`` event, which only the second ledger format has
+(ADR 0015 in the parent repository). Used by ``metrics.to_parent_ledger`` for the
+rehearsal report and by the review room's timing.
 """
 
 from __future__ import annotations
@@ -27,6 +30,18 @@ _TO_WORK = {
     "resumed": [],
 }
 _CLOSED_IN_TRIAGE = {"matter_declined", "matter_marked_duplicate"}
+# The pilot's three ways to close a matter without delivery, as the reason category of
+# the parent's closing event. The category is all the ledger says of the reason: the
+# text a person typed stays in the pilot's own records.
+CLOSED_WITHOUT_COMPLETION = "closed_without_completion"
+CLOSING_REASON_CATEGORY = {
+    "matter_withdrawn": "withdrawn",
+    "matter_declined": "declined",
+    "matter_marked_duplicate": "duplicate",
+}
+# The parent takes the closing event after every state but these: a draft never reached
+# legal, an accepted delivery is completed work, and nothing follows a closing event.
+_NOT_CLOSED_AGAIN = {None, "completed", CLOSED_WITHOUT_COMPLETION}
 
 
 def matter_ledger(
@@ -58,7 +73,9 @@ def matter_ledger(
     snooze: dict[str, Any] | None = None
     effort = 0
 
-    def emit(kind: str, at: str, role: str, minutes: int, note: str) -> None:
+    def emit(
+        kind: str, at: str, role: str, minutes: int, note: str, reason: str | None = None
+    ) -> None:
         entry: dict[str, Any] = {
             "event_id": f"{matter_id}-{len(entries) + 1:02d}",
             "request_id": matter_id,
@@ -67,6 +84,8 @@ def matter_ledger(
             "actor_role": _PARENT_ROLE.get(role, "Legal Counsel"),
             "note": note,
         }
+        if reason is not None:
+            entry["reason_category"] = reason
         if minutes:
             entry["effort_minutes"] = minutes
         entries.append(entry)
@@ -136,5 +155,17 @@ def matter_ledger(
             # Effort recorded since the last mapped event travels with this one.
             emit(kind, event[clock], event["role"], effort, f"Pilot event {name} (synthetic).")
             effort, state = 0, kind
+        if name in CLOSING_REASON_CATEGORY and state not in _NOT_CLOSED_AGAIN:
+            # Closed without delivery: the request closes here, after whatever the closing
+            # was reported as above (legal's response, or the end of a wait).
+            emit(
+                CLOSED_WITHOUT_COMPLETION,
+                event[clock],
+                event["role"],
+                effort,
+                f"Pilot event {name} (synthetic).",
+                CLOSING_REASON_CATEGORY[name],
+            )
+            effort, state = 0, CLOSED_WITHOUT_COMPLETION
     run_out(None)
     return entries

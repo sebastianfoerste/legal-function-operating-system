@@ -6,6 +6,7 @@ import html
 import json
 import math
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -18,8 +19,10 @@ from legal_function_os.policy import Policy
 from legal_function_os.rules import decide
 
 LEDGER_SCHEMA = "legal-function-os.service-event-ledger.v1"
+LEDGER_SCHEMA_V2 = "legal-function-os.service-event-ledger.v2"
 CONFIG_SCHEMA = "legal-function-os.outcome-config.v1"
 OUTPUT_SCHEMA = "legal-function-os.outcome-control-tower.v1"
+OUTPUT_SCHEMA_V2 = "legal-function-os.outcome-control-tower.v2"
 
 EVENT_TYPES = {
     "submitted",
@@ -48,6 +51,33 @@ ALLOWED_TRANSITIONS = {
     "completed": {"reopened"},
     "reopened": {"work_started", "waiting_on_business"},
 }
+
+# Ledger v2 is v1 plus one event: a request closed without being completed (ADR 0015).
+# It carries a reason category and no text. It may follow every state event but
+# `completed`, and nothing follows it. The names above stay the v1 rules.
+CLOSED_WITHOUT_COMPLETION = "closed_without_completion"
+CLOSING_REASON_CATEGORIES = ("declined", "duplicate", "withdrawn")
+EVENT_TYPES_V2 = EVENT_TYPES | {CLOSED_WITHOUT_COMPLETION}
+STATE_EVENTS_V2 = STATE_EVENTS | {CLOSED_WITHOUT_COMPLETION}
+ALLOWED_TRANSITIONS_V2 = {
+    state: allowed if state in {None, "completed"} else allowed | {CLOSED_WITHOUT_COMPLETION}
+    for state, allowed in ALLOWED_TRANSITIONS.items()
+}
+# What a tower output holds for a ledger of each format. The v2 output is the v1 output
+# plus the count of requests closed without completion.
+OUTPUT_SCHEMAS = {LEDGER_SCHEMA: OUTPUT_SCHEMA, LEDGER_SCHEMA_V2: OUTPUT_SCHEMA_V2}
+
+
+def ledger_schema_for(events: Iterable[Mapping[str, Any]]) -> str:
+    """The format a writer gives a ledger of these events.
+
+    v1 whenever no event closes a request without completion, so a ledger that could be
+    written before v2 existed is written exactly as it was. v2 only when one does.
+    """
+
+    if any(event.get("event_type") == CLOSED_WITHOUT_COMPLETION for event in events):
+        return LEDGER_SCHEMA_V2
+    return LEDGER_SCHEMA
 
 
 def _parse_utc(value: str, field: str) -> datetime:
@@ -234,8 +264,13 @@ def _validate_inputs(
 ) -> tuple[datetime, ServiceCalendar, dict[str, list[dict[str, Any]]]]:
     if not isinstance(ledger, dict) or not isinstance(config, dict):
         raise ValueError("event ledger and outcome config must be JSON objects")
-    if ledger.get("schema") != LEDGER_SCHEMA:
-        raise ValueError(f"event ledger schema must be {LEDGER_SCHEMA}")
+    schema = ledger.get("schema")
+    if schema == LEDGER_SCHEMA:
+        event_types, transitions = EVENT_TYPES, ALLOWED_TRANSITIONS
+    elif schema == LEDGER_SCHEMA_V2:
+        event_types, transitions = EVENT_TYPES_V2, ALLOWED_TRANSITIONS_V2
+    else:
+        raise ValueError(f"event ledger schema must be {LEDGER_SCHEMA} or {LEDGER_SCHEMA_V2}")
     if config.get("schema") != CONFIG_SCHEMA:
         raise ValueError(f"outcome config schema must be {CONFIG_SCHEMA}")
     as_of = _parse_utc(str(ledger.get("as_of_utc", "")), "as_of_utc")
@@ -265,8 +300,16 @@ def _validate_inputs(
         seen_ids.add(event_id)
         if request_id not in request_ids:
             raise ValueError(f"event {event_id} references unknown request {request_id}")
-        if event_type not in EVENT_TYPES:
+        if event_type not in event_types:
             raise ValueError(f"event {event_id} has unsupported event_type {event_type}")
+        if (
+            event_type == CLOSED_WITHOUT_COMPLETION
+            and raw.get("reason_category") not in CLOSING_REASON_CATEGORIES
+        ):
+            raise ValueError(
+                f"event {event_id} reason_category must be one of "
+                f"{', '.join(CLOSING_REASON_CATEGORIES)}"
+            )
         occurred_at = _parse_utc(str(raw.get("occurred_at_utc", "")), f"{event_id}.occurred_at_utc")
         if occurred_at > as_of:
             raise ValueError(f"event {event_id} occurs after as_of_utc")
@@ -293,12 +336,18 @@ def _validate_inputs(
         for event in request_events:
             event_type = str(event["event_type"])
             if event_type == "external_counsel_referred":
-                if state in {None, "submitted", "acknowledged", "completed"}:
+                if state in {
+                    None,
+                    "submitted",
+                    "acknowledged",
+                    "completed",
+                    CLOSED_WITHOUT_COMPLETION,
+                }:
                     raise ValueError(
                         f"{request_id} external counsel referral is invalid while state is {state}"
                     )
                 continue
-            allowed = ALLOWED_TRANSITIONS.get(state, set())
+            allowed = transitions.get(state, set())
             if event_type not in allowed:
                 raise ValueError(
                     f"{request_id} invalid transition {state or 'start'} -> {event_type}"
@@ -310,6 +359,9 @@ def _validate_inputs(
             elif event_type == "resumed":
                 if not waiting:
                     raise ValueError(f"{request_id} cannot resume without an active business wait")
+                waiting = False
+            elif event_type == CLOSED_WITHOUT_COMPLETION:
+                # Closing ends a wait on the business that was still running.
                 waiting = False
             state = event_type
         if waiting and state != "waiting_on_business":
@@ -334,6 +386,9 @@ def build_outcome_control_tower(
     """Build a deterministic outcome and value-control snapshot."""
 
     as_of, calendar, grouped = _validate_inputs(requests, ledger, config)
+    ledger_schema = str(ledger["schema"])
+    v2 = ledger_schema == LEDGER_SCHEMA_V2
+    state_types = STATE_EVENTS_V2 if v2 else STATE_EVENTS
     targets = _kpi_targets(config)
     value = dict(config.get("value_assumptions", {}))
     role_rates = {str(role): float(rate) for role, rate in value.get("internal_role_hourly_cost_eur", {}).items()}
@@ -356,6 +411,7 @@ def build_outcome_control_tower(
         lambda: {"requests": 0, "planned_points": 0, "observed_minutes": 0}
     )
     completed_count = 0
+    closed_by_reason = dict.fromkeys(CLOSING_REASON_CATEGORIES, 0)
     response_hits = 0
     resolved_hits = 0
     response_measured = 0
@@ -369,15 +425,22 @@ def build_outcome_control_tower(
         request_id = str(request["id"])
         events = grouped[request_id]
         decision = decide(request, policy)
-        state_events = [event for event in events if event["event_type"] in STATE_EVENTS]
+        state_events = [event for event in events if event["event_type"] in state_types]
         first_by_type: dict[str, dict[str, Any]] = {}
         for event in state_events:
             first_by_type.setdefault(str(event["event_type"]), event)
         submitted = first_by_type["submitted"]["_occurred_at"]
         final_state = str(state_events[-1]["event_type"])
-        completed_events = [event for event in state_events if event["event_type"] == "completed"]
         is_complete = final_state == "completed"
-        endpoint = completed_events[-1]["_occurred_at"] if is_complete else as_of
+        # Closed without completion (ledger v2 only): the request is closed, and it is not
+        # completed work. Its clocks stop at the closing event, as a completed one's do.
+        closing_reason = (
+            str(state_events[-1]["reason_category"])
+            if final_state == CLOSED_WITHOUT_COMPLETION
+            else None
+        )
+        is_closed = is_complete or closing_reason is not None
+        endpoint = state_events[-1]["_occurred_at"] if is_closed else as_of
         gross_minutes = calendar.business_minutes(submitted, endpoint)
 
         wait_minutes = 0
@@ -422,6 +485,10 @@ def build_outcome_control_tower(
             resolution_status = "met" if controlled_minutes <= resolution_target else "breached"
             resolved_hits += resolution_status == "met"
             completed_count += 1
+        elif closing_reason is not None:
+            # No resolution target applies: the row is in neither count of that measure.
+            resolution_status = "not_applicable"
+            closed_by_reason[closing_reason] += 1
 
         effort_minutes = sum(int(event.get("effort_minutes", 0)) for event in events)
         internal_cost = 0.0
@@ -435,25 +502,31 @@ def build_outcome_control_tower(
         spend_avoidance = 0.0
         if decision.external_counsel == "in-house":
             spend_avoidance = max(0.0, effort_minutes / 60 * external_rate - internal_cost)
+        if closing_reason is not None:
+            # Nothing was delivered, so no saving is claimed. The recorded effort is a cost.
+            avoided_minutes, efficiency_value, spend_avoidance = 0, 0.0, 0.0
 
         planned_points = _effort_points(decision, request)
         queue = queue_effort[decision.queue]
         queue["requests"] += 1
-        queue["planned_points"] += planned_points
-        queue["observed_minutes"] += effort_minutes
+        if closing_reason is None:
+            # The plan for a request closed without completion was not carried out, so
+            # its points and its effort are left out of the queue's calibration.
+            queue["planned_points"] += planned_points
+            queue["observed_minutes"] += effort_minutes
 
         reopen_count = sum(event["event_type"] == "reopened" for event in events)
         reopen_total += reopen_count
         last_event = state_events[-1]["_occurred_at"]
         inactive_minutes = (
-            0 if is_complete else calendar.business_minutes(last_event, as_of)
+            0 if is_closed else calendar.business_minutes(last_event, as_of)
         )
-        stalled = final_state != "completed" and inactive_minutes >= stalled_after * 60
+        stalled = not is_closed and inactive_minutes >= stalled_after * 60
         total_internal_cost += internal_cost
         total_efficiency_value += efficiency_value
         total_spend_avoidance += spend_avoidance
 
-        request_rows.append(
+        row: dict[str, Any] = (
             {
                 "request_id": request_id,
                 "title": decision.title,
@@ -497,27 +570,35 @@ def build_outcome_control_tower(
                 ],
             }
         )
+        if v2:
+            row["closed_without_completion_reason"] = closing_reason
+        request_rows.append(row)
 
+    closed_states = {"completed", CLOSED_WITHOUT_COMPLETION}
     queue_rows = []
-    for queue_name, row in sorted(queue_effort.items()):
-        observed = int(row["observed_minutes"])
-        points = int(row["planned_points"])
-        queue_rows.append(
-            {
-                "queue": queue_name,
-                "requests": int(row["requests"]),
-                "planned_effort_points": points,
-                "observed_effort_minutes": observed,
-                "observed_minutes_per_point": round(observed / points, 2) if points else None,
-                "open_requests": sum(
-                    item["queue"] == queue_name and item["state"] != "completed"
-                    for item in request_rows
-                ),
-                "stalled_requests": sum(
-                    item["queue"] == queue_name and item["stalled"] for item in request_rows
-                ),
-            }
-        )
+    for queue_name, effort in sorted(queue_effort.items()):
+        observed = int(effort["observed_minutes"])
+        points = int(effort["planned_points"])
+        queue_row: dict[str, Any] = {
+            "queue": queue_name,
+            "requests": int(effort["requests"]),
+            "planned_effort_points": points,
+            "observed_effort_minutes": observed,
+            "observed_minutes_per_point": round(observed / points, 2) if points else None,
+            "open_requests": sum(
+                item["queue"] == queue_name and item["state"] not in closed_states
+                for item in request_rows
+            ),
+            "stalled_requests": sum(
+                item["queue"] == queue_name and item["stalled"] for item in request_rows
+            ),
+        }
+        if v2:
+            queue_row["closed_without_completion_requests"] = sum(
+                item["queue"] == queue_name and item["state"] == CLOSED_WITHOUT_COMPLETION
+                for item in request_rows
+            )
+        queue_rows.append(queue_row)
 
     stalled_rows = [row for row in request_rows if row["stalled"]]
     stalled_rows.sort(
@@ -575,11 +656,33 @@ def build_outcome_control_tower(
             "Queue calibration; most stalled, then most open requests",
         ),
     ]
+    closed_count = sum(closed_by_reason.values())
+    summary: dict[str, Any] = {
+        "requests": len(request_rows),
+        "completed_requests": completed_count,
+        "open_requests": len(request_rows) - completed_count - closed_count,
+    }
+    if v2:
+        summary["closed_without_completion_requests"] = closed_count
+        summary["closed_without_completion_by_reason"] = closed_by_reason
+    summary.update(
+        {
+            "stalled_requests": len(stalled_rows),
+            "throughput_rate": round(completed_count / len(request_rows), 3),
+            "reopen_count": reopen_total,
+            "response_sla_attainment": response_rate,
+            "resolution_sla_attainment": (
+                round(resolved_hits / resolution_measured, 3) if resolution_measured else None
+            ),
+            "states": dict(sorted(state_counts.items())),
+            "binding_queue": binding_queue,
+        }
+    )
     return {
-        "schema": OUTPUT_SCHEMA,
+        "schema": OUTPUT_SCHEMAS[ledger_schema],
         "generated_at_utc": as_of_text,
         "source": {
-            "ledger_schema": LEDGER_SCHEMA,
+            "ledger_schema": ledger_schema,
             "config_schema": CONFIG_SCHEMA,
             "request_count": len(requests),
             "event_count": len(ledger["events"]),
@@ -589,22 +692,7 @@ def build_outcome_control_tower(
             "working_weekdays": list(calendar.working_weekdays),
             "excluded_dates": sorted(item.isoformat() for item in calendar.excluded_dates),
         },
-        "executive_summary": {
-            "requests": len(request_rows),
-            "completed_requests": completed_count,
-            "open_requests": len(request_rows) - completed_count,
-            "stalled_requests": len(stalled_rows),
-            "throughput_rate": round(completed_count / len(request_rows), 3),
-            "reopen_count": reopen_total,
-            "response_sla_attainment": response_rate,
-            "resolution_sla_attainment": (
-                round(resolved_hits / resolution_measured, 3)
-                if resolution_measured
-                else None
-            ),
-            "states": dict(sorted(state_counts.items())),
-            "binding_queue": binding_queue,
-        },
+        "executive_summary": summary,
         "kpi_targets": targets,
         "kpi_tiles": kpi_tiles,
         "value_proxy": {
@@ -643,9 +731,29 @@ def build_outcome_control_tower(
     }
 
 
+def _closed_without_completion_text(summary: dict[str, Any]) -> str | None:
+    """The count of requests closed without completion and its reasons; None in a v1 output."""
+
+    if "closed_without_completion_requests" not in summary:
+        return None
+    reasons = ", ".join(
+        f"{reason} {count}"
+        for reason, count in summary["closed_without_completion_by_reason"].items()
+    )
+    return f"{summary['closed_without_completion_requests']} ({reasons})"
+
+
+def _state_text(row: dict[str, Any]) -> str:
+    """A request's state, with the reason category where it closed without completion."""
+
+    reason = row.get("closed_without_completion_reason")
+    return f"{row['state']} ({reason})" if reason else str(row["state"])
+
+
 def render_outcome_markdown(tower: dict[str, Any]) -> str:
     summary = tower["executive_summary"]
     value = tower["value_proxy"]
+    closed = _closed_without_completion_text(summary)
     lines = [
         "# Legal Function Outcome Control Tower",
         "",
@@ -666,6 +774,7 @@ def render_outcome_markdown(tower: dict[str, Any]) -> str:
         f"- Requests: {summary['requests']}",
         f"- Completed: {summary['completed_requests']}",
         f"- Open: {summary['open_requests']}",
+        *([] if closed is None else [f"- Closed without completion: {closed}"]),
         f"- Stalled: {summary['stalled_requests']}",
         f"- Response SLA attainment: {_percent(summary['response_sla_attainment'])}",
         f"- Resolution SLA attainment: {_percent(summary['resolution_sla_attainment'])}",
@@ -676,10 +785,19 @@ def render_outcome_markdown(tower: dict[str, Any]) -> str:
         "| Queue | Requests | Open | Stalled | Planned points | Observed minutes | Minutes per point |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
+    if closed is not None:
+        lines[-2:] = [
+            "| Queue | Requests | Open | Closed without completion | Stalled "
+            "| Planned points | Observed minutes | Minutes per point |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
     for row in tower["queue_calibration"]:
         per_point = "n/a" if row["observed_minutes_per_point"] is None else f"{row['observed_minutes_per_point']:.2f}"
+        closed_cell = (
+            "" if closed is None else f"| {row['closed_without_completion_requests']} "
+        )
         lines.append(
-            f"| {row['queue']} | {row['requests']} | {row['open_requests']} "
+            f"| {row['queue']} | {row['requests']} | {row['open_requests']} {closed_cell}"
             f"| {row['stalled_requests']} | {row['planned_effort_points']} "
             f"| {row['observed_effort_minutes']} | {per_point} |"
         )
@@ -723,7 +841,7 @@ def render_outcome_markdown(tower: dict[str, Any]) -> str:
     )
     for row in tower["requests"]:
         lines.append(
-            f"| {row['request_id']} | {row['queue']} | {row['state']} "
+            f"| {row['request_id']} | {row['queue']} | {_state_text(row)} "
             f"| {row['gross_cycle_business_hours']:.2f} | {row['business_wait_hours']:.2f} "
             f"| {row['legal_controlled_hours']:.2f} | {row['response_sla']} "
             f"| {row['resolution_sla']} |"
@@ -747,11 +865,25 @@ def _tile_html(tile: dict[str, Any]) -> str:
 
 
 def render_outcome_html(tower: dict[str, Any]) -> str:
+    closed = _closed_without_completion_text(tower["executive_summary"])
+    # A v2 output has one more column in the queue table and one more section.
+    closed_heading = "" if closed is None else "<th>Closed without completion</th>"
+    closed_section = (
+        ""
+        if closed is None
+        else (
+            "<section><h2>Closed without completion</h2>"
+            f"<p>Requests closed without being completed: <strong>{html.escape(closed)}</strong>. "
+            "They are counted on their own: not as completed, open or stalled, and no "
+            "resolution target applies to them.</p></section>\n"
+        )
+    )
     queue_rows = "".join(
         "<tr>"
         f"<td>{html.escape(str(row['queue']))}</td>"
         f"<td>{row['requests']}</td><td>{row['open_requests']}</td>"
-        f"<td>{row['stalled_requests']}</td><td>{row['planned_effort_points']}</td>"
+        + ("" if closed is None else f"<td>{row['closed_without_completion_requests']}</td>")
+        + f"<td>{row['stalled_requests']}</td><td>{row['planned_effort_points']}</td>"
         f"<td>{row['observed_effort_minutes']}</td>"
         f"<td>{row['observed_minutes_per_point'] if row['observed_minutes_per_point'] is not None else 'n/a'}</td>"
         "</tr>"
@@ -770,7 +902,7 @@ def render_outcome_html(tower: dict[str, Any]) -> str:
         "<tr>"
         f"<td>{html.escape(str(row['request_id']))}</td>"
         f"<td>{html.escape(str(row['queue']))}</td>"
-        f"<td>{html.escape(str(row['state']))}</td>"
+        f"<td>{html.escape(_state_text(row))}</td>"
         f"<td>{row['gross_cycle_business_hours']:.2f}</td>"
         f"<td>{row['business_wait_hours']:.2f}</td>"
         f"<td>{row['legal_controlled_hours']:.2f}</td>"
@@ -829,7 +961,7 @@ pre {{ font-family:var(--font-mono); white-space:pre-wrap; overflow-wrap:anywher
 {"".join(_tile_html(tile) for tile in tower["kpi_tiles"])}
 </div>
 <section><h2>Stalled action queue</h2><ul>{actions}</ul></section>
-<section><h2 id="calibration-h">Queue calibration</h2><div class="table-scroll" role="region" aria-labelledby="calibration-h" tabindex="0"><table><thead><tr><th>Queue</th><th>Requests</th><th>Open</th><th>Stalled</th><th>Planned points</th><th>Observed minutes</th><th>Minutes / point</th></tr></thead><tbody>{queue_rows}</tbody></table></div></section>
+{closed_section}<section><h2 id="calibration-h">Queue calibration</h2><div class="table-scroll" role="region" aria-labelledby="calibration-h" tabindex="0"><table><thead><tr><th>Queue</th><th>Requests</th><th>Open</th>{closed_heading}<th>Stalled</th><th>Planned points</th><th>Observed minutes</th><th>Minutes / point</th></tr></thead><tbody>{queue_rows}</tbody></table></div></section>
 <section><h2>Value proxies</h2><p>{html.escape(str(value['assumption_notice']))}</p>
 <p><strong>EUR {value['estimated_labour_efficiency_value_eur']:.2f}</strong> estimated labour-efficiency value · <strong>EUR {value['estimated_external_spend_avoidance_eur']:.2f}</strong> estimated external-spend avoidance</p></section>
 <section><h2 id="outcomes-h">Request outcomes</h2><div class="table-scroll" role="region" aria-labelledby="outcomes-h" tabindex="0"><table><thead><tr><th>Request</th><th>Queue</th><th>State</th><th>Gross h</th><th>Business wait h</th><th>Controlled h</th><th>Response SLA</th><th>Resolution SLA</th></tr></thead><tbody>{request_rows}</tbody></table></div></section>

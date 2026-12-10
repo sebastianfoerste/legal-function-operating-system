@@ -30,6 +30,8 @@ The command refuses to run into an existing store. It seeds the synthetic partic
 
 Exit status 0 means every check passed. Do not start a session after a failed rehearsal. A dated run is committed under `examples/pilot/rehearsal-2026-10-06/`.
 
+Since 2026-12-10 a submitted matter that was withdrawn, declined or marked a duplicate is closed in `parent-outcome-view.json`. Its row reads `closed_without_completion` with the reason category `withdrawn`, `declined` or `duplicate`, is counted on its own under `closed_without_completion_requests`, and is not counted as completed or as stalled; its resolution target reads `not_applicable`. The file then names the second formats, `legal-function-os.service-event-ledger.v2` and `legal-function-os.outcome-control-tower.v2`. A store in which no matter was closed so gives the file it gave before, in the first formats. Until that day such a row stayed open and was counted as stalled once it had been inactive for 16 business hours. A matter closed by a command without a scripted time keeps its row open there, because the rehearsal's ledger holds scripted events only. The decision is the owner's, of 2026-12-01 (`docs/adr/0015-ledger-closed-without-completion.md` in the parent repository).
+
 The last process also looks at every matter of the store for a comment that the matter's records name and the store does not hold. It lists the check "<matter>: every comment its records name is in the store" only where it fails, with the ids, so the report of a store that lost no comment has the checks it always had. For a coverage gap it asks every version of the matter, where the export gate asks the current one. Section 9 says what a lost comment means.
 
 ## 3. Run a session

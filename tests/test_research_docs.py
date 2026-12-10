@@ -9,6 +9,7 @@ landscape states from it, so a matrix change that the prose does not follow fail
 
 import ast
 import csv
+import json
 import os
 import re
 import shutil
@@ -18,7 +19,11 @@ import tempfile
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from unittest import mock
+
+from legal_function_os import outcome_control_tower as tower
+from legal_function_os.bundled import bundled_path
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ROOT / "docs" / "research"
@@ -2244,12 +2249,13 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
 
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
-        # decision and its confirmation, as the first dated note. The note of 2026-12-07
-        # and the three of 2026-12-08 follow it and stand before the alternatives.
+        # decision and its confirmation, as the first dated note. The note of 2026-12-07,
+        # the three of 2026-12-08 and the one of 2026-12-10 follow it and stand before the
+        # alternatives.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08", "2026-12-08"],
+            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08", "2026-12-08", "2026-12-10"],
         )
         before, after = text.split("\nNote (2026-11-30):", 1)
         self.assertIn("\nConfirmed: 2026-11-20,", before)
@@ -2341,12 +2347,13 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertEqual(service.count("_require_visible_text("), 6)
 
     def test_the_triage_record_says_that_a_reason_nobody_can_read_does_not_count(self) -> None:
-        # The third note of 2026-12-08 is the last dated note of the record and is held in
-        # full. It names the decision with its day and the owner's decision it was taken
-        # under.
+        # The third note of 2026-12-08 is held in full. It was the last dated note of the
+        # record until the note of 2026-12-10 was added below it. It names the decision with
+        # its day and the owner's decision it was taken under.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
-        note, rest = text.split("\nNote (2026-12-08):")[3].split("\n## ", 1)
-        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        note, rest = text.split("\nNote (2026-12-08):")[3].split("\nNote (2026-12-10):", 1)
+        self.assertNotIn("\n## ", note)
+        self.assertTrue(rest.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
         self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(UNREADABLE_NOTE))
         # What the second note said is quoted in the third once, as what stood there, and
         # no other part of the record says it any more.
@@ -2805,7 +2812,7 @@ class ApprovalRecordTest(unittest.TestCase):
                 title = (adr / name).read_text(encoding="utf-8").splitlines()[0]
                 self.assertTrue(title.startswith(f"# {number}. "), title)
         self.assertEqual(
-            rows[-2:],
+            rows[-3:],
             [
                 (
                     "0013",
@@ -2818,6 +2825,12 @@ class ApprovalRecordTest(unittest.TestCase):
                     "0014",
                     REOPEN_RECORD,
                     "A reviewer reopens the review of an approved matter directly",
+                    "Accepted",
+                ),
+                (
+                    "0015",
+                    LEDGER_RECORD,
+                    "A second ledger format closes a request without completion",
                     "Accepted",
                 ),
             ],
@@ -3842,8 +3855,9 @@ class ReopenReviewRecordTest(unittest.TestCase):
         unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
         added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
         entries = added.strip().splitlines()
-        # New entries go on top of their subsection.
-        self.assertEqual(entries[0], REOPEN_ENTRY)
+        # New entries go on top of their subsection. It was the first entry until the entry
+        # on the second ledger format was added on 2026-12-10, and it is found by its text.
+        self.assertEqual(entries.count(REOPEN_ENTRY), 1)
         # Two entries said what the command made untrue. Each now names this entry.
         name = 'the entry "Pilot: a reviewer reopens the review of an approved matter directly"'
         [ended] = [
@@ -3873,6 +3887,759 @@ class ReopenReviewRecordTest(unittest.TestCase):
             1,
         )
         self.assertNotIn("the one transition left to anyone but the requester", told)
+
+
+
+LEDGER_RECORD = "0015-ledger-closed-without-completion.md"
+LEDGER_HEADER = (
+    "Status: Accepted Date: 2026-12-10 Records the owner's decision of 2026-12-01: parent "
+    "tower rows for matters closed without delivery close.",
+    "They are not counted as completed work, not measured against the resolution target and "
+    "not counted as stalled, and they are counted on their own.",
+    "Built on 2026-12-10.",
+    'Closes the item that [ADR 0010](0010-triage-verbs.md) recorded under "Known and out of '
+    'scope".',
+)
+LEDGER_CONTEXT = (
+    "The outcome control tower reads a service-event ledger in the format "
+    "`legal-function-os.service-event-ledger.v1`.",
+    "The format is defined in one place, `src/legal_function_os/outcome_control_tower.py`: the "
+    "name, eleven event types, the transitions between them and the checks of "
+    "`_validate_inputs`.",
+    "No schema file under `contracts/` describes it, `contracts/README.md` names it in one "
+    "sentence, and `docs/INPUT_FORMAT.md` describes the request inputs only.",
+    "Its documented example is the bundled `src/legal_function_os/data/service_events.json`.",
+    "The ledger has one reader, `build_outcome_control_tower`.",
+    "The command `legal-function-os control-tower --events`, the flag `--events-input`, `make "
+    "demo` and `make check-generated` reach it, and so do the pilot's parent outcome view "
+    "(`metrics.build_parent_outcome_view`) and the review room's timing "
+    "(`timing.matter_timing`).",
+    "The board pack and the capacity simulation do not read a ledger, no MCP tool takes one, "
+    "and the Pages site copies the tower's HTML for the bundled v1 example.",
+    "The records name no reader outside this repository.",
+    "The ledger has three writers.",
+    "The bundled example is written by hand.",
+    "The pilot writes one ledger of all scripted matters for the rehearsal "
+    "(`metrics.to_parent_ledger`) and one ledger of a single matter for the room's timing, "
+    "both through `ledger.matter_ledger`.",
+    "In v1 a request ends with `completed` or it stays open.",
+    "`completed` follows `work_started`, `resumed` or `approved`, counts the request as "
+    "completed work and measures it against the resolution target.",
+    "A row that never completes is measured up to the time the ledger is read: its gross time, "
+    "a running wait and its inactive time grow, its resolution target reads `open`, and once "
+    "it has been inactive for the configured time (16 business hours in the bundled outcome "
+    "config) it is counted as stalled and listed in the action queue.",
+    "The pilot closes a matter without delivery in three ways: a withdrawal, a decline and a "
+    "duplicate.",
+    "Its ledger had nothing to say so.",
+    "A store with one delivered matter and one matter of each of the three showed three open "
+    "rows in the parent outcome view, and all three were counted as stalled and listed in the "
+    "action queue once the ledger was read 16 business hours after the last of them had "
+    "closed.",
+)
+LEDGER_DECISION = (
+    "**A second format.** `legal-function-os.service-event-ledger.v2` is v1 plus one event "
+    "type, `closed_without_completion`.",
+    "Nothing else is added and nothing of v1 is changed.",
+    "**Where the event may stand.** It may follow `submitted`, `acknowledged`, `assigned`, "
+    "`work_started`, `waiting_on_business`, `resumed`, `approval_requested`, `approved` and "
+    "`reopened`.",
+    "It may not start a request and may not follow `completed`: a completed request is "
+    "completed work.",
+    "Nothing follows it: no state event and no `external_counsel_referred`.",
+    "It ends a wait on the business that was still running.",
+    "**A reason category and no text.** The event carries `reason_category`, one of "
+    "`withdrawn`, `declined` and `duplicate`, the three ways the pilot can close a matter "
+    "without delivery.",
+    "An event without one of the three is refused.",
+    "The format has no field for the reason a person typed.",
+    "**A v1 ledger is read as before.** It stays valid, the event is not an event type of v1, "
+    "and the tower's output for it does not change by a byte.",
+    "**A v2 ledger without the event** is checked by the same rules as the same ledger in v1, "
+    "and every number the v1 output holds is the same.",
+    "Its output is the second output format of Decision 8, with each new count at 0.",
+    "**One reader, both formats.** `build_outcome_control_tower` reads both, so the command, "
+    "the flag, the pilot's parent outcome view and the room's timing take both.",
+    "An unknown format is refused as before, with a `ValueError`.",
+    "Its message now names both formats.",
+    "**A writer writes v1 whenever it can.** `ledger_schema_for` in the tower's module answers "
+    "the format for a list of events: v1 whenever none of them is `closed_without_completion`, "
+    "and v2 only when one is.",
+    "A ledger that could be written before this record is therefore written byte for byte as "
+    "it was.",
+    "**The tower's output follows the ledger's format.** For a v1 ledger it is "
+    "`legal-function-os.outcome-control-tower.v1`, unchanged.",
+    "For a v2 ledger it is `legal-function-os.outcome-control-tower.v2`: the v1 output plus "
+    "the count of requests closed without completion, in total and by reason category, a count "
+    "per queue and the reason category of each request row.",
+    "No field, state or value is added to the v1 output.",
+    "**The pilot's bridge writes the event.** `ledger.matter_ledger` ends the ledger of a "
+    "matter that was withdrawn, declined or marked a duplicate with "
+    "`closed_without_completion`, at the time of the closing event of the matter and after "
+    "whatever that event was reported as before.",
+    "The reason category is `withdrawn` for `matter_withdrawn`, `declined` for "
+    "`matter_declined` and `duplicate` for `matter_marked_duplicate`.",
+    "The note of the entry is the fixed sentence that names the pilot event, as on every entry "
+    "written from an event, and the reason a person typed stays in the pilot's own records.",
+    "**The parent outcome view shows the row closed.** `metrics.to_parent_ledger` writes the "
+    "event at the scripted time of the closing event and writes the ledger in v2 only when a "
+    "matter of the store was closed so.",
+    "A store without such a matter is written in v1 exactly as before.",
+)
+LEDGER_FORMAT_PROSE = (
+    "A ledger is one JSON object.",
+    "An event is one JSON object.",
+    "Any other key, such as `note`, is copied to the timeline of the request and is not read.",
+    "Every request needs at least one event.",
+    "The events of a request are read in the order of their time and, at the same time, of "
+    "their `event_id`.",
+    "`external_counsel_referred` is the twelfth event type.",
+    "It changes no state and may stand anywhere but at the start of a request and after "
+    "`submitted`, `acknowledged`, `completed` or `closed_without_completion`.",
+    "Without the last row of this table, the entry `closed_without_completion` in its other "
+    "rows and the key `reason_category`, the tables are v1.",
+    "A request closed without completion, in a v2 ledger: The bundled example is "
+    "`src/legal_function_os/data/service_events_v2.json`: the v1 example with one request "
+    "withdrawn while it waited on the business, one declined after legal's first response and "
+    "one closed as a duplicate before any response.",
+    "`make demo` writes the tower's output for it to `examples/service-event-ledger-v2/`, and "
+    "`make check-generated` compares it.",
+)
+LEDGER_NUMBERS = (
+    "A row closed without completion is a row whose last state event is "
+    "`closed_without_completion`.",
+    "The rule behind each number: the row is closed, what was recorded for it counts as for "
+    "any row, and no measure of delivered work counts it.",
+    "In its row of `requests`: `state` is `closed_without_completion`, and "
+    "`closed_without_completion_reason` is its reason category.",
+    "That key is in every row of a v2 output and is `null` for a row that was not closed so.",
+    "`request_id`, `title`, `request_type`, `queue`, `priority`, `risk`, `submitted_at_utc` "
+    "and the two targets, `response_target_business_hours` and "
+    "`resolution_target_business_hours`, are read from the request and its submission as for "
+    "any row.",
+    "The resolution target is shown and nothing is measured against it.",
+    "`last_event_at_utc` is the time of the closing event.",
+    "`gross_cycle_business_hours` runs from the submission to the closing event, as it runs to "
+    "`completed` for a completed row.",
+    "An open row runs to the time the ledger is read.",
+    "`business_wait_hours` counts a wait that was still running up to the closing event, and "
+    "`legal_controlled_hours` is the gross time less the waits.",
+    "`approval_dwell_hours` counts an approval that was requested and not given up to the "
+    "closing event.",
+    "`inactive_business_hours` is 0 and `stalled` is false, so the row is not in "
+    "`action_queue`.",
+    "`first_response_business_hours` and `response_sla` are measured as for any row: from "
+    "`submitted` to the first `acknowledged`.",
+    "A row closed before any response has none: its response target reads `unmeasured`, and it "
+    "is in neither count of the response attainment.",
+    "`resolution_sla` is `not_applicable`, and the row is in neither count of the resolution "
+    "attainment.",
+    "`reopen_count`, `planned_effort_points` and `observed_effort_minutes` are counted as for "
+    "any row.",
+    "Effort recorded on the closing event is effort of the row.",
+    "In `value_proxy` the internal cost is the cost of the recorded effort, as for any row.",
+    "The estimated minutes avoided, the labour-efficiency value and the external-spend "
+    "avoidance are 0: nothing was delivered, so no saving is claimed.",
+    "The baseline is read as for any row.",
+    "`timeline` holds the closing event as it was given, with its reason category.",
+    "In `executive_summary`: `requests` counts the row.",
+    "`completed_requests` and `open_requests` do not, and `stalled_requests` does not.",
+    "`closed_without_completion_requests` counts it, and `closed_without_completion_by_reason` "
+    "counts it under its reason category.",
+    "All three categories are listed, with 0 where no row closed so.",
+    "`throughput_rate` is the completed rows over all rows, as in v1.",
+    "The row is in the denominator and not in the numerator: it was a request, and it was not "
+    "completed.",
+    "`response_sla_attainment` counts it where it got a first response.",
+    "`resolution_sla_attainment` does not count it.",
+    "`reopen_count` counts its reopenings.",
+    "`states` counts it under `closed_without_completion`.",
+    "`binding_queue` is read from the queue rows, in which the row is neither stalled nor "
+    "open.",
+    "In the rest of the output: The four tiles of `kpi_tiles` are the ones of v1.",
+    '"Completed requests" shows the completed rows over all rows, and "Stalled requests" does '
+    "not count the row.",
+    "The totals of `value_proxy` hold its internal cost and nothing else of it.",
+    "In `queue_calibration`, `requests` counts the row and "
+    "`closed_without_completion_requests` counts it on its own.",
+    "`open_requests` and `stalled_requests` do not.",
+    "Its planned points and its recorded effort are left out of `planned_effort_points`, "
+    "`observed_effort_minutes` and `observed_minutes_per_point`: the plan for it will not be "
+    "carried out, and a calibration over it would set a full plan against part of the work for "
+    "good.",
+    "`bottlenecks` sorts the same rows.",
+    "`schema` and `source.ledger_schema` name the v2 formats.",
+    "`source.request_count` and `source.event_count` count the row and its closing event.",
+    "`generated_at_utc`, `source.config_schema`, `calendar`, `kpi_targets`, `review_gate` and "
+    "`external_action_allowed` are what they are for a v1 ledger.",
+    'The Markdown and the HTML show the count with its reasons, a column "Closed without '
+    'completion" in the queue table, and the state of the row with its reason category.',
+    "For a v2 ledger without the event the new counts are 0 and the reason of every row is "
+    "`null`.",
+)
+LEDGER_CONSEQUENCES = (
+    "In the pilot's parent outcome view a withdrawn, declined or duplicate matter is closed.",
+    "The store of the Context shows one completed request, three closed without completion, "
+    "one of each reason, none open and none stalled.",
+    "The closing entry follows what the closing event was reported as before.",
+    "A decline or a duplicate on an unacknowledged request is `acknowledged` and then closed, "
+    "both at the time of the closing.",
+    "A closing that ends a snooze is `resumed` and then closed.",
+    "A withdrawal while a question to the requester is open closes the request from "
+    "`waiting_on_business`.",
+    "A request withdrawn before legal responded closes from `submitted`, and its response "
+    "target stays `unmeasured`.",
+    "Without its closing entries, the ledger of a store is the ledger it was before, entry for "
+    "entry.",
+    "Two things move with the closing entry.",
+    "Effort recorded since the last reported event travels with it, so the row holds effort "
+    "that had no entry to travel with.",
+    "And the rehearsal reads its ledger one hour after the latest entry, which is now the "
+    "closing entry where it is the latest.",
+    "The room's timing of a matter is unchanged.",
+    "It measured a closed matter to its closing event and called its resolution target not "
+    "applicable before, and it reads the same from the tower now.",
+    "Its one-matter ledger is written in v2 where the matter was closed without delivery.",
+    "The pilot asks the tower's module for the format of each ledger it writes "
+    "(`ledger_schema_for`), so it needs the tower's module of this record or later.",
+    "In this repository both come from one checkout.",
+    "No scenario script closes a matter without delivery.",
+    "The three scripts and the dated rehearsal of 2026-10-06 are unchanged.",
+    "A fresh rehearsal writes a v1 ledger and the parent outcome view it wrote before this "
+    "record, byte for byte.",
+    "It passes the checks of the dated rehearsal with the same steps, and `make demo` writes "
+    "the same v1 examples.",
+    "New files: the bundled v2 example and the tower's output for it, in Markdown, JSON and "
+    "HTML.",
+    "No file under `contracts/` but its README changes.",
+    "Corrected in place, because this record made them untrue.",
+    'ADR 0010 said under "Known and out of scope" that such rows "stay open" and that "only '
+    "the rehearsal's parent outcome view shows them open\".",
+    "Its note of 2026-12-10 quotes what stood there.",
+    "The adaptation plan said the same under F10 and under the owner choice of 2026-11-20 on "
+    "withdrawn matters.",
+    "Choices the owner can revisit without a new record: whether a row closed without "
+    "completion stays in the denominator of the throughput rate (chosen: yes), whether its "
+    "planned points and effort are left out of the queue calibration (chosen: yes), and "
+    "whether it claims a labour-efficiency value or an external-spend avoidance (chosen: no).",
+    "Tests: `tests/test_service_event_ledger_v2.py` holds the format rules, the numbers, the "
+    "outputs and the examples.",
+    "`supervised-agent/tests/test_pilot_closed_without_completion.py` holds the bridge, the "
+    "parent outcome view and the room's timing for a withdrawal, a decline and a duplicate in "
+    "each state a matter can be closed in, and a store without one.",
+    "`tests/test_research_docs.py` holds this record, its row in the index and the note in ADR "
+    "0010.",
+)
+LEDGER_STAYS_OUT = (
+    "**v1 is not changed.** A v1 ledger cannot close a request without completion.",
+    "A row of a v1 ledger that never completes stays open and is counted as stalled, as "
+    "before.",
+    "**No reopening.** Nothing follows `closed_without_completion`.",
+    "The pilot's three ways to close a matter without delivery lead to states that accept no "
+    "command.",
+    "**No reason text and no further category.** The three categories are what the pilot can "
+    "close for.",
+    "Another category is another format version.",
+    "**No target for the new count.** `legal-function-os.outcome-config.v1` is unchanged, and "
+    "the count has no KPI tile.",
+    "**No schema file.** v1 has none, and the tower's module stays the definition of both "
+    "formats.",
+    "**A closing without a scripted time.** The rehearsal's ledger holds scripted events only.",
+    "A matter of a scripted store that was closed by a command without a scripted time keeps "
+    "its row open in the parent outcome view, as before.",
+    "The room measures such a matter on the recorded clock, where its closing event has a "
+    "time.",
+    "**The Pages site** shows the v1 example as before.",
+    "The v2 example is not published there.",
+)
+LEDGER_ALTERNATIVES = (
+    "**Add the event to v1.** A v1 reader that met it would refuse the ledger, and the rule "
+    "for v1 formats is that no event type is added to them.",
+    "**Report the closing as `completed`.** The request would count as completed work and be "
+    "measured against the resolution target, and `completed` cannot follow `submitted`, "
+    "`acknowledged` or `assigned`.",
+    "**Leave such requests out of the ledger.** A request legal received and answered would "
+    "vanish from the response measure and from every count.",
+    "**Carry the typed reason in the event.** The ledger would hold free text of a matter, and "
+    "the tower copies every key of an event to its output.",
+    "**Keep one output format and add the counts to it.** The v1 output would gain fields, a "
+    "state and a value of `resolution_sla`, which the rule for v1 formats excludes.",
+    "**Write the v1 output for a v2 ledger without the event.** That output would name a "
+    "ledger format in `source.ledger_schema` that no v1 output has named, a new value in a v1 "
+    "format, and the format of the output would depend on the rows and not on the format that "
+    "was read.",
+    "**Write v2 always.** Every ledger the pilot writes today would change, and a reader that "
+    "knows v1 only would refuse it.",
+)
+CLOSED_ROWS_NOTE = (
+    "Note (2026-12-10): parent tower rows for matters closed without delivery close.",
+    "The owner decided it on 2026-12-01: such a row closes, it is not counted as completed "
+    "work, not measured against the resolution target and not counted as stalled, and it is "
+    "counted on its own.",
+    "[ADR 0015](0015-ledger-closed-without-completion.md) records how.",
+    "**A second ledger format.** `legal-function-os.service-event-ledger.v2` is v1 plus one "
+    "event, `closed_without_completion`, with a reason category: `withdrawn`, `declined` or "
+    "`duplicate`. v1 is unchanged and still has no such event.",
+    "**What the bridge writes.** The ledger of a matter that was withdrawn, declined or marked "
+    "a duplicate ends with that event, at the time of the closing event.",
+    "It follows what Decision 10 reports: a decline or a duplicate on an unacknowledged "
+    "request is `acknowledged` and then closed, and a closing that ends a snooze is `resumed` "
+    "and then closed.",
+    "**What the parent outcome view shows.** The row is closed.",
+    "It is not counted as completed, open or stalled, its resolution target reads "
+    "`not_applicable`, and it is counted under its reason category.",
+    "Its response target is measured as before.",
+    "**The room is unchanged.** It marked the resolution target of such a matter not "
+    "applicable and measured it to its closing event, and it does so now.",
+    '**Corrected in place.** The first item under "Known and out of scope" said that such rows '
+    '"stay open, and the tower counts such a row as stalled once it has been inactive for the '
+    'configured time".',
+    'It said: "Closing these rows needs a new event type in that contract, which is its own '
+    "decision.",
+    "Until then the review room marks their resolution target not applicable and measures them "
+    "to their closing event, and only the rehearsal's parent outcome view shows them open.\" "
+    "The item now says what held until 2026-12-10 and what holds since.",
+    "The adaptation plan said the same in two places and is corrected in the same way.",
+    "**What remains.** A matter of a scripted store that was closed by a command without a "
+    "scripted time keeps its row open in the parent outcome view, because the rehearsal's "
+    "ledger holds scripted events only.",
+    "**Unchanged.** The states, the transitions, the three scenario scripts, the dated "
+    "rehearsal of 2026-10-06, the shared contract and every schema file.",
+    "**Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds a "
+    "withdrawal, a decline and a duplicate in each state a matter can be closed in, the store "
+    "this limit was shown on, and a store without such a matter.",
+)
+CLOSED_ROWS_ITEM = (
+    "Closed on 2026-12-10 (corrected in place; the note of 2026-12-10 says what stood here).",
+    "Parent tower rows for matters closed without delivery (withdrawn, declined or duplicate) "
+    "stayed open until that day, and the tower counted such a row as stalled once it had been "
+    "inactive for the configured time (16 business hours in the bundled outcome config).",
+    "The parent ledger, `legal-function-os.service-event-ledger.v1`, has no event for closing "
+    "without completion.",
+    "Its only closing event, `completed`, counts the request as completed work and measures it "
+    "against the resolution target, and it cannot follow `submitted`, `acknowledged` or "
+    "`assigned`.",
+    "Since 2026-12-10 a second format of the ledger has an event for it, and such a row closes "
+    "([ADR 0015](0015-ledger-closed-without-completion.md)).",
+    "The review room marks the resolution target of such a matter not applicable and measures "
+    "it to its closing event, as before.",
+    "No scenario script closes a matter without delivery.",
+)
+LEDGER_ENTRY = (
+    "- Outcome control tower and pilot: a second service-event ledger format closes a request "
+    "without completion ([ADR 0015](docs/adr/0015-ledger-closed-without-completion.md)). The "
+    "owner decided it on 2026-12-01 and it was built on 2026-12-10. The first format, "
+    "`legal-function-os.service-event-ledger.v1`, has no event for a request that is "
+    "withdrawn, declined or closed as a duplicate. Its row stayed open in the outcome control "
+    "tower and was counted as stalled once it had been inactive for the configured time, and "
+    "the pilot's parent outcome view showed every matter closed without delivery so ([ADR "
+    "0010](docs/adr/0010-triage-verbs.md) recorded it as known and out of scope). "
+    "`legal-function-os.service-event-ledger.v2` is v1 plus one event, "
+    "`closed_without_completion`, with a `reason_category` of `withdrawn`, `declined` or "
+    "`duplicate` and no text of the reason. The event may follow every state event but "
+    "`completed`, and nothing follows it. The tower reads both formats and refuses any other. "
+    "A v1 ledger is read as before and the output for it does not change by a byte, and a v2 "
+    "ledger without the event gives the numbers of the same ledger in v1. For a v2 ledger the "
+    "output is `legal-function-os.outcome-control-tower.v2`: the v1 output plus "
+    "`closed_without_completion_requests` and `closed_without_completion_by_reason` in the "
+    "summary, a count per queue and the reason category of each row. A row closed without "
+    "completion is closed at its closing event. It is not counted as completed, open or "
+    "stalled, its resolution target reads `not_applicable`, it claims no labour-efficiency "
+    "value and no external-spend avoidance, and its planned points and effort are left out of "
+    "the queue calibration. Its response target is measured where it got a first response, its "
+    "effort counts as a cost, and it stays in the denominator of the throughput rate. A writer "
+    "writes v1 whenever no event closes a request so (`ledger_schema_for`), so a ledger that "
+    "could be written before is written as it was. The pilot's bridge writes the event for a "
+    "submitted matter that was withdrawn, declined or marked a duplicate, at the scripted time "
+    "of its closing event, and the parent outcome view shows the row closed. A store without "
+    "such a matter is written in v1 exactly as before, and the dated rehearsal of 2026-10-06 "
+    "is unchanged. A matter closed by a command without a scripted time keeps its row open in "
+    "that view. New files: the bundled example "
+    "`src/legal_function_os/data/service_events_v2.json` and the tower's output for it under "
+    "`examples/service-event-ledger-v2/`, written by `make demo` and compared by `make "
+    "check-generated`. No schema file changes. A note of 2026-12-10 in ADR 0010 corrects its "
+    'known-limit item in place, and the adaptation plan and the entry "Pilot: a scripted draft '
+    'that never reached legal no longer stops the parent outcome view for every other matter" '
+    "are corrected in the same way. Tests: `tests/test_service_event_ledger_v2.py` and "
+    "`supervised-agent/tests/test_pilot_closed_without_completion.py`; the records are held in "
+    "`tests/test_research_docs.py`."
+)
+# What ADR 0010 and the adaptation plan said until 2026-12-10. The note of that day in ADR
+# 0010 quotes the two passages of its item once each, as what stood there.
+THE_OPEN_ROWS_AS_THEY_WERE = (
+    '"stay open, and the tower counts such a row as stalled once it has been inactive for the '
+    'configured time"',
+    '"Closing these rows needs a new event type in that contract, which is its own decision. '
+    "Until then the review room marks their resolution target not applicable and measures them "
+    "to their closing event, and only the rehearsal's parent outcome view shows them open.\"",
+)
+PLAN_KNOWN_LIMIT_CLOSED = (
+    "**Known limit, closed on 2026-12-10.** Parent tower rows for matters closed without "
+    "delivery stayed open and could be counted as stalled, because the parent ledger had no "
+    "event for closing without completion ([ADR 0010](../adr/0010-triage-verbs.md), "
+    "Consequences). A second ledger format has that event since 2026-12-10, and such a row "
+    "closes ([ADR 0015](../adr/0015-ledger-closed-without-completion.md))."
+)
+PLAN_CHOICE_LIMIT_CLOSED = (
+    "One limit stayed and was recorded in [ADR 0010](../adr/0010-triage-verbs.md), amended: "
+    "parent tower rows for matters closed without delivery stayed open, because the parent "
+    "ledger had no event for closing without completion, and a new event type there was its "
+    "own decision. The owner took that decision on 2026-12-01, and since 2026-12-10 such a row "
+    "closes ([ADR 0015](../adr/0015-ledger-closed-without-completion.md))."
+)
+LEDGER_ENTRY_NAME = (
+    "Outcome control tower and pilot: a second service-event ledger format closes a request "
+    "without completion"
+)
+DRAFTS_ENTRY_NAME = (
+    "Pilot: a scripted draft that never reached legal no longer stops the parent outcome view "
+    "for every other matter"
+)
+DRAFTS_ENTRY_CORRECTED = (
+    "Two things stay as they were. A store in which no matter was submitted has no parent "
+    "outcome view, because the tower needs at least one event. `verify` over a store in which "
+    "a script stopped before its submission gets one step further: it writes "
+    "`parent-outcome-view.json` and still stops at the shared-contract export, which reads each "
+    "script's matter as a matter owner and is refused a draft that only its requester can see. "
+    "A third stayed as it was with this fix and changed on 2026-12-10: parent tower rows for "
+    "matters that were submitted and then closed without delivery stayed open, the limit [ADR "
+    "0010](docs/adr/0010-triage-verbs.md) recorded, and they close since the entry "
+    f'"{LEDGER_ENTRY_NAME}". '
+)
+CONTRACTS_README_LEDGER = (
+    "It takes queue, service levels and the approval tier from `legal_function_os.rules.decide`, "
+    "exports its events in `legal-function-os.service-event-ledger.v1` for the outcome control "
+    "tower, and exports each matter in this shared contract.",
+    "A submitted matter that was withdrawn, declined or marked a duplicate closes in that "
+    "ledger with the event `closed_without_completion` and a reason category, at the scripted "
+    "time of its closing.",
+    "v1 has no such event, so a ledger that holds one is written in "
+    "`legal-function-os.service-event-ledger.v2`, which is v1 plus that event, and a ledger "
+    "that holds none is written in v1 as before ([ADR "
+    "0015](../docs/adr/0015-ledger-closed-without-completion.md)).",
+    "Neither ledger format has a schema file here: "
+    "`src/legal_function_os/outcome_control_tower.py` defines both, and ADR 0015 holds the "
+    "second in full.",
+)
+MODULES_LEDGER_FORMATS = (
+    "The ledger has two formats.",
+    "`legal-function-os.service-event-ledger.v2` is v1 plus one event, "
+    "`closed_without_completion`, for a request that was withdrawn, declined or closed as a "
+    "duplicate.",
+    "Such a request is closed and counted on its own: not as completed work, not against the "
+    "resolution target and not as stalled ([ADR "
+    "0015](adr/0015-ledger-closed-without-completion.md), with the format in full).",
+    "The tower reads both formats, and its output for a v1 ledger is unchanged.",
+    "The [output for the bundled v2 "
+    "example](../examples/service-event-ledger-v2/legal-outcome-control-tower.md) shows the "
+    "count.",
+)
+V2_EXAMPLE = "examples/service-event-ledger-v2/legal-outcome-control-tower"
+
+
+def _table(text: str, first_heading: str) -> list[list[str]]:
+    """The rows of the Markdown table of ``text`` whose first column is ``first_heading``."""
+
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"| {first_heading} |"))
+    rows = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip("|").split("|")])
+    return rows
+
+
+class LedgerRecordTest(unittest.TestCase):
+    """ADR 0015: a second ledger format closes a request without completion.
+
+    tests/test_service_event_ledger_v2.py and
+    supervised-agent/tests/test_pilot_closed_without_completion.py pin the behaviour. These
+    pin the record of it, the format it holds in full against the tower's module, the note
+    in ADR 0010 with the item it corrects in place, and the other records that say it.
+    """
+
+    def test_the_record_is_held_in_full(self) -> None:
+        text = (ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8")
+        self.assertTrue(
+            text.startswith(
+                "# 0015. A second ledger format closes a request without completion\n\n"
+                "- Status: Accepted\n- Date: 2026-12-10\n"
+            )
+        )
+        self.assertEqual(
+            re.findall(r"^## (.+)$", text, re.M),
+            [
+                "Context",
+                "Decision",
+                "The second format in full",
+                "What each number does",
+                "Consequences",
+                "What stays out",
+                "Alternatives rejected",
+            ],
+        )
+        header = text.split("\n## Context\n", 1)[0].split("\n", 1)[1]
+        self.assertEqual(_prose(header), " ".join(LEDGER_HEADER))
+        self.assertEqual(_prose(_section(text, "Context")), " ".join(LEDGER_CONTEXT))
+        decision = _section(text, "Decision")
+        self.assertEqual(
+            re.findall(r"^(\d+)\. ", decision, re.M), [str(n) for n in range(1, 11)]
+        )
+        self.assertEqual(_prose(decision), " ".join(LEDGER_DECISION))
+        self.assertEqual(
+            _prose(_section(text, "What each number does")), " ".join(LEDGER_NUMBERS)
+        )
+        self.assertEqual(_prose(_section(text, "Consequences")), " ".join(LEDGER_CONSEQUENCES))
+        self.assertEqual(_prose(_section(text, "What stays out")), " ".join(LEDGER_STAYS_OUT))
+        self.assertEqual(
+            _prose(text.split("\n## Alternatives rejected\n", 1)[1]),
+            " ".join(LEDGER_ALTERNATIVES),
+        )
+        # The record has no dated note: it is the record of the day it was built, and it
+        # names the day of the owner's decision.
+        self.assertEqual(re.findall(r"^Note \(", text, re.M), [])
+        self.assertIn("Records the owner's decision of 2026-12-01:", LEDGER_HEADER[0])
+        # Plain sentences: no dash that stands for a comma or a colon.
+        self.assertNotIn("\u2014", text)
+        self.assertNotIn("\u2013", text)
+
+    def test_the_format_in_the_record_is_the_one_the_tower_reads(self) -> None:
+        text = (ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8")
+        section = _section(text, "The second format in full")
+        # The prose between the tables and the example is held in full.
+        without_example = re.sub(r"^```json\n.*?^```\n", "", section, flags=re.M | re.S)
+        self.assertEqual(section.count("```"), 2)
+        prose = "\n".join(
+            line for line in without_example.splitlines() if not line.startswith("|")
+        )
+        self.assertEqual(_prose(prose), " ".join(LEDGER_FORMAT_PROSE))
+        # The keys of a ledger and of an event.
+        self.assertEqual(
+            _table(section, "Key")[:3],
+            [
+                ["`schema`", f"`{tower.LEDGER_SCHEMA_V2}`"],
+                ["`as_of_utc`", "The time the ledger is read at: ISO 8601 with a time zone"],
+                ["`events`", "A list of at least one event object"],
+            ],
+        )
+        lines = section.splitlines()
+        keys = _table("\n".join(lines[lines.index("An event is one JSON object.") :]), "Key")
+        self.assertEqual(
+            [(key, required) for key, required, _ in keys],
+            [
+                ("`event_id`", "yes"),
+                ("`request_id`", "yes"),
+                ("`event_type`", "yes"),
+                ("`occurred_at_utc`", "yes"),
+                ("`effort_minutes`", "no"),
+                ("`actor_role`", "no"),
+                ("`reason_category`", "on `closed_without_completion`"),
+            ],
+        )
+        self.assertEqual(keys[-1][2], "`withdrawn`, `declined` or `duplicate`")
+        self.assertEqual(
+            sorted(re.findall(r"`(\w+)`", keys[-1][2])), sorted(tower.CLOSING_REASON_CATEGORIES)
+        )
+        self.assertEqual(len(tower.EVENT_TYPES_V2), 12)
+        self.assertEqual(len(tower.EVENT_TYPES), 11)
+        # The table of transitions is the one the module holds for v2, row for row.
+        closed = tower.CLOSED_WITHOUT_COMPLETION
+        written: dict[str | None, set[str]] = {}
+        for after, follow in _table(section, "After"):
+            state = None if after == "the start of a request" else after.strip("`")
+            self.assertNotIn(state, written)
+            written[state] = set() if follow == "nothing" else set(re.findall(r"`(\w+)`", follow))
+            if follow != "nothing":
+                names = re.findall(r"`(\w+)`", follow)
+                self.assertEqual(follow, ", ".join(f"`{name}`" for name in names))
+        self.assertEqual(written, {**tower.ALLOWED_TRANSITIONS_V2, closed: set()})
+        # Without the last row and the closing event in the other rows, the table is v1.
+        self.assertEqual(
+            {
+                state: allowed - {closed}
+                for state, allowed in written.items()
+                if state != closed
+            },
+            tower.ALLOWED_TRANSITIONS,
+        )
+        # The example of the record is a ledger the tower reads: one request, closed as a
+        # duplicate before any response. The same ledger named v1 is refused.
+        [example] = re.findall(r"^```json\n(.*?)^```\n", section, re.M | re.S)
+        ledger = json.loads(example)
+        self.assertEqual(ledger["schema"], tower.LEDGER_SCHEMA_V2)
+        requests = [
+            request
+            for request in json.loads(bundled_path("sample_requests.json").read_text("utf-8"))
+            if request["id"] == "REQ-1008"
+        ]
+        config = json.loads(bundled_path("outcome_config.json").read_text("utf-8"))
+        output = tower.build_outcome_control_tower(requests, ledger, config)
+        [row] = output["requests"]
+        self.assertEqual(
+            (row["state"], row["closed_without_completion_reason"], row["response_sla"]),
+            (closed, "duplicate", "unmeasured"),
+        )
+        self.assertEqual((row["stalled"], row["resolution_sla"]), (False, "not_applicable"))
+        with self.assertRaises(ValueError):
+            tower.build_outcome_control_tower(
+                requests, {**ledger, "schema": tower.LEDGER_SCHEMA}, config
+            )
+        # The two events of the example are events of the bundled v2 example.
+        bundled = json.loads(bundled_path("service_events_v2.json").read_text("utf-8"))
+        for event in ledger["events"]:
+            with self.subTest(event["event_id"]):
+                self.assertIn(event, bundled["events"])
+        self.assertEqual(ledger["as_of_utc"], bundled["as_of_utc"])
+
+    def test_the_record_names_every_key_of_the_output(self) -> None:
+        # "What each number does" says what holds for a row closed without completion,
+        # number by number. Every key of a v2 output is named there, so a key that is
+        # added to the output later fails here until the record says what it does.
+        def load(name: str) -> Any:
+            return json.loads(bundled_path(name).read_text("utf-8"))
+
+        output = tower.build_outcome_control_tower(
+            load("sample_requests.json"),
+            load("service_events_v2.json"),
+            load("outcome_config.json"),
+        )
+        self.assertEqual(output["schema"], tower.OUTPUT_SCHEMA_V2)
+        text = (ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8")
+        named = set(re.findall(r"`([\w.]+)`", _section(text, "What each number does")))
+        keys = {
+            *output,
+            *output["executive_summary"],
+            *(f"source.{key}" for key in output["source"]),
+            *(key for row in output["requests"] for key in row),
+            *(key for row in output["queue_calibration"] for key in row),
+        }
+        self.assertEqual(sorted(keys - named - {"source", "queue"}), [])
+        self.assertIn("closed_without_completion_requests", keys)
+        self.assertIn("closed_without_completion_reason", keys)
+
+    def test_the_triage_record_says_that_such_rows_close(self) -> None:
+        # The note of 2026-12-10 in ADR 0010 is the last dated note of the record, stands
+        # before the alternatives and is held in full. It names the owner's decision with
+        # its day.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("\nNote (2026-12-10):"), 1)
+        before, after = text.split("\nNote (2026-12-10):", 1)
+        note, rest = after.split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assertNotIn("\nNote (", note)
+        self.assertEqual(_prose("Note (2026-12-10):" + note), " ".join(CLOSED_ROWS_NOTE))
+        self.assertIn("The owner decided it on 2026-12-01:", CLOSED_ROWS_NOTE[1])
+        # The item it corrects in place is held in full, and stands where it stood: first
+        # under "Known and out of scope".
+        item = before.split("- Known and out of scope:\n", 1)[1].split(
+            "\n  - A snooze's `until`", 1
+        )[0]
+        self.assertTrue(item.startswith("  - Closed on 2026-12-10 "))
+        self.assertEqual(_flat(item).removeprefix("- "), " ".join(CLOSED_ROWS_ITEM))
+        # What the item said is quoted in the note once, as what stood there, and no other
+        # part of the record says it any more.
+        flat = _flat(text)
+        for said in THE_OPEN_ROWS_AS_THEY_WERE:
+            with self.subTest(said[:50]):
+                self.assertEqual(flat.count(said.strip('"')), 1)
+                self.assertEqual(_flat("Note (2026-12-10):" + note).count(said), 1)
+        # The plan said the same in two places. Each says what held and what holds now.
+        plan = _flat((RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8"))
+        for sentence in (PLAN_KNOWN_LIMIT_CLOSED, PLAN_CHOICE_LIMIT_CLOSED):
+            with self.subTest(sentence[:40]):
+                self.assertEqual(plan.count(sentence), 1)
+        for gone in (
+            "closed without delivery stay open",
+            "One limit stays and is recorded",
+            "the parent ledger has no event for closing without completion",
+        ):
+            with self.subTest(gone):
+                self.assertNotIn(gone, plan)
+
+    def test_the_changelog_says_that_such_rows_close(self) -> None:
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        entries = added.strip().splitlines()
+        # New entries go on top of their subsection: it stands above the entry that was
+        # the first one until then. It is found by its text and not by its place, so a
+        # later entry can stand on top of it.
+        self.assertEqual(entries.count(LEDGER_ENTRY), 1)
+        self.assertLess(entries.index(LEDGER_ENTRY), entries.index(REOPEN_ENTRY))
+        self.assertTrue(LEDGER_ENTRY.startswith(f"- {LEDGER_ENTRY_NAME} ([ADR 0015]("))
+        self.assertIn(
+            "The owner decided it on 2026-12-01 and it was built on 2026-12-10.", LEDGER_ENTRY
+        )
+        # The entry on drafts said that such rows stay open. It is corrected in place and
+        # names this entry by its opening words; this entry names it in turn.
+        [drafts] = [
+            line for line in unreleased.splitlines() if line.startswith(f"- {DRAFTS_ENTRY_NAME}. ")
+        ]
+        self.assertEqual(drafts.count(DRAFTS_ENTRY_CORRECTED), 1)
+        self.assertNotIn("closed without delivery stay open", unreleased)
+        self.assertNotIn("Three things stay as they were", unreleased)
+        self.assertEqual(LEDGER_ENTRY.count(f'the entry "{DRAFTS_ENTRY_NAME}" are corrected'), 1)
+
+    def test_the_other_records_name_both_formats(self) -> None:
+        # contracts/README.md: the paragraph on the pilot, sentence for sentence.
+        readme = (ROOT / "contracts" / "README.md").read_text(encoding="utf-8")
+        [paragraph] = [
+            line
+            for line in readme.splitlines()
+            if line.startswith("The pilot workflow in `supervised-agent/src/pilot` consumes")
+        ]
+        self.assertTrue(paragraph.endswith(" " + " ".join(CONTRACTS_README_LEDGER)))
+        # No schema file describes a ledger format, as the paragraph says.
+        self.assertEqual(
+            sorted(path.name for path in (ROOT / "contracts").iterdir()),
+            [
+                "README.md",
+                "legal-function-policy.v1.schema.json",
+                "legal-request.v1.schema.json",
+                "legal-workflow-controls.v1.schema.json",
+            ],
+        )
+        # docs/MODULES.md: the paragraph on the two formats, the examples and the data.
+        modules = (ROOT / "docs" / "MODULES.md").read_text(encoding="utf-8")
+        self.assertEqual(_flat(modules).count(" ".join(MODULES_LEDGER_FORMATS)), 1)
+        self.assertIn(
+            f"- [`{V2_EXAMPLE}.md`](../{V2_EXAMPLE}.md) / [`.json`](../{V2_EXAMPLE}.json) / "
+            f"[`.html`](../{V2_EXAMPLE}.html)\n",
+            modules,
+        )
+        self.assertIn(
+            "    service_events_v2.json the same lifecycle in the second ledger format, with three\n"
+            "                           requests closed without completion\n",
+            modules,
+        )
+        # docs/CLI.md: the command reads either format.
+        cli = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "| `control-tower` | Business-time SLAs, waiting time and value from a service-event "
+            "ledger, in either of its two formats ([ADR "
+            "0015](adr/0015-ledger-closed-without-completion.md)) |",
+            cli,
+        )
+        # The files the records name exist, and the verification manifest lists the example.
+        for suffix in ("md", "json", "html"):
+            with self.subTest(suffix):
+                self.assertTrue((ROOT / f"{V2_EXAMPLE}.{suffix}").is_file())
+        manifest = json.loads(
+            (ROOT / "docs" / "verification-manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            {
+                "path": f"{V2_EXAMPLE}.md",
+                "label": "Outcome control tower over the second ledger format, with requests "
+                "closed without completion",
+            },
+            manifest["verification_artifacts"],
+        )
+        # docs/INPUT_FORMAT.md describes the request inputs and no ledger, as ADR 0015 says.
+        input_format = (ROOT / "docs" / "INPUT_FORMAT.md").read_text(encoding="utf-8")
+        self.assertNotIn("ledger", input_format.lower())
+        self.assertNotIn("service-event", input_format)
 
 
 if __name__ == "__main__":

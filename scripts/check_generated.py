@@ -31,6 +31,11 @@ EXPECTED = (
     "raas-deal-desk.svg",
     "raas-source-manifest.json",
 )
+# The outcome control tower over the bundled v2 ledger, in its own folder of the examples.
+LEDGER_V2 = "service-event-ledger-v2"
+LEDGER_V2_EXPECTED = tuple(
+    f"{LEDGER_V2}/legal-outcome-control-tower.{suffix}" for suffix in ("md", "json", "html")
+)
 
 
 def main() -> int:
@@ -59,6 +64,15 @@ def main() -> int:
                 "--quiet",
             ]
         )
+        tower_v2_status = board_cli(
+            [
+                "control-tower",
+                "--events",
+                str(ROOT / "src" / "legal_function_os" / "data" / "service_events_v2.json"),
+                "--out",
+                str(output / LEDGER_V2),
+            ]
+        )
         dpa_status = board_cli(["dpa-review", "--out", str(output)])
         raas_status = raas_cli(
             [
@@ -71,13 +85,20 @@ def main() -> int:
         )
         intake_status = board_cli(["intake-page", "--out", str(output)])
         drafts_status = board_cli(["message-drafts", "--out", str(output)])
-        statuses = (board_status, dpa_status, raas_status, intake_status, drafts_status)
+        statuses = (
+            board_status,
+            tower_v2_status,
+            dpa_status,
+            raas_status,
+            intake_status,
+            drafts_status,
+        )
         if any(status != 0 for status in statuses):
             print("generated-artifact check could not regenerate the demo")
             return 1
 
         drift = []
-        for name in EXPECTED:
+        for name in (*EXPECTED, *LEDGER_V2_EXPECTED):
             committed = ROOT / "examples" / name
             generated = output / name
             if not committed.is_file():

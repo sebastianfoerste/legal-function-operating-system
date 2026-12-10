@@ -468,7 +468,10 @@ def to_parent_ledger(store: PilotStore) -> tuple[list[dict[str, Any]], dict[str,
     The parent lifecycle has no revision loop, so revision cycles are folded into
     the working state and the approval request is reported once, at final approval.
     A matter is a request here from its submission to legal on, and its first ledger
-    entry is that submission at its scripted time. A draft has no ``intake_submitted``
+    entry is that submission at its scripted time. A matter withdrawn, declined or marked
+    a duplicate closes with the parent's ``closed_without_completion`` event at the
+    scripted time of that closing, and the ledger is then written in the parent's second
+    format. A draft has no ``intake_submitted``
     event, whether it is still in intake or was withdrawn there. It is left out: legal
     never received it, so there is no service event to measure. A submitted matter is
     never left out. If its submission carries no scripted time, the ledger has no first
@@ -508,8 +511,10 @@ def to_parent_ledger(store: PilotStore) -> tuple[list[dict[str, Any]], dict[str,
     as_of = (
         (_parse(latest) + timedelta(hours=1)).isoformat().replace("+00:00", "Z") if latest else ""
     )
+    # The first format whenever no matter was closed without delivery, so a store without
+    # one is written exactly as before. The second format only when one was (ADR 0015).
     ledger = {
-        "schema": "legal-function-os.service-event-ledger.v1",
+        "schema": parent_module("outcome_control_tower").ledger_schema_for(ledger_events),
         "as_of_utc": as_of,
         "events": ledger_events,
     }
