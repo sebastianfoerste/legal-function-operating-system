@@ -83,7 +83,12 @@ business hours after the last of them had closed.
    `matter_withdrawn`, `declined` for `matter_declined` and `duplicate` for
    `matter_marked_duplicate`. The note of the entry is the fixed sentence that names the
    pilot event, as on every entry written from an event, and the reason a person typed
-   stays in the pilot's own records.
+   stays in the pilot's own records. Corrected in place on 2026-12-14: the bridge writes
+   the closing entry only at a time the parent takes. Where the time of the closing event
+   lies before the latest entry of the matter, or is not a time with a time zone, it
+   writes no closing entry, and the row of that matter stays open as it did before this
+   record. A closing at exactly the time of the latest entry is written. The note of
+   2026-12-14 says why.
 10. **The parent outcome view shows the row closed.** `metrics.to_parent_ledger` writes
     the event at the scripted time of the closing event and writes the ledger in v2 only
     when a matter of the store was closed so. A store without such a matter is written
@@ -306,8 +311,71 @@ For a v2 ledger without the event the new counts are 0 and the reason of every r
   only. A matter of a scripted store that was closed by a command without a scripted time
   keeps its row open in the parent outcome view, as before. The room measures such a
   matter on the recorded clock, where its closing event has a time.
+- **A closing stamped before the latest entry of its matter** (added on 2026-12-14). The
+  parent refuses a whole ledger in which an entry of a request is earlier than the entry
+  before it. A closing event whose scripted time lies before the latest ledger entry of
+  its matter therefore writes no closing entry. The row stays open, the ledger of a store
+  with no other closing stays v1, and the parent outcome view of the whole store is the
+  view the store gave before that closing. The same holds for a closing whose scripted
+  time is not a time with a time zone. No time is moved and none is made up. A closing
+  stamped at exactly the time of the latest entry is written and closes the row, because
+  the parent takes two entries of a request at the same time. The room has no timing for
+  a matter whose closing is stamped before an entry of it, as before: it reads a closed
+  matter at the time of its closing event, and the parent refuses an entry after the time
+  a ledger is read at.
+- **Scripted times out of order** (recorded on 2026-12-14, and so before this record).
+  The bridge checks the time of no other entry. Where the scripted time of an event lies
+  before the entry before it, the parent refuses the ledger and the store has no parent
+  outcome view. Two closings are reported as an entry of their own before they close: a
+  decline or a duplicate on a request that was never acknowledged as `acknowledged`, and
+  a closing that ends a snooze as `resumed`, both at the time of the closing. Stamped
+  before the entry before it, that entry stops the view as it did before this record. The
+  closing entry is then not written either, so the ledger is the one it was. `pilot
+  verify` catches no error of the parent tower: where the view cannot be built it ends in
+  a Python traceback and writes no `parent-outcome-view.json`. No scenario script stamps
+  a step before the step before it.
 - **The Pages site** shows the v1 example as before. The v2 example is not published
   there.
+
+Note (2026-12-14): a closing stamped before the latest entry of its matter writes no
+closing entry. The owner's decision of 2026-12-01 stands as recorded. The owner's delegate
+decided this case on 2026-12-14.
+
+- **What was wrong.** As built on 2026-12-10 the bridge wrote the closing entry at the
+  time of the closing event, whatever that time was. A scripted store held the first
+  script up to `review_started`, where the ledger ends with `work_started` at 09:20, and
+  a withdrawal stamped 09:00. Its closing entry stood at 09:00 after an entry at 09:20,
+  the parent refused the ledger ("event PM-ROUTINE-001-05 is out of chronological order
+  for PM-ROUTINE-001"), and the store had no parent outcome view. Before this record the
+  same store gave a view with the row open. A closing whose scripted time was not a time
+  with a time zone left the store without a view as well.
+- **What holds now.** The bridge writes the closing entry only at a time the parent
+  takes: a time with a time zone that no entry of the matter is later than. Otherwise it
+  writes none, as for a closing without a scripted time. The row stays open, a store with
+  no other closing is written in v1 as before this record, and the view of the whole
+  store is built. Times are compared as times, so the same moment written with another
+  offset is the same time.
+- **Not chosen.** The time of the closing is not moved to the time of the latest entry,
+  and no time is made up: the ledger would say that the request closed at a time no
+  event of the matter holds.
+- **A closing at the time of the latest entry** is written, and the row closes. The
+  parent refuses an entry that is earlier than the entry before it and takes one at the
+  same time. A decline on a request that was never acknowledged was written so from the
+  start: `acknowledged` and the closing entry at one time.
+- **Corrected in place.** Decision 9 said that the bridge ends the ledger of every such
+  matter with the event, at the time of the closing event. It now names the exception.
+  "What stays out" has two more items, each with its day.
+- **Recorded and not changed.** The second of those items was so before this record: an
+  entry stamped before the entry before it stops the view of the store, and `pilot
+  verify` ends in a traceback where the view cannot be built.
+- **Unchanged.** Both formats, the tower, the three scenario scripts, the dated rehearsal
+  of 2026-10-06 and every schema file. A ledger that the bridge wrote on 2026-12-10 and
+  the parent read is written as it was.
+- **Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds the
+  store this was shown on, three more closings stamped before the latest entry, such a
+  row beside a row that closes, a closing at the time of the latest entry, a closing
+  whose time is no time with a time zone, `pilot verify` on such a store, and the
+  closings of the second new item as they were.
 
 ## Alternatives rejected
 

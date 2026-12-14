@@ -4,7 +4,9 @@ The parent lifecycle has no revision loop, so revision cycles are folded into th
 working state and the approval request is reported once, at final approval. A matter
 closed without delivery (withdrawn, declined or marked a duplicate) ends with the
 parent's ``closed_without_completion`` event, which only the second ledger format has
-(ADR 0015 in the parent repository). Used by ``metrics.to_parent_ledger`` for the
+(ADR 0015 in the parent repository). The closing entry is written only where the parent
+takes it: a closing whose time lies before an entry of the matter, or is not a time with
+a zone, writes none, and the row stays open. Used by ``metrics.to_parent_ledger`` for the
 rehearsal report and by the review room's timing.
 """
 
@@ -42,6 +44,23 @@ CLOSING_REASON_CATEGORY = {
 # The parent takes the closing event after every state but these: a draft never reached
 # legal, an accepted delivery is completed work, and nothing follows a closing event.
 _NOT_CLOSED_AGAIN = {None, "completed", CLOSED_WITHOUT_COMPLETION}
+
+
+def _parent_takes_closing(entries: list[dict[str, Any]], at: Any) -> bool:
+    """Whether the parent reads a closing entry at ``at`` after these entries of a matter.
+
+    The parent refuses a whole ledger in which an entry of a request is earlier than the
+    entry before it, and it takes two entries at the same time. So a closing whose time
+    lies before an entry of its matter is not written, and neither is one whose time is
+    not a time with a zone. No time is moved or made up for it: the row stays open, as
+    every such row did before the second format (ADR 0015, note of 2026-12-14).
+    """
+
+    moment = parse_time(at)
+    if moment is None:
+        return False
+    times = (parse_time(entry["occurred_at_utc"]) for entry in entries)
+    return not any(time is not None and time > moment for time in times)
 
 
 def matter_ledger(
@@ -155,7 +174,11 @@ def matter_ledger(
             # Effort recorded since the last mapped event travels with this one.
             emit(kind, event[clock], event["role"], effort, f"Pilot event {name} (synthetic).")
             effort, state = 0, kind
-        if name in CLOSING_REASON_CATEGORY and state not in _NOT_CLOSED_AGAIN:
+        if (
+            name in CLOSING_REASON_CATEGORY
+            and state not in _NOT_CLOSED_AGAIN
+            and _parent_takes_closing(entries, event[clock])
+        ):
             # Closed without delivery: the request closes here, after whatever the closing
             # was reported as above (legal's response, or the end of a wait).
             emit(

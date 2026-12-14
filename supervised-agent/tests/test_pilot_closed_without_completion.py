@@ -10,7 +10,10 @@ The parent's second ledger format has the event `closed_without_completion`, wit
 reason category and no text. The bridge writes it at the scripted time of the closing
 event, after whatever that event was reported as before, and writes the second format
 only when the ledger holds one. A store without such a matter is written in the first
-format exactly as before. Everything here is synthetic.
+format exactly as before. Since 2026-12-14 it writes no closing entry at a time the
+parent would refuse the whole ledger for: a closing stamped before the latest ledger
+entry of its matter leaves the row open, as before (the note of that day in ADR 0015).
+Everything here is synthetic.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import pytest
 
 import src.pilot.timing as timing_module
 from src.pilot import ledger as ledger_module
+from src.pilot.cli import main as pilot_cli
 from src.pilot.ledger import CLOSED_WITHOUT_COMPLETION, CLOSING_REASON_CATEGORY, matter_ledger
 from src.pilot.metrics import build_parent_outcome_view, to_parent_ledger
 from src.pilot.models import PilotIntake
@@ -528,6 +532,280 @@ def test_a_closing_without_a_scripted_time_leaves_the_row_open(tmp_path: Path) -
     assert timing["resolution_sla"] == "not_applicable"
 
 
+# -- a closing at a time the parent would not take (2026-12-14) ----------------------------
+
+# The parent refuses a whole ledger in which an entry of a request is earlier than the
+# entry before it. A closing stamped before the latest ledger entry of its matter:
+# (script, last step before it, its scripted time, the latest entry and its time).
+STAMPED_EARLY = {
+    # The store the defect was shown on: the first script up to A06, where the ledger
+    # ends with `work_started` at 09:20, and a withdrawal stamped 09:00.
+    "in review, before work started": (
+        "routine",
+        "A06",
+        "2026-09-07T09:00:00Z",
+        ("work_started", "2026-09-07T09:20:00Z"),
+    ),
+    # One minute before that entry, written with another offset: 09:19 in UTC. Times are
+    # compared as times and not as text.
+    "in review, one minute before, written with an offset": (
+        "routine",
+        "A06",
+        "2026-09-07T11:19:00+02:00",
+        ("work_started", "2026-09-07T09:20:00Z"),
+    ),
+    "a question to the requester open, before the wait began": (
+        "specialist-revision",
+        "B22",
+        "2026-09-08T09:00:00Z",
+        ("waiting_on_business", "2026-09-08T12:00:00Z"),
+    ),
+    "in triage, before the submission": (
+        "blocked",
+        "C03",
+        "2026-09-08T09:00:00Z",
+        ("submitted", "2026-09-08T10:05:00Z"),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(STAMPED_EARLY))
+def test_a_closing_stamped_before_the_latest_entry_leaves_the_row_open(
+    tmp_path: Path, case: str
+) -> None:
+    script, last, at, latest = STAMPED_EARLY[case]
+    service = make_service(tmp_path)
+    matter_id = _run(service, script, last)
+    _, before = to_parent_ledger(service.store)
+    assert before["schema"] == V1
+    assert (before["events"][-1]["event_type"], before["events"][-1]["occurred_at_utc"]) == latest
+    assert datetime.fromisoformat(at.replace("Z", "+00:00")) < datetime.fromisoformat(
+        latest[1].replace("Z", "+00:00")
+    )
+    view_before = build_parent_outcome_view(service.store)
+
+    _command(service, REQUESTER, "withdraw", matter_id, at, effort=7, note=NOTE)
+
+    assert state(service, matter_id) == "closed"
+    # No closing entry: the ledger is the one it was, in the first format, text for text.
+    _, after = to_parent_ledger(service.store)
+    assert json.dumps(after) == json.dumps(before)
+    assert CLOSED not in _kinds(after["events"])
+    # The view of the store is built, and it is the view the store gave before the
+    # closing. Until 2026-12-14 the closing entry was written at its scripted time, and
+    # the parent refused the ledger: "event ... is out of chronological order".
+    view = build_parent_outcome_view(service.store)
+    assert view == view_before
+    assert view["schema"] == "legal-function-os.outcome-control-tower.v1"
+    row = _row(service, matter_id)
+    assert (row["state"], row["resolution_sla"]) == (latest[0], "open")
+    # The room has no timing for it, as before: it reads a closed matter at the time of
+    # its closing event, and the parent refuses an entry after the time a ledger is read.
+    timing = _timing(service, matter_id)
+    assert (timing["clock"], timing["available"]) == ("scripted", False)
+    assert re.fullmatch(rf"event {matter_id}-0\d occurs after as_of_utc", timing["reason"])
+
+
+def test_a_row_left_open_so_stands_beside_a_row_that_closes(tmp_path: Path) -> None:
+    # Another matter of the store closes at a time the parent takes: the ledger is
+    # written in the second format for it, and the matter stamped early keeps its row.
+    service = make_service(tmp_path)
+    declined = _run(service, "blocked", "C03")
+    _command(service, OWNER, "decline", declined, "2026-09-08T11:30:00Z", reason=REASON)
+    early = _run(service, "routine", "A06")
+    _command(service, REQUESTER, "withdraw", early, "2026-09-07T09:00:00Z", note=NOTE)
+
+    _, ledger = to_parent_ledger(service.store)
+    assert ledger["schema"] == V2
+    assert _kinds(_entries(service, early))[-1] == "work_started"
+    assert _kinds(_entries(service, declined))[-2:] == ["acknowledged", CLOSED]
+    view = build_parent_outcome_view(service.store)
+    summary = view["executive_summary"]
+    assert (summary["requests"], summary["open_requests"]) == (2, 1)
+    assert summary["closed_without_completion_requests"] == 1
+    rows = {row["request_id"]: row for row in view["requests"]}
+    assert (rows[early]["state"], rows[early]["closed_without_completion_reason"]) == (
+        "work_started",
+        None,
+    )
+    assert (rows[declined]["state"], rows[declined]["closed_without_completion_reason"]) == (
+        CLOSED,
+        "declined",
+    )
+
+
+@pytest.mark.parametrize("at", ["2026-09-07T09:20:00Z", "2026-09-07T11:20:00+02:00"])
+def test_a_closing_at_the_time_of_the_latest_entry_closes_the_row(tmp_path: Path, at: str) -> None:
+    # The parent takes two entries of a request at the same time: the first format
+    # already holds `assigned` and `work_started` so. A closing stamped at exactly the
+    # time of the latest entry is therefore written, and the row closes.
+    service = make_service(tmp_path)
+    matter_id = _run(service, "routine", "A06")
+    _, before = to_parent_ledger(service.store)
+    assert [(e["event_type"], e["occurred_at_utc"]) for e in before["events"][-2:]] == [
+        ("assigned", "2026-09-07T09:20:00Z"),
+        ("work_started", "2026-09-07T09:20:00Z"),
+    ]
+
+    _command(service, REQUESTER, "withdraw", matter_id, at, note=NOTE)
+
+    _, after = to_parent_ledger(service.store)
+    assert after["schema"] == V2
+    assert after["events"][: len(before["events"])] == before["events"]
+    [closing] = after["events"][len(before["events"]) :]
+    assert (closing["event_type"], closing["occurred_at_utc"]) == (CLOSED, at)
+    assert closing["reason_category"] == "withdrawn"
+    row = _row(service, matter_id)
+    assert (row["state"], row["closed_without_completion_reason"]) == (CLOSED, "withdrawn")
+    # The same moment in either offset: 09:20 in UTC, the time of the entry before it.
+    assert datetime.fromisoformat(row["last_event_at_utc"]) == datetime.fromisoformat(
+        "2026-09-07T09:20:00+00:00"
+    )
+    assert (row["stalled"], row["resolution_sla"]) == (False, "not_applicable")
+    timing = _timing(service, matter_id)
+    assert (timing["available"], timing["open"]) == (True, False)
+    assert timing["measured_to"] == "2026-09-07T09:20:00Z"
+
+
+@pytest.mark.parametrize("at", ["not a time", "2026-09-07T09:40:00"])
+def test_a_closing_whose_scripted_time_is_no_time_with_a_zone_leaves_the_row_open(
+    tmp_path: Path, at: str
+) -> None:
+    # The parent refuses a time it cannot read and a time without a zone, and the
+    # rehearsal reads its ledger one hour after the latest entry. No time is made up for
+    # such a closing: it writes no entry, like a closing without a scripted time.
+    service = make_service(tmp_path)
+    matter_id = _run(service, "routine", "A06")
+    _, before = to_parent_ledger(service.store)
+    view_before = build_parent_outcome_view(service.store)
+
+    _command(service, REQUESTER, "withdraw", matter_id, at, note=NOTE)
+
+    assert state(service, matter_id) == "closed"
+    _, after = to_parent_ledger(service.store)
+    assert json.dumps(after) == json.dumps(before) and after["schema"] == V1
+    assert build_parent_outcome_view(service.store) == view_before
+    assert _row(service, matter_id)["state"] == "work_started"
+
+
+def _snoozed_then(verb: str) -> Any:
+    def close(service: PilotService, matter_id: str, original: str) -> None:
+        _snooze_question(service, matter_id)  # the wait begins at 11:10
+        if verb == "withdraw":
+            _command(service, REQUESTER, verb, matter_id, "2026-09-08T10:30:00Z", note=NOTE)
+        else:
+            _command(service, OWNER, verb, matter_id, "2026-09-08T10:30:00Z", reason=REASON)
+
+    return close
+
+
+def _unacknowledged(verb: str) -> Any:
+    def close(service: PilotService, matter_id: str, original: str) -> None:
+        at = "2026-09-08T09:00:00Z"  # the request was submitted at 10:05
+        if verb == "mark_duplicate":
+            _command(
+                service, OWNER, verb, matter_id, at, original_matter_id=original, reason=REASON
+            )
+        else:
+            _command(service, OWNER, verb, matter_id, at, reason=REASON)
+
+    return close
+
+
+# Known and unchanged (ADR 0015, "What stays out"): a closing that is reported as an entry
+# of its own before it closes, stamped before the entry before it. (what happens, how the
+# ledger of the matter ends, the entry the parent refuses.)
+OUT_OF_ORDER_AS_BEFORE = {
+    "a decline on a request that was never acknowledged, before the submission": (
+        _unacknowledged("decline"),
+        [("submitted", "2026-09-08T10:05:00Z"), ("acknowledged", "2026-09-08T09:00:00Z")],
+        "02",
+    ),
+    "a duplicate on a request that was never acknowledged, before the submission": (
+        _unacknowledged("mark_duplicate"),
+        [("submitted", "2026-09-08T10:05:00Z"), ("acknowledged", "2026-09-08T09:00:00Z")],
+        "02",
+    ),
+    "a withdrawal that ends a snooze, before the snooze": (
+        _snoozed_then("withdraw"),
+        [("waiting_on_business", "2026-09-08T11:10:00Z"), ("resumed", "2026-09-08T10:30:00Z")],
+        "06",
+    ),
+    "a decline that ends a snooze, before the snooze": (
+        _snoozed_then("decline"),
+        [("waiting_on_business", "2026-09-08T11:10:00Z"), ("resumed", "2026-09-08T10:30:00Z")],
+        "06",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(OUT_OF_ORDER_AS_BEFORE))
+def test_an_entry_stamped_before_the_entry_before_it_stops_the_view_as_before(
+    tmp_path: Path, case: str
+) -> None:
+    # Not changed on 2026-12-14, and so before the second format: the entry the closing
+    # is reported as is written at the scripted time of the closing, the parent refuses
+    # the ledger for it, and the store has no parent outcome view. The closing entry
+    # would lie before the latest entry as well and is not written, so the ledger is the
+    # one it was before the second format: in the first format, with no closing entry.
+    close, ends_with, refused = OUT_OF_ORDER_AS_BEFORE[case]
+    service = make_service(tmp_path)
+    original = _run(service, "routine", "A13")
+    matter_id = _run(service, "blocked", "C03")
+    close(service, matter_id, original)
+    assert state(service, matter_id) in {"closed", "declined", "duplicate"}
+
+    _, ledger = to_parent_ledger(service.store)
+    assert ledger["schema"] == V1
+    entries = [e for e in ledger["events"] if e["request_id"] == matter_id]
+    assert [(e["event_type"], e["occurred_at_utc"]) for e in entries[-2:]] == ends_with
+    assert CLOSED not in _kinds(ledger["events"])
+    with pytest.raises(ValueError) as refusal:
+        build_parent_outcome_view(service.store)
+    assert str(refusal.value) == (
+        f"event {matter_id}-{refused} is out of chronological order for {matter_id}"
+    )
+
+
+def test_verify_writes_the_view_of_a_store_with_a_closing_stamped_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # `pilot verify` on the store of the three scripts with one more matter, withdrawn at
+    # a scripted time before its latest entry. Until 2026-12-14 it ended in a traceback
+    # there and wrote no `parent-outcome-view.json`. No step record is given, so the
+    # checks on the steps fail and the result is "failed"; the view is written all the same.
+    monkeypatch.delenv("PILOT_EXPORT_ROOT", raising=False)
+    service = make_service(tmp_path)
+    for scenario_id in ("routine", "specialist-revision", "blocked"):
+        _run(service, scenario_id, scenario(scenario_id)["steps"][-1]["id"])
+    early = _run(service, "routine", "A06", matter_id="PM-EARLY-006")
+    _command(service, REQUESTER, "withdraw", early, "2026-09-07T09:00:00Z", note=NOTE)
+    out = tmp_path / "reports"
+    out.mkdir()
+    (out / "rehearsal-steps.json").write_text("[]", encoding="utf-8")
+    db = str(service.store.path)
+
+    assert pilot_cli(["verify", "--db", db, "--out", str(out)]) == 1
+    said, errors = capsys.readouterr()
+    assert errors == "" and said.startswith("rehearsal failed: ") and "Traceback" not in said
+    view = json.loads((out / "parent-outcome-view.json").read_text(encoding="utf-8"))
+    assert view["schema"] == "legal-function-os.outcome-control-tower.v1"
+    rows = {row["request_id"]: row for row in view["requests"]}
+    assert sorted(rows) == ["PM-BLOCKED-003", early, "PM-ROUTINE-001", "PM-SPECIALIST-002"]
+    assert (rows[early]["state"], rows[early]["resolution_sla"]) == ("work_started", "open")
+
+    # Known and unchanged: `verify` catches no error of the parent tower. Where the view
+    # cannot be built, as for a decline stamped before the submission of a request that
+    # was never acknowledged, it ends in the tower's `ValueError` (a traceback on the
+    # command line) and writes no view. It was so before the second format.
+    refused = _run(service, "blocked", "C03", matter_id="PM-REFUSED-007")
+    _command(service, OWNER, "decline", refused, "2026-09-08T09:00:00Z", reason=REASON)
+    (out / "parent-outcome-view.json").unlink()
+    with pytest.raises(ValueError, match=f"event {refused}-02 is out of chronological order"):
+        pilot_cli(["verify", "--db", db, "--out", str(out)])
+    assert not (out / "parent-outcome-view.json").exists()
+
+
 # -- a store without such a matter ----------------------------------------------------------
 
 # The ledger of the routine matter as it was written before 2026-12-10, key for key.
@@ -629,6 +907,17 @@ def test_no_scenario_script_closes_a_matter_without_delivery() -> None:
     for scenario_id in ("routine", "specialist-revision", "blocked"):
         commands = {step.get("command") for step in scenario(scenario_id)["steps"]}
         assert not commands & {"withdraw", "decline", "mark_duplicate"}, scenario_id
+
+
+def test_no_scenario_script_stamps_a_step_before_the_step_before_it() -> None:
+    # The bridge compares the time of a closing only (ADR 0015, "What stays out"). The
+    # three scripts give it nothing else to compare: every scripted time is a time in
+    # UTC, and none lies before the one before it.
+    for scenario_id in ("routine", "specialist-revision", "blocked"):
+        stamped = [step["at"] for step in scenario(scenario_id)["steps"] if step.get("at")]
+        assert len(stamped) > 9 and all(at.endswith("Z") for at in stamped), scenario_id
+        times = [datetime.fromisoformat(at.replace("Z", "+00:00")) for at in stamped]
+        assert times == sorted(times), scenario_id
 
 
 # -- the mapping, one event at a time -------------------------------------------------------
@@ -745,6 +1034,75 @@ def test_a_request_that_is_not_open_is_not_closed_again() -> None:
     assert ledger_module._NOT_CLOSED_AGAIN == {None, "completed", CLOSED}
 
 
+def test_the_closing_entry_is_written_only_at_a_time_the_parent_takes() -> None:
+    # The ledger of the matter ends with `assigned` and `work_started` at 10:00.
+    open_matter = DELIVERED[:4]
+    without = matter_ledger("M", open_matter)
+    assert [(e["event_type"], e["occurred_at_utc"]) for e in without[-2:]] == [
+        ("assigned", "2026-11-02T10:00:00Z"),
+        ("work_started", "2026-11-02T10:00:00Z"),
+    ]
+
+    def closed_at(at: str) -> list[dict[str, Any]]:
+        closing = _event("matter_withdrawn", at, role="business_requester", note=NOTE)
+        return matter_ledger("M", [*open_matter, closing])
+
+    # Written: at the time of the latest entry and after it, in any offset.
+    for at in (
+        "2026-11-02T10:00:00Z",
+        "2026-11-02T12:00:00+02:00",
+        "2026-11-02T10:00:01Z",
+        "2026-11-02T05:30:00-05:00",
+    ):
+        entries = closed_at(at)
+        assert entries[:-1] == without, at
+        assert (entries[-1]["event_type"], entries[-1]["occurred_at_utc"]) == (CLOSED, at)
+    # Not written: before the latest entry, even by a second, and where the time is not
+    # a time with a zone. The ledger is the one of the matter without the closing.
+    for at in (
+        "2026-11-02T09:59:59Z",
+        "2026-11-02T11:59:59+02:00",
+        "2026-11-02T09:30:00Z",
+        "2026-11-02T08:00:00Z",
+        "2026-11-02T10:30:00",
+        "not a time",
+        "",
+    ):
+        assert closed_at(at) == without, at
+    # The latest entry is the latest in time, wherever it stands: a decline stamped
+    # before the submission is reported as `acknowledged` at its time, as before, and
+    # the closing entry would lie before `submitted`.
+    declined = [*SUBMITTED, _event("matter_declined", "2026-11-02T08:10:00Z", note=NOTE)]
+    assert [(e["event_type"], e["occurred_at_utc"]) for e in matter_ledger("M", declined)] == [
+        ("submitted", "2026-11-02T08:30:00Z"),
+        ("acknowledged", "2026-11-02T08:10:00Z"),
+    ]
+    # A closing that was not written leaves the request open in the ledger: a closing
+    # event after it, at a time the parent takes, closes it.
+    later = [
+        *open_matter,
+        _event("matter_withdrawn", "2026-11-02T09:00:00Z", role="business_requester"),
+        _event("matter_withdrawn", "2026-11-02T11:00:00Z", role="business_requester"),
+    ]
+    entries = matter_ledger("M", later)
+    assert entries[:-1] == without
+    assert (entries[-1]["event_type"], entries[-1]["occurred_at_utc"]) == (
+        CLOSED,
+        "2026-11-02T11:00:00Z",
+    )
+    # An entry whose own time cannot be read is not later than the closing. The parent
+    # refuses that ledger for the entry, with the closing entry or without it.
+    unread = [
+        SUBMITTED[0],
+        _event("intake_submitted", "not a time", role="business_requester"),
+        _event("matter_withdrawn", "2026-11-02T09:00:00Z", role="business_requester"),
+    ]
+    assert [(e["event_type"], e["occurred_at_utc"]) for e in matter_ledger("M", unread)] == [
+        ("submitted", "not a time"),
+        (CLOSED, "2026-11-02T09:00:00Z"),
+    ]
+
+
 def test_the_parent_reads_the_closing_entry_after_each_state_the_mapping_leaves() -> None:
     # Every state the mapping can leave a request in when it closes, read by the parent.
     tower = parent_module("outcome_control_tower")
@@ -804,6 +1162,12 @@ CAPABILITY_SENTENCES = (
     "The reason a person typed is not in the ledger.",
     "The owner decided it on 2026-12-01 and it was built on 2026-12-10 "
     "(`docs/adr/0015-ledger-closed-without-completion.md` in the parent repository).",
+    # Added on 2026-12-14, below the sentences of 2026-12-10, which stand as they stood.
+    "Since 2026-12-14 a closing whose scripted time lies before the latest ledger entry of "
+    "its matter, or is not a time with a time zone, is not in the ledger either, and the row "
+    "of that matter stays open: the parent tower would refuse the whole ledger for such an "
+    "entry.",
+    "A closing stamped at exactly the time of the latest entry is in the ledger.",
 )
 RUNBOOK_SENTENCES = (
     "Since 2026-12-10 a submitted matter that was withdrawn, declined or marked a duplicate is "
@@ -820,6 +1184,19 @@ RUNBOOK_SENTENCES = (
     "inactive for 16 business hours.",
     "A matter closed by a command without a scripted time keeps its row open there, because "
     "the rehearsal's ledger holds scripted events only.",
+)
+# The paragraph of 2026-12-14, which stands below the one of 2026-12-10.
+RUNBOOK_STAMPED_EARLY = (
+    "Since 2026-12-14 a matter also keeps its row open there when its closing carries a "
+    "scripted time that lies before the latest ledger entry of the matter, or that is not a "
+    "time with a time zone.",
+    "The parent tower refuses a whole ledger in which an entry of a request is earlier than "
+    "the entry before it, so no closing entry is written for that matter and no time is "
+    "moved: the file is the one the store gave before that closing.",
+    "A closing stamped at exactly the time of the latest entry is written, and its row is "
+    "closed.",
+    "The owner's delegate decided this case on 2026-12-14 (the note of that day in "
+    "`docs/adr/0015-ledger-closed-without-completion.md` in the parent repository).",
 )
 
 
@@ -851,3 +1228,10 @@ def test_the_records_say_how_such_a_matter_is_reported() -> None:
     section = runbook.split("## 2. Rehearse before every trial session", 1)[1].split("\n## ", 1)[0]
     assert paragraph in section
     assert section.index("| `parent-outcome-view.json` |") < section.index(paragraph)
+    # The paragraph of 2026-12-14 is the next one, and the one of 2026-12-10 is as it was.
+    stamped_early = " ".join(RUNBOOK_STAMPED_EARLY)
+    assert runbook.count(stamped_early) == 1
+    assert f"{paragraph}\n\n{stamped_early}\n\n" in section
+    assert [line for line in runbook.splitlines() if line.startswith("Since 2026-12-14")] == [
+        stamped_early
+    ]

@@ -471,7 +471,9 @@ def to_parent_ledger(store: PilotStore) -> tuple[list[dict[str, Any]], dict[str,
     entry is that submission at its scripted time. A matter withdrawn, declined or marked
     a duplicate closes with the parent's ``closed_without_completion`` event at the
     scripted time of that closing, and the ledger is then written in the parent's second
-    format. A draft has no ``intake_submitted``
+    format. A closing whose scripted time lies before an entry of its matter, or is not a
+    time with a zone, writes no such event, like a closing without a scripted time: the
+    row stays open. A draft has no ``intake_submitted``
     event, whether it is still in intake or was withdrawn there. It is left out: legal
     never received it, so there is no service event to measure. A submitted matter is
     never left out. If its submission carries no scripted time, the ledger has no first

@@ -3937,6 +3937,16 @@ LEDGER_CONTEXT = (
     "action queue once the ledger was read 16 business hours after the last of them had "
     "closed.",
 )
+# What Decision 9 says since 2026-12-14, below the sentences of 2026-12-10, which stand.
+LEDGER_DECISION_9_CORRECTED = (
+    "Corrected in place on 2026-12-14: the bridge writes the closing entry only at a time the "
+    "parent takes.",
+    "Where the time of the closing event lies before the latest entry of the matter, or is "
+    "not a time with a time zone, it writes no closing entry, and the row of that matter stays "
+    "open as it did before this record.",
+    "A closing at exactly the time of the latest entry is written.",
+    "The note of 2026-12-14 says why.",
+)
 LEDGER_DECISION = (
     "**A second format.** `legal-function-os.service-event-ledger.v2` is v1 plus one event "
     "type, `closed_without_completion`.",
@@ -3981,6 +3991,7 @@ LEDGER_DECISION = (
     "`matter_declined` and `duplicate` for `matter_marked_duplicate`.",
     "The note of the entry is the fixed sentence that names the pilot event, as on every entry "
     "written from an event, and the reason a person typed stays in the pilot's own records.",
+    *LEDGER_DECISION_9_CORRECTED,
     "**The parent outcome view shows the row closed.** `metrics.to_parent_ledger` writes the "
     "event at the scripted time of the closing event and writes the ledger in v2 only when a "
     "matter of the store was closed so.",
@@ -4130,6 +4141,38 @@ LEDGER_CONSEQUENCES = (
     "`tests/test_research_docs.py` holds this record, its row in the index and the note in ADR "
     "0010.",
 )
+# The two items "What stays out" has since 2026-12-14, each with its day.
+LEDGER_STAYS_OUT_STAMPED_EARLY = (
+    "**A closing stamped before the latest entry of its matter** (added on 2026-12-14).",
+    "The parent refuses a whole ledger in which an entry of a request is earlier than the "
+    "entry before it.",
+    "A closing event whose scripted time lies before the latest ledger entry of its matter "
+    "therefore writes no closing entry.",
+    "The row stays open, the ledger of a store with no other closing stays v1, and the parent "
+    "outcome view of the whole store is the view the store gave before that closing.",
+    "The same holds for a closing whose scripted time is not a time with a time zone.",
+    "No time is moved and none is made up.",
+    "A closing stamped at exactly the time of the latest entry is written and closes the row, "
+    "because the parent takes two entries of a request at the same time.",
+    "The room has no timing for a matter whose closing is stamped before an entry of it, as "
+    "before: it reads a closed matter at the time of its closing event, and the parent refuses "
+    "an entry after the time a ledger is read at.",
+)
+LEDGER_STAYS_OUT_OUT_OF_ORDER = (
+    "**Scripted times out of order** (recorded on 2026-12-14, and so before this record).",
+    "The bridge checks the time of no other entry.",
+    "Where the scripted time of an event lies before the entry before it, the parent refuses "
+    "the ledger and the store has no parent outcome view.",
+    "Two closings are reported as an entry of their own before they close: a decline or a "
+    "duplicate on a request that was never acknowledged as `acknowledged`, and a closing that "
+    "ends a snooze as `resumed`, both at the time of the closing.",
+    "Stamped before the entry before it, that entry stops the view as it did before this "
+    "record.",
+    "The closing entry is then not written either, so the ledger is the one it was.",
+    "`pilot verify` catches no error of the parent tower: where the view cannot be built it "
+    "ends in a Python traceback and writes no `parent-outcome-view.json`.",
+    "No scenario script stamps a step before the step before it.",
+)
 LEDGER_STAYS_OUT = (
     "**v1 is not changed.** A v1 ledger cannot close a request without completion.",
     "A row of a v1 ledger that never completes stays open and is counted as stalled, as "
@@ -4149,8 +4192,102 @@ LEDGER_STAYS_OUT = (
     "its row open in the parent outcome view, as before.",
     "The room measures such a matter on the recorded clock, where its closing event has a "
     "time.",
+    *LEDGER_STAYS_OUT_STAMPED_EARLY,
+    *LEDGER_STAYS_OUT_OUT_OF_ORDER,
     "**The Pages site** shows the v1 example as before.",
     "The v2 example is not published there.",
+)
+# The note of 2026-12-14, which stands below "What stays out" and before the alternatives.
+LEDGER_NOTE_STAMPED_EARLY = (
+    "Note (2026-12-14): a closing stamped before the latest entry of its matter writes no "
+    "closing entry.",
+    "The owner's decision of 2026-12-01 stands as recorded.",
+    "The owner's delegate decided this case on 2026-12-14.",
+    "**What was wrong.** As built on 2026-12-10 the bridge wrote the closing entry at the time "
+    "of the closing event, whatever that time was.",
+    "A scripted store held the first script up to `review_started`, where the ledger ends with "
+    "`work_started` at 09:20, and a withdrawal stamped 09:00.",
+    "Its closing entry stood at 09:00 after an entry at 09:20, the parent refused the ledger "
+    '("event PM-ROUTINE-001-05 is out of chronological order for PM-ROUTINE-001"), and the '
+    "store had no parent outcome view.",
+    "Before this record the same store gave a view with the row open.",
+    "A closing whose scripted time was not a time with a time zone left the store without a "
+    "view as well.",
+    "**What holds now.** The bridge writes the closing entry only at a time the parent takes: "
+    "a time with a time zone that no entry of the matter is later than.",
+    "Otherwise it writes none, as for a closing without a scripted time.",
+    "The row stays open, a store with no other closing is written in v1 as before this record, "
+    "and the view of the whole store is built.",
+    "Times are compared as times, so the same moment written with another offset is the same "
+    "time.",
+    "**Not chosen.** The time of the closing is not moved to the time of the latest entry, and "
+    "no time is made up: the ledger would say that the request closed at a time no event of "
+    "the matter holds.",
+    "**A closing at the time of the latest entry** is written, and the row closes.",
+    "The parent refuses an entry that is earlier than the entry before it and takes one at the "
+    "same time.",
+    "A decline on a request that was never acknowledged was written so from the start: "
+    "`acknowledged` and the closing entry at one time.",
+    "**Corrected in place.** Decision 9 said that the bridge ends the ledger of every such "
+    "matter with the event, at the time of the closing event.",
+    "It now names the exception.",
+    '"What stays out" has two more items, each with its day.',
+    "**Recorded and not changed.** The second of those items was so before this record: an "
+    "entry stamped before the entry before it stops the view of the store, and `pilot verify` "
+    "ends in a traceback where the view cannot be built.",
+    "**Unchanged.** Both formats, the tower, the three scenario scripts, the dated rehearsal of "
+    "2026-10-06 and every schema file.",
+    "A ledger that the bridge wrote on 2026-12-10 and the parent read is written as it was.",
+    "**Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds the "
+    "store this was shown on, three more closings stamped before the latest entry, such a row "
+    "beside a row that closes, a closing at the time of the latest entry, a closing whose time "
+    "is no time with a time zone, `pilot verify` on such a store, and the closings of the "
+    "second new item as they were.",
+)
+# The changelog entry of that note, in full, and what the entry on the second format says
+# of it since.
+STAMPED_EARLY_ENTRY_NAME = (
+    "Pilot: a closing stamped before the latest ledger entry of its matter no longer stops the "
+    "parent outcome view for the whole store"
+)
+STAMPED_EARLY_ENTRY = (
+    f"- {STAMPED_EARLY_ENTRY_NAME}. "
+    'Since the entry "Outcome control tower and pilot: a second service-event ledger format '
+    "closes a request without completion\" the pilot's bridge wrote the closing entry of a "
+    "matter that was withdrawn, declined or marked a duplicate at the scripted time of its "
+    "closing event, whatever that time was. "
+    "The parent tower refuses a whole ledger in which an entry of a request is earlier than "
+    "the entry before it. "
+    "A store with the first script run up to `review_started`, where the ledger ends with "
+    "`work_started` at 09:20, and a withdrawal stamped 09:00 therefore had no parent outcome "
+    'view ("event PM-ROUTINE-001-05 is out of chronological order for PM-ROUTINE-001"), and '
+    "`pilot verify` ended in a traceback on it and wrote no `parent-outcome-view.json`. "
+    "Before that entry the same store gave a view with the row open. "
+    "An independent review of the second format found it, and the owner's delegate decided the "
+    "case on 2026-12-14: the bridge writes no closing entry where the scripted time of the "
+    "closing lies before the latest ledger entry of its matter. "
+    "The row stays open, a store with no other closing is written in v1 as before, and the "
+    "view of the whole store is the view it gave before that closing. "
+    "No time is moved and none is made up. "
+    "A closing whose scripted time is not a time with a time zone writes no closing entry "
+    "either: since the same entry it had left the store without a view as well. "
+    "A closing stamped at exactly the time of the latest entry is written and closes the row, "
+    "because the tower takes two entries of a request at the same time. "
+    "Times are compared as times, so the same moment written with another offset is the same "
+    "time. "
+    "Known and not changed, recorded in [ADR "
+    '0015](docs/adr/0015-ledger-closed-without-completion.md) under "What stays out": the '
+    "bridge checks the time of no other entry. "
+    "A decline or a duplicate on a request that was never acknowledged is reported as "
+    "`acknowledged` and a closing that ends a snooze as `resumed`, at the time of the closing, "
+    "and stamped before the entry before it that entry stops the view of the store as it did "
+    "before the second format. "
+    "`pilot verify` still ends in a traceback where the view cannot be built. "
+    "A note of 2026-12-14 in ADR 0015 records the case, and Decision 9 of that record is "
+    "corrected in place. "
+    "The runbook and the capability record say it where they describe the row. "
+    "Tests: `supervised-agent/tests/test_pilot_closed_without_completion.py`; the records are "
+    "held in `tests/test_research_docs.py`."
 )
 LEDGER_ALTERNATIVES = (
     "**Add the event to v1.** A v1 reader that met it would refuse the ledger, and the rule "
@@ -4254,7 +4391,9 @@ LEDGER_ENTRY = (
     "of its closing event, and the parent outcome view shows the row closed. A store without "
     "such a matter is written in v1 exactly as before, and the dated rehearsal of 2026-10-06 "
     "is unchanged. A matter closed by a command without a scripted time keeps its row open in "
-    "that view. New files: the bundled example "
+    "that view, and since 2026-12-14 so does a matter whose closing is stamped before its "
+    f'latest ledger entry (the entry "{STAMPED_EARLY_ENTRY_NAME}"). New files: the bundled '
+    "example "
     "`src/legal_function_os/data/service_events_v2.json` and the tower's output for it under "
     "`examples/service-event-ledger-v2/`, written by `make demo` and compared by `make "
     "check-generated`. No schema file changes. A note of 2026-12-10 in ADR 0010 corrects its "
@@ -4391,15 +4530,32 @@ class LedgerRecordTest(unittest.TestCase):
             _prose(_section(text, "What each number does")), " ".join(LEDGER_NUMBERS)
         )
         self.assertEqual(_prose(_section(text, "Consequences")), " ".join(LEDGER_CONSEQUENCES))
-        self.assertEqual(_prose(_section(text, "What stays out")), " ".join(LEDGER_STAYS_OUT))
+        # The record has one dated note, of 2026-12-14. It stands below the items of "What
+        # stays out" and before the alternatives, and both are held in full.
+        self.assertEqual(re.findall(r"^Note \((.+?)\):", text, re.M), ["2026-12-14"])
+        stays_out, note = _section(text, "What stays out").split("\nNote (2026-12-14):", 1)
+        self.assertEqual(_prose(stays_out), " ".join(LEDGER_STAYS_OUT))
+        self.assertEqual(
+            _prose("Note (2026-12-14):" + note), " ".join(LEDGER_NOTE_STAMPED_EARLY)
+        )
         self.assertEqual(
             _prose(text.split("\n## Alternatives rejected\n", 1)[1]),
             " ".join(LEDGER_ALTERNATIVES),
         )
-        # The record has no dated note: it is the record of the day it was built, and it
-        # names the day of the owner's decision.
-        self.assertEqual(re.findall(r"^Note \(", text, re.M), [])
+        # It is the record of the day it was built, and it names the day of the owner's
+        # decision. What was added on 2026-12-14 names its day where it stands: in
+        # Decision 9, in two items of "What stays out" and in the note.
         self.assertIn("Records the owner's decision of 2026-12-01:", LEDGER_HEADER[0])
+        self.assertIn("The owner's decision of 2026-12-01 stands", LEDGER_NOTE_STAMPED_EARLY[1])
+        self.assertEqual(
+            [sentence for sentence in LEDGER_DECISION if "2026-12-14" in sentence],
+            [LEDGER_DECISION_9_CORRECTED[0], LEDGER_DECISION_9_CORRECTED[-1]],
+        )
+        self.assertEqual(
+            [sentence for sentence in LEDGER_STAYS_OUT if "2026-12-14" in sentence],
+            [LEDGER_STAYS_OUT_STAMPED_EARLY[0], LEDGER_STAYS_OUT_OUT_OF_ORDER[0]],
+        )
+        self.assertNotIn("2026-12-14", text.split("\n## Decision\n", 1)[0])
         # Plain sentences: no dash that stands for a comma or a colon.
         self.assertNotIn("\u2014", text)
         self.assertNotIn("\u2013", text)
@@ -4580,6 +4736,59 @@ class LedgerRecordTest(unittest.TestCase):
         self.assertNotIn("closed without delivery stay open", unreleased)
         self.assertNotIn("Three things stay as they were", unreleased)
         self.assertEqual(LEDGER_ENTRY.count(f'the entry "{DRAFTS_ENTRY_NAME}" are corrected'), 1)
+
+    def test_the_changelog_says_what_a_closing_stamped_early_does(self) -> None:
+        # The entry of 2026-12-14 is held in full. New entries go on top of their
+        # subsection: it stands above the entry that was the first one under Fixed until
+        # then. It is found by its text and not by its place.
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(STAMPED_EARLY_ENTRY), 1)
+        self.assertLess(fixed.index(STAMPED_EARLY_ENTRY), fixed.index(UNREADABLE_ENTRY))
+        self.assertEqual(STAMPED_EARLY_ENTRY.count(f'Since the entry "{LEDGER_ENTRY_NAME}" '), 1)
+        self.assertIn("the owner's delegate decided the case on 2026-12-14", STAMPED_EARLY_ENTRY)
+        # The entry on the second format said that only a closing without a scripted time
+        # keeps its row open. It is corrected in place and names this entry.
+        self.assertEqual(
+            LEDGER_ENTRY.count(
+                "keeps its row open in that view, and since 2026-12-14 so does a matter whose "
+                "closing is stamped before its latest ledger entry (the entry "
+                f'"{STAMPED_EARLY_ENTRY_NAME}"). '
+            ),
+            1,
+        )
+        # The refusal the entry and the note quote is the tower's own, word for word: an
+        # entry that is earlier than the entry before it of the same request.
+        quoted = "event PM-ROUTINE-001-05 is out of chronological order for PM-ROUTINE-001"
+        self.assertEqual(STAMPED_EARLY_ENTRY.count(f'("{quoted}")'), 1)
+        self.assertEqual(" ".join(LEDGER_NOTE_STAMPED_EARLY).count(f'("{quoted}")'), 1)
+        config = json.loads(bundled_path("outcome_config.json").read_text("utf-8"))
+        request = json.loads(bundled_path("sample_requests.json").read_text("utf-8"))[0]
+
+        def read(second_at: str) -> dict[str, Any]:
+            events = (("04", "submitted", "2026-09-07T09:20:00Z"), ("05", "acknowledged", second_at))
+            ledger = {
+                "schema": tower.LEDGER_SCHEMA,
+                "as_of_utc": "2026-09-07T10:20:00Z",
+                "events": [
+                    {
+                        "event_id": f"PM-ROUTINE-001-{number}",
+                        "request_id": "PM-ROUTINE-001",
+                        "event_type": event_type,
+                        "occurred_at_utc": at,
+                    }
+                    for number, event_type, at in events
+                ],
+            }
+            return tower.build_outcome_control_tower(
+                [{**request, "id": "PM-ROUTINE-001"}], ledger, config
+            )
+
+        with self.assertRaises(ValueError) as refusal:
+            read("2026-09-07T09:00:00Z")
+        self.assertEqual(str(refusal.exception), quoted)
+        # The same entry at the time of the entry before it is read: the tower takes two
+        # entries of a request at the same time, in v1 as in v2.
+        self.assertEqual(read("2026-09-07T09:20:00Z")["requests"][0]["state"], "acknowledged")
 
     def test_the_other_records_name_both_formats(self) -> None:
         # contracts/README.md: the paragraph on the pilot, sentence for sentence.
