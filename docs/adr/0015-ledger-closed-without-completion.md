@@ -334,6 +334,17 @@ For a v2 ledger without the event the new counts are 0 and the reason of every r
   verify` catches no error of the parent tower: where the view cannot be built it ends in
   a Python traceback and writes no `parent-outcome-view.json`. No scenario script stamps
   a step before the step before it.
+- **The time a rehearsal ledger is read at** (recorded on 2026-12-14, and so before this
+  record). The rehearsal reads its ledger one hour after the latest entry, and
+  `metrics.to_parent_ledger` finds the latest by comparing the times as text. Every
+  scripted time of the three scripts is a whole second in UTC that ends in `Z`, where
+  text and time agree. An entry written with another offset can be the latest in time and
+  not as text. The ledger is then read at a time before that entry, and the parent
+  refuses it. Since this record a closing entry can be such an entry: a withdrawal
+  stamped `08:00:00-05:00` after `work_started` at `09:20:00Z` is written, the ledger is
+  read at `10:20:00Z`, and the store has no parent outcome view. The comparison is left
+  as it is: it sets the `as_of_utc` of every v1 ledger the rehearsal writes, and a v1
+  writer writes what it wrote.
 - **The Pages site** shows the v1 example as before. The v2 example is not published
   there.
 
@@ -364,10 +375,11 @@ decided this case on 2026-12-14.
   start: `acknowledged` and the closing entry at one time.
 - **Corrected in place.** Decision 9 said that the bridge ends the ledger of every such
   matter with the event, at the time of the closing event. It now names the exception.
-  "What stays out" has two more items, each with its day.
-- **Recorded and not changed.** The second of those items was so before this record: an
-  entry stamped before the entry before it stops the view of the store, and `pilot
-  verify` ends in a traceback where the view cannot be built.
+  "What stays out" has three more items, each with its day.
+- **Recorded and not changed.** The second and the third of those items were so before
+  this record: an entry stamped before the entry before it stops the view of the store,
+  `pilot verify` ends in a traceback where the view cannot be built, and the time a
+  rehearsal ledger is read at is found by comparing times as text.
 - **Unchanged.** Both formats, the tower, the three scenario scripts, the dated rehearsal
   of 2026-10-06 and every schema file. A ledger that the bridge wrote on 2026-12-10 and
   the parent read is written as it was.
@@ -375,7 +387,7 @@ decided this case on 2026-12-14.
   store this was shown on, three more closings stamped before the latest entry, such a
   row beside a row that closes, a closing at the time of the latest entry, a closing
   whose time is no time with a time zone, `pilot verify` on such a store, and the
-  closings of the second new item as they were.
+  second and the third new item as they were.
 
 ## Alternatives rejected
 

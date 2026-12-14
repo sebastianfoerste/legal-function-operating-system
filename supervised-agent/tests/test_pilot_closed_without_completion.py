@@ -51,9 +51,16 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 
 
 def _run(
-    service: PilotService, scenario_id: str, last_step: str, matter_id: str | None = None
+    service: PilotService,
+    scenario_id: str,
+    last_step: str,
+    matter_id: str | None = None,
+    stamped: dict[str, str] | None = None,
 ) -> str:
-    """Run a script up to ``last_step``; ``matter_id`` runs it as another matter."""
+    """Run a script up to ``last_step``; ``matter_id`` runs it as another matter.
+
+    ``stamped`` gives a step another scripted time, by its id.
+    """
 
     script = scenario(scenario_id)
     if matter_id is not None:
@@ -62,6 +69,8 @@ def _run(
     for step in script["steps"]:
         if step.get("restart"):
             continue
+        if stamped and step.get("id") in stamped:
+            step = {**step, "at": stamped[step["id"]]}
         record = runner.run_step(script, step)
         assert record["passed"], record
         if step.get("id") == last_step:
@@ -767,6 +776,50 @@ def test_an_entry_stamped_before_the_entry_before_it_stops_the_view_as_before(
     )
 
 
+def test_a_ledger_is_read_at_a_time_found_by_comparing_times_as_text(tmp_path: Path) -> None:
+    # Known and unchanged (ADR 0015, "What stays out"): the rehearsal reads its ledger one
+    # hour after the latest entry and finds the latest by comparing the times as text. An
+    # entry written with another offset can be the latest in time and not as text: 08:00
+    # at -05:00 is 13:00 in UTC, and as text it stands before 09:20 in UTC. The ledger is
+    # then read before that entry, and the parent refuses it.
+    other_offset = "2026-09-07T08:00:00-05:00"
+    as_text, as_time = (
+        sorted([other_offset, "2026-09-07T09:20:00Z"], key=key)[-1]
+        for key in (str, lambda at: datetime.fromisoformat(at.replace("Z", "+00:00")))
+    )
+    assert (as_text, as_time) == ("2026-09-07T09:20:00Z", other_offset)
+    # Since the second format a closing entry can be such an entry. It lies after every
+    # entry of its matter, so it is written.
+    service = make_service(tmp_path / "closing")
+    matter_id = _run(service, "routine", "A06")
+    _command(service, REQUESTER, "withdraw", matter_id, other_offset, note=NOTE)
+    _, ledger = to_parent_ledger(service.store)
+    assert ledger["schema"] == V2
+    assert [(e["event_type"], e["occurred_at_utc"]) for e in ledger["events"][-2:]] == [
+        ("work_started", "2026-09-07T09:20:00Z"),
+        (CLOSED, other_offset),
+    ]
+    assert ledger["as_of_utc"] == "2026-09-07T10:20:00Z"
+    with pytest.raises(ValueError) as refusal:
+        build_parent_outcome_view(service.store)
+    assert str(refusal.value) == f"event {matter_id}-05 occurs after as_of_utc"
+    # It was so before the second format for any other entry: the start of the review
+    # stamped the same way, in a ledger of the first format.
+    service = make_service(tmp_path / "review")
+    matter_id = _run(service, "routine", "A06", stamped={"A06": other_offset})
+    _, ledger = to_parent_ledger(service.store)
+    assert ledger["schema"] == V1
+    assert [(e["event_type"], e["occurred_at_utc"]) for e in ledger["events"][-3:]] == [
+        ("acknowledged", "2026-09-07T09:10:00Z"),
+        ("assigned", other_offset),
+        ("work_started", other_offset),
+    ]
+    assert ledger["as_of_utc"] == "2026-09-07T10:10:00Z"
+    with pytest.raises(ValueError) as refusal:
+        build_parent_outcome_view(service.store)
+    assert str(refusal.value) == f"event {matter_id}-03 occurs after as_of_utc"
+
+
 def test_verify_writes_the_view_of_a_store_with_a_closing_stamped_early(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -903,6 +956,50 @@ def test_a_store_without_such_a_matter_is_written_in_v1_exactly_as_before(tmp_pa
     assert not any("closed_without_completion_reason" in row for row in view["requests"])
 
 
+def test_the_rooms_ledger_of_one_matter_is_v1_unless_the_matter_was_closed_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The writer rule (ADR 0015, Decision 7) for the room's timing: v1 whenever no event
+    # closes the request without completion. The room writes its ledger of one matter
+    # nowhere, and the timing a reviewer reads is the same from either format, so until
+    # 2026-12-14 no test held the rule there: a room that wrote v2 always passed. Here
+    # the ledger is taken as the room hands it to the parent tower.
+    service = make_service(tmp_path)
+    matters = _one_of_each(service)
+    matters["open"] = _run(service, "routine", "A06", matter_id="PM-OPEN-006")
+    # A closing that is not written (stamped before the latest entry) leaves v1 as well.
+    matters["stamped early"] = _run(service, "routine", "A06", matter_id="PM-EARLY-007")
+    _command(
+        service, REQUESTER, "withdraw", matters["stamped early"], "2026-09-07T09:00:00Z", note=NOTE
+    )
+    tower = parent_module("outcome_control_tower")
+    read = tower.build_outcome_control_tower
+    handed: list[dict[str, Any]] = []
+
+    def taken(requests: list[dict[str, Any]], ledger: dict[str, Any], config: Any) -> Any:
+        handed.append(ledger)
+        return read(requests, ledger, config)
+
+    monkeypatch.setattr(tower, "build_outcome_control_tower", taken)
+    formats = {}
+    for name, matter_id in matters.items():
+        handed.clear()
+        timing = _timing(service, matter_id)
+        [ledger] = handed
+        assert {entry["request_id"] for entry in ledger["events"]} == {matter_id}, name
+        assert (CLOSED in _kinds(ledger["events"])) is (ledger["schema"] == V2), name
+        assert timing["available"] is (name != "stamped early"), name
+        formats[name] = ledger["schema"]
+    assert formats == {
+        "delivered": V1,
+        "open": V1,
+        "stamped early": V1,
+        "withdrawn": V2,
+        "declined": V2,
+        "duplicate": V2,
+    }
+
+
 def test_no_scenario_script_closes_a_matter_without_delivery() -> None:
     for scenario_id in ("routine", "specialist-revision", "blocked"):
         commands = {step.get("command") for step in scenario(scenario_id)["steps"]}
@@ -911,13 +1008,16 @@ def test_no_scenario_script_closes_a_matter_without_delivery() -> None:
 
 def test_no_scenario_script_stamps_a_step_before_the_step_before_it() -> None:
     # The bridge compares the time of a closing only (ADR 0015, "What stays out"). The
-    # three scripts give it nothing else to compare: every scripted time is a time in
-    # UTC, and none lies before the one before it.
+    # three scripts give it nothing else to compare: every scripted time is a whole second
+    # in UTC that ends in `Z`, so text and time agree, and none lies before the one
+    # before it.
     for scenario_id in ("routine", "specialist-revision", "blocked"):
         stamped = [step["at"] for step in scenario(scenario_id)["steps"] if step.get("at")]
-        assert len(stamped) > 9 and all(at.endswith("Z") for at in stamped), scenario_id
+        assert len(stamped) > 9, scenario_id
+        for at in stamped:
+            assert re.fullmatch(r"2026-09-\d\dT\d\d:\d\d:\d\dZ", at), (scenario_id, at)
         times = [datetime.fromisoformat(at.replace("Z", "+00:00")) for at in stamped]
-        assert times == sorted(times), scenario_id
+        assert times == sorted(times) and stamped == sorted(stamped), scenario_id
 
 
 # -- the mapping, one event at a time -------------------------------------------------------

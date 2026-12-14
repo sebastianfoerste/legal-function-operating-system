@@ -4173,6 +4173,21 @@ LEDGER_STAYS_OUT_OUT_OF_ORDER = (
     "ends in a Python traceback and writes no `parent-outcome-view.json`.",
     "No scenario script stamps a step before the step before it.",
 )
+LEDGER_STAYS_OUT_READ_AT = (
+    "**The time a rehearsal ledger is read at** (recorded on 2026-12-14, and so before this "
+    "record).",
+    "The rehearsal reads its ledger one hour after the latest entry, and "
+    "`metrics.to_parent_ledger` finds the latest by comparing the times as text.",
+    "Every scripted time of the three scripts is a whole second in UTC that ends in `Z`, where "
+    "text and time agree.",
+    "An entry written with another offset can be the latest in time and not as text.",
+    "The ledger is then read at a time before that entry, and the parent refuses it.",
+    "Since this record a closing entry can be such an entry: a withdrawal stamped "
+    "`08:00:00-05:00` after `work_started` at `09:20:00Z` is written, the ledger is read at "
+    "`10:20:00Z`, and the store has no parent outcome view.",
+    "The comparison is left as it is: it sets the `as_of_utc` of every v1 ledger the rehearsal "
+    "writes, and a v1 writer writes what it wrote.",
+)
 LEDGER_STAYS_OUT = (
     "**v1 is not changed.** A v1 ledger cannot close a request without completion.",
     "A row of a v1 ledger that never completes stays open and is counted as stalled, as "
@@ -4194,6 +4209,7 @@ LEDGER_STAYS_OUT = (
     "time.",
     *LEDGER_STAYS_OUT_STAMPED_EARLY,
     *LEDGER_STAYS_OUT_OUT_OF_ORDER,
+    *LEDGER_STAYS_OUT_READ_AT,
     "**The Pages site** shows the v1 example as before.",
     "The v2 example is not published there.",
 )
@@ -4231,18 +4247,19 @@ LEDGER_NOTE_STAMPED_EARLY = (
     "**Corrected in place.** Decision 9 said that the bridge ends the ledger of every such "
     "matter with the event, at the time of the closing event.",
     "It now names the exception.",
-    '"What stays out" has two more items, each with its day.',
-    "**Recorded and not changed.** The second of those items was so before this record: an "
-    "entry stamped before the entry before it stops the view of the store, and `pilot verify` "
-    "ends in a traceback where the view cannot be built.",
+    '"What stays out" has three more items, each with its day.',
+    "**Recorded and not changed.** The second and the third of those items were so before "
+    "this record: an entry stamped before the entry before it stops the view of the store, "
+    "`pilot verify` ends in a traceback where the view cannot be built, and the time a "
+    "rehearsal ledger is read at is found by comparing times as text.",
     "**Unchanged.** Both formats, the tower, the three scenario scripts, the dated rehearsal of "
     "2026-10-06 and every schema file.",
     "A ledger that the bridge wrote on 2026-12-10 and the parent read is written as it was.",
     "**Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds the "
     "store this was shown on, three more closings stamped before the latest entry, such a row "
     "beside a row that closes, a closing at the time of the latest entry, a closing whose time "
-    "is no time with a time zone, `pilot verify` on such a store, and the closings of the "
-    "second new item as they were.",
+    "is no time with a time zone, `pilot verify` on such a store, and the second and the "
+    "third new item as they were.",
 )
 # The changelog entry of that note, in full, and what the entry on the second format says
 # of it since.
@@ -4283,6 +4300,9 @@ STAMPED_EARLY_ENTRY = (
     "and stamped before the entry before it that entry stops the view of the store as it did "
     "before the second format. "
     "`pilot verify` still ends in a traceback where the view cannot be built. "
+    "And the rehearsal still finds the latest entry, one hour after which it reads its ledger, "
+    "by comparing times as text: an entry written with another offset than the others, a "
+    "closing entry among them, can lie after that time and stop the view. "
     "A note of 2026-12-14 in ADR 0015 records the case, and Decision 9 of that record is "
     "corrected in place. "
     "The runbook and the capability record say it where they describe the row. "
@@ -4430,6 +4450,30 @@ LEDGER_ENTRY_NAME = (
     "Outcome control tower and pilot: a second service-event ledger format closes a request "
     "without completion"
 )
+# The changelog entry on two tests of the second format that held less than the record
+# says, in full (2026-12-14).
+TWO_TESTS_ENTRY = (
+    "- Two tests of 2026-12-10 held less than the record of the second ledger format says. "
+    "[ADR 0015](docs/adr/0015-ledger-closed-without-completion.md) and the entry "
+    f'"{LEDGER_ENTRY_NAME}" say '
+    "that `make check-generated` compares the tower's output for the bundled v2 example. "
+    "The test of it looked for two names in the text of `scripts/check_generated.py` and "
+    "did not run the script, so a check that wrote the v2 example and compared none of its "
+    "three files passed the suite. "
+    "`tests/test_service_event_ledger_v2.py` now runs the check on a copy of the committed "
+    "v2 example and of the bundled data: it passes on the copy as it is, and it fails on each "
+    "of the three files when the file is changed and when it is missing. "
+    "No test held the writer rule of that record, v1 whenever no event closes a request "
+    "without completion, for the review room's ledger of one matter. "
+    "That ledger is written nowhere and the timing reads the same from either format, so a "
+    "room that wrote v2 for every matter passed the pilot's suite. "
+    "`supervised-agent/tests/test_pilot_closed_without_completion.py` now takes the ledger "
+    "as the room hands it to the tower: v1 for an open matter, for a delivered one and for "
+    "one whose closing was not written, and v2 for a withdrawn, a declined and a duplicate "
+    "one. "
+    "An independent review of the second format found both. "
+    "No behaviour changes with these two."
+)
 DRAFTS_ENTRY_NAME = (
     "Pilot: a scripted draft that never reached legal no longer stops the parent outcome view "
     "for every other matter"
@@ -4553,7 +4597,11 @@ class LedgerRecordTest(unittest.TestCase):
         )
         self.assertEqual(
             [sentence for sentence in LEDGER_STAYS_OUT if "2026-12-14" in sentence],
-            [LEDGER_STAYS_OUT_STAMPED_EARLY[0], LEDGER_STAYS_OUT_OUT_OF_ORDER[0]],
+            [
+                LEDGER_STAYS_OUT_STAMPED_EARLY[0],
+                LEDGER_STAYS_OUT_OUT_OF_ORDER[0],
+                LEDGER_STAYS_OUT_READ_AT[0],
+            ],
         )
         self.assertNotIn("2026-12-14", text.split("\n## Decision\n", 1)[0])
         # Plain sentences: no dash that stands for a comma or a colon.
@@ -4789,6 +4837,33 @@ class LedgerRecordTest(unittest.TestCase):
         # The same entry at the time of the entry before it is read: the tower takes two
         # entries of a request at the same time, in v1 as in v2.
         self.assertEqual(read("2026-09-07T09:20:00Z")["requests"][0]["state"], "acknowledged")
+
+    def test_the_changelog_says_which_tests_held_less_than_the_record(self) -> None:
+        # The entry is held in full and stands on top of the entry of the same day, which
+        # was the first one under Fixed until then. It names the entry on the second
+        # format by its opening words.
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(TWO_TESTS_ENTRY), 1)
+        self.assertLess(fixed.index(TWO_TESTS_ENTRY), fixed.index(STAMPED_EARLY_ENTRY))
+        self.assertEqual(TWO_TESTS_ENTRY.count(f'and the entry "{LEDGER_ENTRY_NAME}" say'), 1)
+        # What it says of the record is what the record says.
+        self.assertIn("`make check-generated` compares it.", LEDGER_FORMAT_PROSE[-1])
+        [rule] = [s for s in LEDGER_DECISION if s.startswith("**A writer writes v1 whenever ")]
+        self.assertIn("v1 whenever none of them is `closed_without_completion`", rule)
+        # The two test files it names hold the two tests.
+        for path, test in (
+            (
+                "tests/test_service_event_ledger_v2.py",
+                "def test_the_check_of_the_generated_examples_compares_the_v2_example(",
+            ),
+            (
+                "supervised-agent/tests/test_pilot_closed_without_completion.py",
+                "def test_the_rooms_ledger_of_one_matter_is_v1_unless_the_matter_was_closed_so(",
+            ),
+        ):
+            with self.subTest(path):
+                self.assertIn(f"`{path}` now ", TWO_TESTS_ENTRY)
+                self.assertEqual((ROOT / path).read_text(encoding="utf-8").count(test), 1)
 
     def test_the_other_records_name_both_formats(self) -> None:
         # contracts/README.md: the paragraph on the pilot, sentence for sentence.

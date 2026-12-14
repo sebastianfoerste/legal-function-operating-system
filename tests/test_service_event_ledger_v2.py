@@ -10,13 +10,17 @@ Everything here is synthetic.
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from types import ModuleType
 from typing import Any
+from unittest import mock
 
 from legal_function_os import outcome_control_tower as tower_module
 from legal_function_os.bundled import bundled_path
@@ -882,6 +886,14 @@ def _run(argv: list[str]) -> tuple[int, str, str]:
     return code, stdout.getvalue(), stderr.getvalue()
 
 
+def _script(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class BundledExampleTest(unittest.TestCase):
     """The bundled v2 ledger and the output `make demo` writes for it."""
 
@@ -1022,9 +1034,62 @@ class BundledExampleTest(unittest.TestCase):
             "examples/service-event-ledger-v2",
             makefile,
         )
-        check = (ROOT / "scripts" / "check_generated.py").read_text(encoding="utf-8")
-        self.assertIn('"service_events_v2.json"', check)
-        self.assertIn('"service-event-ledger-v2"', check)
+        self.assertIn(
+            "check-generated:\n\t@PYTHONPATH=$(PYTHONPATH) $(PYTHON) scripts/check_generated.py\n",
+            makefile,
+        )
+
+    def test_the_check_of_the_generated_examples_compares_the_v2_example(self) -> None:
+        # `make check-generated` runs scripts/check_generated.py, which writes every
+        # example anew and compares it with the committed one. Until 2026-12-14 the test
+        # above looked for two names in the text of that script and did not run it, so a
+        # check that wrote the v2 example and compared none of its three files passed.
+        # Here the check runs on a copy of the committed v2 example and of the bundled
+        # data: it passes on the copy as it is, and it fails on each of the three files
+        # when the file is changed and when it is missing. The names of the other
+        # examples are taken out for these runs, so this test fails for the v2 example
+        # only; the check still writes them. The repository's own files are only read.
+        check = _script("check_generated")
+        names = tuple(f"service-event-ledger-v2/{name}" for name in ARTIFACTS)
+        self.assertEqual(sorted(check.LEDGER_V2_EXPECTED), sorted(names))
+        self.assertIn("legal-outcome-control-tower.json", check.EXPECTED)
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "repository"
+            (copy / "examples" / "service-event-ledger-v2").mkdir(parents=True)
+            for name in names:
+                shutil.copyfile(EXAMPLES / name, copy / "examples" / name)
+            shutil.copytree(
+                DATA,
+                copy / "src" / "legal_function_os" / "data",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+
+            def run() -> tuple[int, str]:
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+                    with mock.patch.multiple(check, ROOT=copy, EXPECTED=()):
+                        code = check.main()
+                return code, said.getvalue()
+
+            code, said = run()
+            self.assertEqual(code, 0, said)
+            self.assertTrue(said.endswith("generated-artifact check passed\n"), said)
+            for name in names:
+                with self.subTest(name):
+                    committed = copy / "examples" / name
+                    kept = committed.read_bytes()
+                    committed.write_bytes(kept + b"\n")
+                    code, said = run()
+                    self.assertEqual(code, 1, said)
+                    self.assertIn(f"generated artifact drift: examples/{name}\n", said)
+                    self.assertNotIn("generated-artifact check passed", said)
+                    committed.unlink()
+                    code, said = run()
+                    self.assertEqual(code, 1, said)
+                    self.assertIn(f"missing committed artifact: examples/{name}\n", said)
+                    committed.write_bytes(kept)
+            code, said = run()
+            self.assertEqual(code, 0, said)
 
     def test_the_module_names_nothing_else_for_the_formats(self) -> None:
         # The tower's module is the one definition of both formats: no other module of the
