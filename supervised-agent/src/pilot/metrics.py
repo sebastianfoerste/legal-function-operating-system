@@ -510,13 +510,27 @@ def to_parent_ledger(store: PilotStore) -> tuple[list[dict[str, Any]], dict[str,
             "the ledger starts a request at its scripted submission"
         )
     latest = max((e["occurred_at_utc"] for e in ledger_events), default=None)
+    # The first format whenever no matter was closed without delivery, so a store without
+    # one is written exactly as before. The second format only when one was (ADR 0015).
+    tower = parent_module("outcome_control_tower")
+    schema = tower.ledger_schema_for(ledger_events)
+    if schema != tower.LEDGER_SCHEMA:
+        # The ledger is read one hour after its latest entry. The line above finds that
+        # entry by comparing the times as text and stays as it is for the first format: it
+        # sets the ``as_of_utc`` of every v1 ledger, and a v1 writer writes what it wrote.
+        # A ledger with a closing entry compares them as times, so no entry written with
+        # another offset lies after the time the ledger is read at (ADR 0015, note of
+        # 2026-12-14). Of entries at one moment the latest as text is taken, so a ledger
+        # in which text and time agree on the latest entry is read at the time it was read
+        # at. An entry whose time is no time with a zone is not compared: the parent
+        # refuses the ledger for it.
+        timed = ((parse_time(e["occurred_at_utc"]), e["occurred_at_utc"]) for e in ledger_events)
+        latest = max(((m, t) for m, t in timed if m is not None), default=(None, None))[1]
     as_of = (
         (_parse(latest) + timedelta(hours=1)).isoformat().replace("+00:00", "Z") if latest else ""
     )
-    # The first format whenever no matter was closed without delivery, so a store without
-    # one is written exactly as before. The second format only when one was (ADR 0015).
     ledger = {
-        "schema": parent_module("outcome_control_tower").ledger_schema_for(ledger_events),
+        "schema": schema,
         "as_of_utc": as_of,
         "events": ledger_events,
     }

@@ -13,6 +13,8 @@ only when the ledger holds one. A store without such a matter is written in the 
 format exactly as before. Since 2026-12-14 it writes no closing entry at a time the
 parent would refuse the whole ledger for: a closing stamped before the latest ledger
 entry of its matter leaves the row open, as before (the note of that day in ADR 0015).
+Since the same day a ledger with a closing entry is read one hour after its latest entry
+as a time, and a ledger without one is read at the time it was read at.
 Everything here is synthetic.
 """
 
@@ -776,48 +778,256 @@ def test_an_entry_stamped_before_the_entry_before_it_stops_the_view_as_before(
     )
 
 
-def test_a_ledger_is_read_at_a_time_found_by_comparing_times_as_text(tmp_path: Path) -> None:
-    # Known and unchanged (ADR 0015, "What stays out"): the rehearsal reads its ledger one
-    # hour after the latest entry and finds the latest by comparing the times as text. An
-    # entry written with another offset can be the latest in time and not as text: 08:00
-    # at -05:00 is 13:00 in UTC, and as text it stands before 09:20 in UTC. The ledger is
-    # then read before that entry, and the parent refuses it.
-    other_offset = "2026-09-07T08:00:00-05:00"
-    as_text, as_time = (
-        sorted([other_offset, "2026-09-07T09:20:00Z"], key=key)[-1]
-        for key in (str, lambda at: datetime.fromisoformat(at.replace("Z", "+00:00")))
-    )
-    assert (as_text, as_time) == ("2026-09-07T09:20:00Z", other_offset)
-    # Since the second format a closing entry can be such an entry. It lies after every
-    # entry of its matter, so it is written.
-    service = make_service(tmp_path / "closing")
+# -- the time a rehearsal ledger is read at (2026-12-14) -----------------------------------
+
+# The rehearsal reads its ledger one hour after the latest entry. Until 2026-12-14 it found
+# the latest entry of every ledger by comparing the times as text, and the note of that day
+# in ADR 0015 recorded it as a limit. The owner's delegate decided it the same day: a ledger
+# with a closing entry, which is written in the second format, compares the times as times,
+# and a ledger without one, which is written in the first format, is written as it was.
+#
+# A withdrawal of the first script's matter in review, where the ledger ends with
+# `work_started` at 09:20:00Z: (its scripted time, the time the ledger is read at).
+READ_AT = {
+    # A whole second in UTC that ends in `Z`, as every scripted time of the three scripts
+    # is: the read time is written as it was.
+    "after the latest entry, in UTC": ("2026-09-07T09:40:00Z", "2026-09-07T10:40:00Z"),
+    # The store the limit was shown on. 08:00 at -05:00 is 13:00 in UTC, and as text it
+    # stands before 09:20 in UTC. The read time carries the offset of the latest entry.
+    "after it, with another offset": ("2026-09-07T08:00:00-05:00", "2026-09-07T09:00:00-05:00"),
+    # 10:00 in UTC. Until 2026-12-14 this ledger was read at 10:20:00Z, twenty minutes
+    # after its latest entry, and the view was built.
+    "after it and within the hour, with another offset": (
+        "2026-09-07T05:00:00-05:00",
+        "2026-09-07T06:00:00-05:00",
+    ),
+    # A fraction of a second is kept. As text, a time that ends in `.500000Z` stands
+    # before the same second that ends in `Z`, so this ledger was read at 10:20:00Z.
+    "half a second after it": ("2026-09-07T09:20:00.500000Z", "2026-09-07T10:20:00.500000Z"),
+    # An offset of zero is written `Z`.
+    "after it, with an offset of zero": ("2026-09-07T09:40:00+00:00", "2026-09-07T10:40:00Z"),
+    # The moment of the latest entry in another offset. Of entries at one moment the
+    # latest as text is taken, here the closing entry, as it was before that day.
+    "at its moment, with another offset": (
+        "2026-09-07T11:20:00+02:00",
+        "2026-09-07T12:20:00+02:00",
+    ),
+    "at its moment, with an offset of zero": ("2026-09-07T09:20:00+00:00", "2026-09-07T10:20:00Z"),
+}
+
+
+def _moment(at: str) -> datetime:
+    return datetime.fromisoformat(at.replace("Z", "+00:00"))
+
+
+@pytest.mark.parametrize("case", sorted(READ_AT))
+def test_a_ledger_with_a_closing_entry_is_read_one_hour_after_its_latest_entry_as_a_time(
+    tmp_path: Path, case: str
+) -> None:
+    at, read_at = READ_AT[case]
+    service = make_service(tmp_path)
     matter_id = _run(service, "routine", "A06")
-    _command(service, REQUESTER, "withdraw", matter_id, other_offset, note=NOTE)
+    _command(service, REQUESTER, "withdraw", matter_id, at, note=NOTE)
+
     _, ledger = to_parent_ledger(service.store)
     assert ledger["schema"] == V2
     assert [(e["event_type"], e["occurred_at_utc"]) for e in ledger["events"][-2:]] == [
         ("work_started", "2026-09-07T09:20:00Z"),
-        (CLOSED, other_offset),
+        (CLOSED, at),
     ]
-    assert ledger["as_of_utc"] == "2026-09-07T10:20:00Z"
+    assert ledger["as_of_utc"] == read_at
+    # It is one hour after the closing entry, which no entry of the ledger is later than,
+    # so it lies before no entry.
+    assert _moment(read_at) - _moment(at) == timedelta(hours=1)
+    assert all(_moment(e["occurred_at_utc"]) <= _moment(at) for e in ledger["events"])
+    # The parent reads the ledger at that time: the view is built, and the row is closed
+    # as withdrawn.
+    view = build_parent_outcome_view(service.store)
+    assert view["schema"] == "legal-function-os.outcome-control-tower.v2"
+    assert view["generated_at_utc"] == _moment(read_at).isoformat()
+    [row] = view["requests"]
+    assert (row["state"], row["closed_without_completion_reason"]) == (CLOSED, "withdrawn")
+    assert (row["stalled"], row["resolution_sla"]) == (False, "not_applicable")
+    assert datetime.fromisoformat(row["last_event_at_utc"]) == _moment(at)
+
+
+def test_the_store_the_limit_was_shown_on_has_a_view_with_the_row_closed(tmp_path: Path) -> None:
+    # The first script up to `work_started` at 09:20:00Z, then a withdrawal stamped 08:00
+    # at -05:00, which is 13:00 in UTC. As text the entry at 09:20 is the latest, as a time
+    # the closing entry is.
+    other_offset = "2026-09-07T08:00:00-05:00"
+    as_text, as_time = (
+        sorted([other_offset, "2026-09-07T09:20:00Z"], key=key)[-1] for key in (str, _moment)
+    )
+    assert (as_text, as_time) == ("2026-09-07T09:20:00Z", other_offset)
+    service = make_service(tmp_path)
+    matter_id = _run(service, "routine", "A06")
+    _, before = to_parent_ledger(service.store)
+    assert (before["schema"], before["as_of_utc"]) == (V1, "2026-09-07T10:20:00Z")
+    _command(service, REQUESTER, "withdraw", matter_id, other_offset, note=NOTE)
+
+    requests, ledger = to_parent_ledger(service.store)
+    assert ledger["schema"] == V2
+    assert ledger["events"][:-1] == before["events"]
+    assert (ledger["events"][-1]["event_type"], ledger["events"][-1]["occurred_at_utc"]) == (
+        CLOSED,
+        other_offset,
+    )
+    # Read one hour after the closing entry: 14:00 in UTC, written with its offset.
+    assert ledger["as_of_utc"] == "2026-09-07T09:00:00-05:00"
+    assert _moment(ledger["as_of_utc"]) == _moment("2026-09-07T14:00:00Z")
+    view = build_parent_outcome_view(service.store)
+    assert view["schema"] == "legal-function-os.outcome-control-tower.v2"
+    summary = view["executive_summary"]
+    assert (summary["requests"], summary["open_requests"]) == (1, 0)
+    assert summary["closed_without_completion_by_reason"] == {
+        "declined": 0,
+        "duplicate": 0,
+        "withdrawn": 1,
+    }
+    row = _row(service, matter_id)
+    assert (row["state"], row["closed_without_completion_reason"]) == (CLOSED, "withdrawn")
+    assert (row["stalled"], row["resolution_sla"]) == (False, "not_applicable")
+    assert datetime.fromisoformat(row["last_event_at_utc"]) == _moment(other_offset)
+    # Until 2026-12-14 this ledger was read at 10:20:00Z, one hour after the latest entry
+    # as text. The parent refuses the same ledger read at that time, and the store had no
+    # parent outcome view.
+    tower = parent_module("outcome_control_tower")
+    config = json.loads(
+        parent_module("bundled").bundled_path("outcome_config.json").read_text("utf-8")
+    )
     with pytest.raises(ValueError) as refusal:
-        build_parent_outcome_view(service.store)
+        tower.build_outcome_control_tower(
+            requests, {**ledger, "as_of_utc": "2026-09-07T10:20:00Z"}, config
+        )
     assert str(refusal.value) == f"event {matter_id}-05 occurs after as_of_utc"
-    # It was so before the second format for any other entry: the start of the review
-    # stamped the same way, in a ledger of the first format.
-    service = make_service(tmp_path / "review")
-    matter_id = _run(service, "routine", "A06", stamped={"A06": other_offset})
+    # The room's ledger of one matter has no such comparison: it reads a closed matter at
+    # the time of its closing event, in UTC, and had a timing for this matter before.
+    timing = _timing(service, matter_id)
+    assert (timing["available"], timing["open"]) == (True, False)
+    assert (timing["as_of"], timing["measured_to"]) == (
+        "2026-09-07T13:00:00Z",
+        "2026-09-07T13:00:00Z",
+    )
+
+
+def test_every_entry_of_a_ledger_with_a_closing_entry_is_compared_as_a_time(
+    tmp_path: Path,
+) -> None:
+    # The comparison is the ledger's, not the closing entry's. A declined matter closes at
+    # 11:30:00Z, and the review of another matter starts at 08:00 at -05:00 the same day,
+    # which is 13:00 in UTC. As text the closing entry is the latest, as a time the start
+    # of the review is. Until 2026-12-14 the ledger was read at 12:30:00Z and refused
+    # ("event PM-ROUTINE-001-03 occurs after as_of_utc").
+    other_offset = "2026-09-08T08:00:00-05:00"
+    service = make_service(tmp_path / "another entry")
+    declined = _run(service, "blocked", "C03")
+    _command(service, OWNER, "decline", declined, "2026-09-08T11:30:00Z", reason=REASON)
+    open_matter = _run(service, "routine", "A06", stamped={"A06": other_offset})
     _, ledger = to_parent_ledger(service.store)
-    assert ledger["schema"] == V1
-    assert [(e["event_type"], e["occurred_at_utc"]) for e in ledger["events"][-3:]] == [
-        ("acknowledged", "2026-09-07T09:10:00Z"),
-        ("assigned", other_offset),
-        ("work_started", other_offset),
-    ]
-    assert ledger["as_of_utc"] == "2026-09-07T10:10:00Z"
-    with pytest.raises(ValueError) as refusal:
-        build_parent_outcome_view(service.store)
-    assert str(refusal.value) == f"event {matter_id}-03 occurs after as_of_utc"
+    assert ledger["schema"] == V2
+    assert max(e["occurred_at_utc"] for e in ledger["events"]) == "2026-09-08T11:30:00Z"
+    assert ledger["as_of_utc"] == "2026-09-08T09:00:00-05:00"
+    rows = {row["request_id"]: row for row in build_parent_outcome_view(service.store)["requests"]}
+    assert (rows[declined]["state"], rows[declined]["closed_without_completion_reason"]) == (
+        CLOSED,
+        "declined",
+    )
+    assert rows[open_matter]["state"] == "work_started"
+    assert datetime.fromisoformat(rows[open_matter]["last_event_at_utc"]) == _moment(other_offset)
+
+    # An entry whose time is no time with a time zone is not compared. The ledger is read
+    # one hour after the latest entry that has a time, and the parent refuses it for the
+    # entry it cannot read, by its id. Such an entry stopped the view before as well.
+    for name, stamp, refusal in (
+        ("no zone", "2026-09-08T12:00:00", "must include a timezone"),
+        ("no time", "not a time", "must be an ISO-8601 timestamp"),
+    ):
+        service = make_service(tmp_path / name)
+        declined = _run(service, "blocked", "C03")
+        _command(service, OWNER, "decline", declined, "2026-09-08T11:30:00Z", reason=REASON)
+        unread = _run(service, "routine", "A06", stamped={"A06": stamp})
+        _, ledger = to_parent_ledger(service.store)
+        assert (ledger["schema"], ledger["as_of_utc"]) == (V2, "2026-09-08T12:30:00Z")
+        with pytest.raises(ValueError) as refused:
+            build_parent_outcome_view(service.store)
+        assert str(refused.value) == f"{unread}-03.occurred_at_utc {refusal}"
+
+
+# Four ledgers of the first format as `json.dumps(ledger, indent=2)` wrote them before the
+# second format and writes them now: their SHA-256. (the scripted time of the start of the
+# review in place of 09:20:00Z, or None; the time the ledger is read at; the hash.) In the
+# first three the latest entry as text is not the latest as a time.
+READ_AT_V1 = {
+    # Entries at 09:20:00Z and, in a second matter, at 09:20:00.500000Z. As text the whole
+    # second is the later one. As times the ledger would be read at 10:20:00.500000Z.
+    "a whole second and half a second later": (
+        None,
+        "2026-09-07T10:20:00Z",
+        "55855eee6155202ee8285edae99bd91df253c93ef3e95632d6b1b96e01debb85",
+    ),
+    # 04:40 at -05:00 is 09:40 in UTC, the latest entry as a time. As text the entry
+    # before it, at 09:10:00Z, is the latest. As times the ledger would be read at
+    # 05:40:00-05:00.
+    "another offset, within the hour": (
+        "2026-09-07T04:40:00-05:00",
+        "2026-09-07T10:10:00Z",
+        "51a5b6421f5455a3420b4fcf39057fb8a8720fd853cd6f73fe199c66ea57e9fd",
+    ),
+    # 08:00 at -05:00 is 13:00 in UTC: the ledger is read before that entry.
+    "another offset, more than an hour later": (
+        "2026-09-07T08:00:00-05:00",
+        "2026-09-07T10:10:00Z",
+        "8112819cd8066bce343fff60144858726b625fbf0a3f38887f22d9b5ee61d07f",
+    ),
+    # 11:20 at +02:00 is 09:20 in UTC, the latest entry as text and as a time. The read
+    # time carries the offset of that entry, in the first format as in the second.
+    "another offset, the latest as text too": (
+        "2026-09-07T11:20:00+02:00",
+        "2026-09-07T12:20:00+02:00",
+        "8d737b4b28348c4f282a52fff44f98caeb462bdc6f792f601ea67932da0efde4",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(READ_AT_V1))
+def test_a_ledger_without_a_closing_entry_is_read_at_the_time_it_was_read_at(
+    tmp_path: Path, case: str
+) -> None:
+    # Known and unchanged (ADR 0015, "What stays out"): a ledger without a closing entry
+    # is written in the first format, and a v1 writer writes what it wrote. It finds its
+    # latest entry by comparing the times as text, as before the second format.
+    review_started, read_at, sha256 = READ_AT_V1[case]
+    service = make_service(tmp_path)
+    matter_id = _run(
+        service, "routine", "A06", stamped={"A06": review_started} if review_started else None
+    )
+    if review_started is None:
+        half = "2026-09-07T09:20:00.500000Z"
+        _run(service, "routine", "A02", matter_id="PM-HALF-002", stamped={"A02": half})
+    _, ledger = to_parent_ledger(service.store)
+    assert ledger["schema"] == V1 and CLOSED not in _kinds(ledger["events"])
+    times = [e["occurred_at_utc"] for e in ledger["events"]]
+    as_text, as_time = max(times), max(times, key=_moment)
+    agree = case == "another offset, the latest as text too"
+    assert (_moment(as_text) < _moment(as_time)) is not agree
+    assert ledger["as_of_utc"] == read_at
+    assert _moment(read_at) == _moment(as_text) + timedelta(hours=1)
+    text = json.dumps(ledger, indent=2)
+    assert hashlib.sha256(text.encode("utf-8")).hexdigest() == sha256
+
+    if case == "another offset, more than an hour later":
+        # The failure of the first format stays as recorded: the ledger is read before its
+        # latest entry as a time, and the parent refuses it.
+        assert ledger["events"][-1]["occurred_at_utc"] == review_started
+        with pytest.raises(ValueError) as refusal:
+            build_parent_outcome_view(service.store)
+        assert str(refusal.value) == f"event {matter_id}-03 occurs after as_of_utc"
+    else:
+        view = build_parent_outcome_view(service.store)
+        assert view["schema"] == "legal-function-os.outcome-control-tower.v1"
+        assert view["generated_at_utc"] == _moment(read_at).isoformat()
+        assert _row(service, matter_id)["state"] == "work_started"
 
 
 def test_verify_writes_the_view_of_a_store_with_a_closing_stamped_early(

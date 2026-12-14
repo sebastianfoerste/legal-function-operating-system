@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -3947,6 +3948,16 @@ LEDGER_DECISION_9_CORRECTED = (
     "A closing at exactly the time of the latest entry is written.",
     "The note of 2026-12-14 says why.",
 )
+# What Decision 10 says since 2026-12-14 of the time a rehearsal ledger is read at, below
+# the sentences of 2026-12-10, which stand.
+LEDGER_DECISION_10_ADDED = (
+    "Added on 2026-12-14: the rehearsal reads its ledger one hour after the latest entry, and "
+    "for a ledger it writes in v2 `metrics.to_parent_ledger` finds the latest by comparing the "
+    "times as times.",
+    "For a ledger it writes in v1 it finds the latest by comparing them as text, as before.",
+    "The owner's delegate decided it that day, and the note of 2026-12-14 says what it "
+    "changes.",
+)
 LEDGER_DECISION = (
     "**A second format.** `legal-function-os.service-event-ledger.v2` is v1 plus one event "
     "type, `closed_without_completion`.",
@@ -3996,6 +4007,7 @@ LEDGER_DECISION = (
     "event at the scripted time of the closing event and writes the ledger in v2 only when a "
     "matter of the store was closed so.",
     "A store without such a matter is written in v1 exactly as before.",
+    *LEDGER_DECISION_10_ADDED,
 )
 LEDGER_FORMAT_PROSE = (
     "A ledger is one JSON object.",
@@ -4141,7 +4153,7 @@ LEDGER_CONSEQUENCES = (
     "`tests/test_research_docs.py` holds this record, its row in the index and the note in ADR "
     "0010.",
 )
-# The two items "What stays out" has since 2026-12-14, each with its day.
+# The three items "What stays out" has since 2026-12-14, each with its day.
 LEDGER_STAYS_OUT_STAMPED_EARLY = (
     "**A closing stamped before the latest entry of its matter** (added on 2026-12-14).",
     "The parent refuses a whole ledger in which an entry of a request is earlier than the "
@@ -4173,20 +4185,24 @@ LEDGER_STAYS_OUT_OUT_OF_ORDER = (
     "ends in a Python traceback and writes no `parent-outcome-view.json`.",
     "No scenario script stamps a step before the step before it.",
 )
+# The third of them names what remains since the decision of the same day: the v1 case.
 LEDGER_STAYS_OUT_READ_AT = (
-    "**The time a rehearsal ledger is read at** (recorded on 2026-12-14, and so before this "
-    "record).",
-    "The rehearsal reads its ledger one hour after the latest entry, and "
-    "`metrics.to_parent_ledger` finds the latest by comparing the times as text.",
+    "**The time a v1 rehearsal ledger is read at** (recorded on 2026-12-14 for every rehearsal "
+    "ledger, and so before this record; a decision of the same day leaves it for v1 only).",
+    "The rehearsal reads its ledger one hour after the latest entry, and for a ledger it "
+    "writes in v1 `metrics.to_parent_ledger` finds the latest by comparing the times as text.",
     "Every scripted time of the three scripts is a whole second in UTC that ends in `Z`, where "
     "text and time agree.",
     "An entry written with another offset can be the latest in time and not as text.",
-    "The ledger is then read at a time before that entry, and the parent refuses it.",
-    "Since this record a closing entry can be such an entry: a withdrawal stamped "
-    "`08:00:00-05:00` after `work_started` at `09:20:00Z` is written, the ledger is read at "
-    "`10:20:00Z`, and the store has no parent outcome view.",
-    "The comparison is left as it is: it sets the `as_of_utc` of every v1 ledger the rehearsal "
-    "writes, and a v1 writer writes what it wrote.",
+    "The ledger is then read at a time before that entry, and the parent refuses it: where the "
+    "start of the review is stamped `08:00:00-05:00` after `acknowledged` at `09:10:00Z`, the "
+    "ledger is read at `10:10:00Z`, and the store has no parent outcome view.",
+    "The comparison is left as it is for v1: it sets the `as_of_utc` of every v1 ledger the "
+    "rehearsal writes, and a v1 writer writes what it wrote.",
+    "With entries at `09:20:00Z` and `09:20:00.500000Z` a v1 ledger is read at `10:20:00Z`, "
+    "and compared as times it would be read at `10:20:00.500000Z`.",
+    "A ledger with a closing entry is written in v2 and compares the times as times (Decision "
+    "10), so a closing entry is no such entry any more.",
 )
 LEDGER_STAYS_OUT = (
     "**v1 is not changed.** A v1 ledger cannot close a request without completion.",
@@ -4212,6 +4228,45 @@ LEDGER_STAYS_OUT = (
     *LEDGER_STAYS_OUT_READ_AT,
     "**The Pages site** shows the v1 example as before.",
     "The v2 example is not published there.",
+)
+# What the note of 2026-12-14 says of the time a ledger is read at. The third new item of
+# "What stays out" was recorded as a limit first; the owner's delegate decided it the same
+# day, and these three items say what was decided and built.
+LEDGER_NOTE_READ_AT = (
+    "**Recorded as a limit, then decided and changed for v2.** The third of those items was "
+    "first recorded on this day as a limit of every rehearsal ledger.",
+    "It named a closing entry: a withdrawal stamped `08:00:00-05:00`, which is 13:00 in UTC, "
+    "after `work_started` at `09:20:00Z` was written, the ledger was read at `10:20:00Z`, the "
+    'parent refused it ("event PM-ROUTINE-001-05 occurs after as_of_utc"), and the store had '
+    "no parent outcome view.",
+    "Before this record the same store gave a view with the row open.",
+    "The owner's delegate decided it on 2026-12-14: compare as times for v2 ledgers only.",
+    "A ledger that holds a closing entry is written in v2, and `metrics.to_parent_ledger` now "
+    "sets the time it is read at one hour after its latest entry as a time.",
+    "That store has a view, its ledger is read at `09:00:00-05:00`, which is 14:00 in UTC, and "
+    "its row is closed as withdrawn.",
+    "Every entry of such a ledger is compared, not the closing entry alone.",
+    "**What the read time of a v2 ledger looks like.** It is written as before: one hour after "
+    "the latest entry, in the offset of that entry, with `Z` for an offset of zero and with "
+    "its fraction of a second.",
+    "Of entries at one moment the latest as text is taken.",
+    "A v2 ledger in which text and time agree on the latest entry is therefore read at the "
+    "time it was read at.",
+    "They agree where every time is written as the three scripts write theirs, a whole second "
+    "in UTC that ends in `Z`.",
+    "Where they do not agree, a ledger that the parent read is now read later: a closing at "
+    "`09:20:00.500000Z` after `work_started` at `09:20:00Z` is read at `10:20:00.500000Z` and "
+    "was read at `10:20:00Z`.",
+    "An entry whose time is not a time with a time zone is not compared.",
+    "The parent refuses the ledger for that entry, and such a store had no view before either.",
+    "**What stays for v1.** A ledger without a closing entry is written in v1, byte for byte "
+    "as before: the line that compares the times as text is the line it was.",
+    "Comparing as times for every ledger was not chosen, because it would change what a v1 "
+    "writer writes.",
+    "The limit stays for v1, and the third of those items now names that case only.",
+    "Decision 10 has the rule.",
+    "The room's ledger of one matter needed no change: `timing.matter_timing` has compared "
+    "times as times since it was written.",
 )
 # The note of 2026-12-14, which stands below "What stays out" and before the alternatives.
 LEDGER_NOTE_STAMPED_EARLY = (
@@ -4248,23 +4303,38 @@ LEDGER_NOTE_STAMPED_EARLY = (
     "matter with the event, at the time of the closing event.",
     "It now names the exception.",
     '"What stays out" has three more items, each with its day.',
-    "**Recorded and not changed.** The second and the third of those items were so before "
-    "this record: an entry stamped before the entry before it stops the view of the store, "
-    "`pilot verify` ends in a traceback where the view cannot be built, and the time a "
-    "rehearsal ledger is read at is found by comparing times as text.",
+    "**Recorded and not changed.** The second of those items was so before this record: an "
+    "entry stamped before the entry before it stops the view of the store, and `pilot verify` "
+    "ends in a traceback where the view cannot be built.",
+    "The third was so before this record as well, and it is not changed for a v1 ledger: the "
+    "time such a ledger is read at is found by comparing times as text.",
+    *LEDGER_NOTE_READ_AT,
     "**Unchanged.** Both formats, the tower, the three scenario scripts, the dated rehearsal of "
     "2026-10-06 and every schema file.",
-    "A ledger that the bridge wrote on 2026-12-10 and the parent read is written as it was.",
+    "A ledger that the bridge wrote on 2026-12-10 and the parent read is written as it was, "
+    "entry for entry.",
+    "Its read time is the one it was where text and time agree on its latest entry.",
     "**Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds the "
     "store this was shown on, three more closings stamped before the latest entry, such a row "
     "beside a row that closes, a closing at the time of the latest entry, a closing whose time "
-    "is no time with a time zone, `pilot verify` on such a store, and the second and the "
-    "third new item as they were.",
+    "is no time with a time zone, `pilot verify` on such a store, and the second new item as "
+    "it was.",
+    "For the time a ledger is read at it holds the store the limit was shown on, closings with "
+    "another offset and with a fraction of a second, a ledger in which another entry than the "
+    "closing is the latest, and four v1 ledgers by their hash, one of them the ledger the "
+    "parent refuses.",
 )
 # The changelog entry of that note, in full, and what the entry on the second format says
 # of it since.
 STAMPED_EARLY_ENTRY_NAME = (
     "Pilot: a closing stamped before the latest ledger entry of its matter no longer stops the "
+    "parent outcome view for the whole store"
+)
+# The entry on the time a ledger with a closing entry is read at (2026-12-14), by its
+# opening words. The entry of the fix before it names it since. It is held in full further
+# down, where the names it uses are defined.
+READ_AT_ENTRY_NAME = (
+    "Pilot: a closing entry that is the latest as a time and not as text no longer stops the "
     "parent outcome view for the whole store"
 )
 STAMPED_EARLY_ENTRY = (
@@ -4300,9 +4370,11 @@ STAMPED_EARLY_ENTRY = (
     "and stamped before the entry before it that entry stops the view of the store as it did "
     "before the second format. "
     "`pilot verify` still ends in a traceback where the view cannot be built. "
-    "And the rehearsal still finds the latest entry, one hour after which it reads its ledger, "
-    "by comparing times as text: an entry written with another offset than the others, a "
-    "closing entry among them, can lie after that time and stop the view. "
+    "And the rehearsal found the latest entry, one hour after which it reads its ledger, by "
+    "comparing times as text: an entry written with another offset than the others, a closing "
+    "entry among them, could lie after that time and stop the view. "
+    "That changed the same day for a ledger with a closing entry and stays so for a ledger "
+    f'without one (the entry "{READ_AT_ENTRY_NAME}"). '
     "A note of 2026-12-14 in ADR 0015 records the case, and Decision 9 of that record is "
     "corrected in place. "
     "The runbook and the capability record say it where they describe the row. "
@@ -4450,6 +4522,52 @@ LEDGER_ENTRY_NAME = (
     "Outcome control tower and pilot: a second service-event ledger format closes a request "
     "without completion"
 )
+# The changelog entry on the time a ledger with a closing entry is read at, in full
+# (2026-12-14).
+READ_AT_ENTRY = (
+    f"- {READ_AT_ENTRY_NAME}. "
+    "The rehearsal reads its ledger one hour after the latest entry, and it found the latest "
+    "by comparing the times as text. "
+    "An entry written with another offset than the others can be the latest as a time and not "
+    "as text, and the parent tower refuses a ledger that is read before one of its entries. "
+    "It was so before the second ledger format for any entry, and since the entry "
+    f'"{LEDGER_ENTRY_NAME}" a closing entry could be that entry. '
+    "A store with the first script run up to `review_started`, where the ledger ends with "
+    "`work_started` at `09:20:00Z`, and a withdrawal stamped `08:00:00-05:00`, which is 13:00 "
+    "in UTC, had its ledger read at `10:20:00Z` and no parent outcome view "
+    '("event PM-ROUTINE-001-05 occurs after as_of_utc"). '
+    "Before that entry the same store gave a view with the row open. "
+    f'The entry "{STAMPED_EARLY_ENTRY_NAME}" recorded it as a known limit on 2026-12-14, and '
+    "the owner's delegate decided it the same day: compare as times for v2 ledgers only. "
+    "A ledger that holds a closing entry is written in v2, and the time it is read at is now "
+    "one hour after its latest entry as a time. "
+    "That store has a view, its ledger is read at `09:00:00-05:00`, which is 14:00 in UTC, and "
+    "its row is closed as withdrawn. "
+    "Every entry of such a ledger is compared, not the closing entry alone. "
+    "The read time is written as before: one hour after the latest entry, in the offset of "
+    "that entry, with `Z` for an offset of zero and with its fraction of a second. "
+    "Of entries at one moment the latest as text is taken, so a v2 ledger in which text and "
+    "time agree on the latest entry is read at the time it was read at. "
+    "They agree where every time is written as the three scenario scripts write theirs, a "
+    "whole second in UTC that ends in `Z`. "
+    "Where they do not agree, a ledger that the tower read is now read later: a closing at "
+    "`09:20:00.500000Z` after `work_started` at `09:20:00Z` is read at `10:20:00.500000Z` and "
+    "was read at `10:20:00Z`. "
+    "An entry whose time is not a time with a time zone is not compared. "
+    "The tower refuses the ledger for that entry, and such a store had no view before either. "
+    "A ledger without a closing entry is written in v1 and does not change by a byte: it finds "
+    "its latest entry by comparing the times as text, as before. "
+    "The limit stays for it, because that comparison sets the `as_of_utc` of every v1 ledger "
+    "the rehearsal writes. "
+    "With entries at `09:20:00Z` and `09:20:00.500000Z` a v1 ledger is read at `10:20:00Z`, "
+    "and compared as times it would be read at `10:20:00.500000Z`. "
+    "The review room's ledger of one matter needed no change: it has compared times as times "
+    "since it was written. "
+    "[ADR 0015](docs/adr/0015-ledger-closed-without-completion.md) has the rule in Decision "
+    '10, the v1 case under "What stays out" and the decision in its note of 2026-12-14. '
+    "Tests: `supervised-agent/tests/test_pilot_closed_without_completion.py`; the records are "
+    "held in `tests/test_research_docs.py`."
+)
 # The changelog entry on two tests of the second format that held less than the record
 # says, in full (2026-12-14).
 TWO_TESTS_ENTRY = (
@@ -4588,13 +4706,20 @@ class LedgerRecordTest(unittest.TestCase):
         )
         # It is the record of the day it was built, and it names the day of the owner's
         # decision. What was added on 2026-12-14 names its day where it stands: in
-        # Decision 9, in two items of "What stays out" and in the note.
+        # Decisions 9 and 10, in three items of "What stays out" and in the note.
         self.assertIn("Records the owner's decision of 2026-12-01:", LEDGER_HEADER[0])
         self.assertIn("The owner's decision of 2026-12-01 stands", LEDGER_NOTE_STAMPED_EARLY[1])
         self.assertEqual(
             [sentence for sentence in LEDGER_DECISION if "2026-12-14" in sentence],
-            [LEDGER_DECISION_9_CORRECTED[0], LEDGER_DECISION_9_CORRECTED[-1]],
+            [
+                LEDGER_DECISION_9_CORRECTED[0],
+                LEDGER_DECISION_9_CORRECTED[-1],
+                LEDGER_DECISION_10_ADDED[0],
+                LEDGER_DECISION_10_ADDED[-1],
+            ],
         )
+        # Decision 10 ends with what was added, and Decision 9 with what was corrected.
+        self.assertEqual(LEDGER_DECISION[-3:], LEDGER_DECISION_10_ADDED)
         self.assertEqual(
             [sentence for sentence in LEDGER_STAYS_OUT if "2026-12-14" in sentence],
             [
@@ -4837,6 +4962,126 @@ class LedgerRecordTest(unittest.TestCase):
         # The same entry at the time of the entry before it is read: the tower takes two
         # entries of a request at the same time, in v1 as in v2.
         self.assertEqual(read("2026-09-07T09:20:00Z")["requests"][0]["state"], "acknowledged")
+
+    def test_the_changelog_says_when_a_ledger_with_a_closing_entry_is_read(self) -> None:
+        # The entry of 2026-12-14 on the time a ledger is read at is held in full. It stands
+        # on top of the entry on the two tests, which was the first one under Fixed until
+        # then. It names the entry on the second format and the entry that recorded the
+        # limit by their opening words, and that entry names it in turn.
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(READ_AT_ENTRY), 1)
+        self.assertLess(fixed.index(READ_AT_ENTRY), fixed.index(TWO_TESTS_ENTRY))
+        self.assertTrue(READ_AT_ENTRY.startswith(f"- {READ_AT_ENTRY_NAME}. "))
+        self.assertEqual(READ_AT_ENTRY.count(f'since the entry "{LEDGER_ENTRY_NAME}" '), 1)
+        self.assertEqual(
+            READ_AT_ENTRY.count(f'The entry "{STAMPED_EARLY_ENTRY_NAME}" recorded it as a known'),
+            1,
+        )
+        self.assertIn(
+            "the owner's delegate decided it the same day: compare as times for v2 ledgers only",
+            READ_AT_ENTRY,
+        )
+        # The entry that recorded the limit said that the rehearsal "still finds" the latest
+        # entry by comparing times as text. It is corrected in place and names this entry.
+        self.assertEqual(
+            STAMPED_EARLY_ENTRY.count(
+                "That changed the same day for a ledger with a closing entry and stays so for "
+                f'a ledger without one (the entry "{READ_AT_ENTRY_NAME}"). '
+            ),
+            1,
+        )
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertNotIn("still finds the latest entry", changelog)
+        # The record says the same in three places: Decision 10, the item that now names
+        # the v1 case only, and the note. No part of it says any more that a closing entry
+        # stops the view so.
+        record = _flat((ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8"))
+        self.assertNotIn("Since this record a closing entry can be such an entry", record)
+        self.assertNotIn("The comparison is left as it is: it sets", record)
+        self.assertEqual(record.count("compare as times for v2 ledgers only"), 1)
+        self.assertIn("compare as times for v2 ledgers only", LEDGER_NOTE_READ_AT[3])
+        self.assertIn("comparing the times as times", LEDGER_DECISION_10_ADDED[0])
+        self.assertIn("for v1 only", LEDGER_STAYS_OUT_READ_AT[0])
+        # The refusal the entry and the note quote is the tower's own, word for word: the
+        # ledger of that store, read at the time the comparison as text gave. Read at the
+        # time the entry and the note name, the tower takes it, and the row is closed.
+        quoted = "event PM-ROUTINE-001-05 occurs after as_of_utc"
+        self.assertEqual(READ_AT_ENTRY.count(f'("{quoted}")'), 1)
+        self.assertEqual(" ".join(LEDGER_NOTE_READ_AT).count(f'("{quoted}")'), 1)
+        config = json.loads(bundled_path("outcome_config.json").read_text("utf-8"))
+        request = json.loads(bundled_path("sample_requests.json").read_text("utf-8"))[0]
+        day = "2026-09-07T"
+
+        def read(schema: str, read_at: str, *entries: tuple[str, str]) -> dict[str, Any]:
+            events = [
+                {
+                    "event_id": f"PM-ROUTINE-001-{number:02d}",
+                    "request_id": "PM-ROUTINE-001",
+                    "event_type": event_type,
+                    "occurred_at_utc": day + at,
+                }
+                for number, (event_type, at) in enumerate(entries, 1)
+            ]
+            if events[-1]["event_type"] == tower.CLOSED_WITHOUT_COMPLETION:
+                events[-1]["reason_category"] = "withdrawn"
+            ledger = {"schema": schema, "as_of_utc": day + read_at, "events": events}
+            self.assertEqual(tower.ledger_schema_for(events), schema)
+            return tower.build_outcome_control_tower(
+                [{**request, "id": "PM-ROUTINE-001"}], ledger, config
+            )
+
+        withdrawn = (
+            ("submitted", "08:05:00Z"),
+            ("acknowledged", "09:10:00Z"),
+            ("assigned", "09:20:00Z"),
+            ("work_started", "09:20:00Z"),
+            (tower.CLOSED_WITHOUT_COMPLETION, "08:00:00-05:00"),
+        )
+        with self.assertRaises(ValueError) as refusal:
+            read(tower.LEDGER_SCHEMA_V2, "10:20:00Z", *withdrawn)
+        self.assertEqual(str(refusal.exception), quoted)
+        [row] = read(tower.LEDGER_SCHEMA_V2, "09:00:00-05:00", *withdrawn)["requests"]
+        self.assertEqual(
+            (row["state"], row["closed_without_completion_reason"]),
+            (tower.CLOSED_WITHOUT_COMPLETION, "withdrawn"),
+        )
+        # What remains for v1, as the item under "What stays out" says it: the start of
+        # the review stamped the same way, in a ledger read at 10:10:00Z.
+        with self.assertRaises(ValueError) as refusal:
+            read(
+                tower.LEDGER_SCHEMA,
+                "10:10:00Z",
+                *withdrawn[:2],
+                ("assigned", "08:00:00-05:00"),
+                ("work_started", "08:00:00-05:00"),
+            )
+        self.assertEqual(str(refusal.exception), "event PM-ROUTINE-001-03 occurs after as_of_utc")
+        # The times the records name, by the two comparisons. The read time is one hour
+        # after the latest entry, in the offset of that entry and with `Z` for +00:00.
+        def read_at(latest: str) -> str:
+            moment = datetime.fromisoformat((day + latest).replace("Z", "+00:00"))
+            written = (moment + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+            return written.removeprefix(day)
+
+        def as_time(at: str) -> datetime:
+            return datetime.fromisoformat((day + at).replace("Z", "+00:00"))
+
+        for times, as_text, as_times in (
+            (("09:20:00Z", "08:00:00-05:00"), "10:20:00Z", "09:00:00-05:00"),
+            (("09:20:00Z", "09:20:00.500000Z"), "10:20:00Z", "10:20:00.500000Z"),
+            (("09:10:00Z", "08:00:00-05:00"), "10:10:00Z", "09:00:00-05:00"),
+        ):
+            with self.subTest(times):
+                self.assertEqual(read_at(max(times)), as_text)
+                self.assertEqual(read_at(max(times, key=as_time)), as_times)
+        for said in (READ_AT_ENTRY, " ".join(LEDGER_NOTE_READ_AT)):
+            with self.subTest(said[:40]):
+                self.assertIn("`08:00:00-05:00`, which is 13:00 in UTC", said)
+                self.assertIn("`09:00:00-05:00`, which is 14:00 in UTC", said)
+                self.assertIn("is read at `10:20:00.500000Z` and was read at `10:20:00Z`", said)
+        self.assertEqual(as_time("08:00:00-05:00"), as_time("13:00:00Z"))
+        self.assertEqual(as_time("09:00:00-05:00"), as_time("14:00:00Z"))
+        self.assertIn("the ledger is read at `10:10:00Z`", " ".join(LEDGER_STAYS_OUT_READ_AT))
 
     def test_the_changelog_says_which_tests_held_less_than_the_record(self) -> None:
         # The entry is held in full and stands on top of the entry of the same day, which

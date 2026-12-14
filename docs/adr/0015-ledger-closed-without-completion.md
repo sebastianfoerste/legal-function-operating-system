@@ -92,7 +92,11 @@ business hours after the last of them had closed.
 10. **The parent outcome view shows the row closed.** `metrics.to_parent_ledger` writes
     the event at the scripted time of the closing event and writes the ledger in v2 only
     when a matter of the store was closed so. A store without such a matter is written
-    in v1 exactly as before.
+    in v1 exactly as before. Added on 2026-12-14: the rehearsal reads its ledger one hour
+    after the latest entry, and for a ledger it writes in v2 `metrics.to_parent_ledger`
+    finds the latest by comparing the times as times. For a ledger it writes in v1 it
+    finds the latest by comparing them as text, as before. The owner's delegate decided
+    it that day, and the note of 2026-12-14 says what it changes.
 
 ## The second format in full
 
@@ -334,17 +338,21 @@ For a v2 ledger without the event the new counts are 0 and the reason of every r
   verify` catches no error of the parent tower: where the view cannot be built it ends in
   a Python traceback and writes no `parent-outcome-view.json`. No scenario script stamps
   a step before the step before it.
-- **The time a rehearsal ledger is read at** (recorded on 2026-12-14, and so before this
-  record). The rehearsal reads its ledger one hour after the latest entry, and
-  `metrics.to_parent_ledger` finds the latest by comparing the times as text. Every
-  scripted time of the three scripts is a whole second in UTC that ends in `Z`, where
-  text and time agree. An entry written with another offset can be the latest in time and
-  not as text. The ledger is then read at a time before that entry, and the parent
-  refuses it. Since this record a closing entry can be such an entry: a withdrawal
-  stamped `08:00:00-05:00` after `work_started` at `09:20:00Z` is written, the ledger is
-  read at `10:20:00Z`, and the store has no parent outcome view. The comparison is left
-  as it is: it sets the `as_of_utc` of every v1 ledger the rehearsal writes, and a v1
-  writer writes what it wrote.
+- **The time a v1 rehearsal ledger is read at** (recorded on 2026-12-14 for every
+  rehearsal ledger, and so before this record; a decision of the same day leaves it for
+  v1 only). The rehearsal reads its ledger one hour after the latest entry, and for a
+  ledger it writes in v1 `metrics.to_parent_ledger` finds the latest by comparing the
+  times as text. Every scripted time of the three scripts is a whole second in UTC that
+  ends in `Z`, where text and time agree. An entry written with another offset can be the
+  latest in time and not as text. The ledger is then read at a time before that entry,
+  and the parent refuses it: where the start of the review is stamped `08:00:00-05:00`
+  after `acknowledged` at `09:10:00Z`, the ledger is read at `10:10:00Z`, and the store
+  has no parent outcome view. The comparison is left as it is for v1: it sets the
+  `as_of_utc` of every v1 ledger the rehearsal writes, and a v1 writer writes what it
+  wrote. With entries at `09:20:00Z` and `09:20:00.500000Z` a v1 ledger is read at
+  `10:20:00Z`, and compared as times it would be read at `10:20:00.500000Z`. A ledger
+  with a closing entry is written in v2 and compares the times as times (Decision 10), so
+  a closing entry is no such entry any more.
 - **The Pages site** shows the v1 example as before. The v2 example is not published
   there.
 
@@ -376,18 +384,51 @@ decided this case on 2026-12-14.
 - **Corrected in place.** Decision 9 said that the bridge ends the ledger of every such
   matter with the event, at the time of the closing event. It now names the exception.
   "What stays out" has three more items, each with its day.
-- **Recorded and not changed.** The second and the third of those items were so before
-  this record: an entry stamped before the entry before it stops the view of the store,
-  `pilot verify` ends in a traceback where the view cannot be built, and the time a
-  rehearsal ledger is read at is found by comparing times as text.
+- **Recorded and not changed.** The second of those items was so before this record: an
+  entry stamped before the entry before it stops the view of the store, and `pilot
+  verify` ends in a traceback where the view cannot be built. The third was so before
+  this record as well, and it is not changed for a v1 ledger: the time such a ledger is
+  read at is found by comparing times as text.
+- **Recorded as a limit, then decided and changed for v2.** The third of those items was
+  first recorded on this day as a limit of every rehearsal ledger. It named a closing
+  entry: a withdrawal stamped `08:00:00-05:00`, which is 13:00 in UTC, after
+  `work_started` at `09:20:00Z` was written, the ledger was read at `10:20:00Z`, the
+  parent refused it ("event PM-ROUTINE-001-05 occurs after as_of_utc"), and the store had
+  no parent outcome view. Before this record the same store gave a view with the row
+  open. The owner's delegate decided it on 2026-12-14: compare as times for v2 ledgers
+  only. A ledger that holds a closing entry is written in v2, and
+  `metrics.to_parent_ledger` now sets the time it is read at one hour after its latest
+  entry as a time. That store has a view, its ledger is read at `09:00:00-05:00`, which
+  is 14:00 in UTC, and its row is closed as withdrawn. Every entry of such a ledger is
+  compared, not the closing entry alone.
+- **What the read time of a v2 ledger looks like.** It is written as before: one hour
+  after the latest entry, in the offset of that entry, with `Z` for an offset of zero and
+  with its fraction of a second. Of entries at one moment the latest as text is taken. A
+  v2 ledger in which text and time agree on the latest entry is therefore read at the
+  time it was read at. They agree where every time is written as the three scripts write
+  theirs, a whole second in UTC that ends in `Z`. Where they do not agree, a ledger that
+  the parent read is now read later: a closing at `09:20:00.500000Z` after `work_started`
+  at `09:20:00Z` is read at `10:20:00.500000Z` and was read at `10:20:00Z`. An entry
+  whose time is not a time with a time zone is not compared. The parent refuses the
+  ledger for that entry, and such a store had no view before either.
+- **What stays for v1.** A ledger without a closing entry is written in v1, byte for byte
+  as before: the line that compares the times as text is the line it was. Comparing as
+  times for every ledger was not chosen, because it would change what a v1 writer writes.
+  The limit stays for v1, and the third of those items now names that case only.
+  Decision 10 has the rule. The room's ledger of one matter needed no change:
+  `timing.matter_timing` has compared times as times since it was written.
 - **Unchanged.** Both formats, the tower, the three scenario scripts, the dated rehearsal
   of 2026-10-06 and every schema file. A ledger that the bridge wrote on 2026-12-10 and
-  the parent read is written as it was.
+  the parent read is written as it was, entry for entry. Its read time is the one it was
+  where text and time agree on its latest entry.
 - **Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds the
   store this was shown on, three more closings stamped before the latest entry, such a
   row beside a row that closes, a closing at the time of the latest entry, a closing
   whose time is no time with a time zone, `pilot verify` on such a store, and the
-  second and the third new item as they were.
+  second new item as it was. For the time a ledger is read at it holds the store the
+  limit was shown on, closings with another offset and with a fraction of a second, a
+  ledger in which another entry than the closing is the latest, and four v1 ledgers by
+  their hash, one of them the ledger the parent refuses.
 
 ## Alternatives rejected
 
