@@ -390,12 +390,23 @@ class ChangelogPointersTest(unittest.TestCase):
                 )
 
 
-def _fixed_entries(opening: str) -> list[str]:
-    """The unreleased entries under Fixed that begin with ``opening``, in their order."""
+def _changelog_section(version: str) -> str:
+    """The changelog's section of a named version: what stands under ``## [version]``.
+
+    The entries these tests pin stood under "Unreleased" until release 0.4.0 was prepared.
+    They are part of that release now, so each test names the section it reads.
+    """
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-    fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+    [_, section] = changelog.split(f"\n## [{version}]", 1)
+    return section.split("\n", 1)[1].split("\n## [", 1)[0]
+
+
+def _fixed_entries(opening: str) -> list[str]:
+    """The entries of release 0.4.0 under Fixed that begin with ``opening``, in their order."""
+
+    release = _changelog_section("0.4.0")
+    fixed = release.split("### Fixed", 1)[1].split("\n### ", 1)[0]
     return [line for line in fixed.strip().splitlines() if line.startswith(opening)]
 
 
@@ -2417,9 +2428,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("keeps the exclusions it was built with:", changelog)
 
     def test_the_changelog_says_that_triage_holds_a_listed_document(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         entries = changed.strip().splitlines()
         self.assertEqual(entries.count(TRIAGE_HOLD_ENTRY), 1)
         # New entries go on top of their subsection: it stands above the entry of the
@@ -2435,9 +2445,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("`complete_triage` asks what it asked,", earlier)
 
     def test_the_changelog_says_that_approve_refuses_where_no_package_could_follow(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = (
             "- Pilot: a final approval is refused where no delivery package could follow it. "
         )
@@ -2492,7 +2501,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
             "- Pilot: the requester is no longer told that a package is being prepared when "
             "none can be. "
         )
-        [earlier] = [line for line in unreleased.splitlines() if line.startswith(name)]
+        [earlier] = [line for line in release.splitlines() if line.startswith(name)]
         self.assertEqual(
             earlier.count(
                 'Since 2026-11-30 `approve` refuses such a matter, so only a store written '
@@ -2621,9 +2630,8 @@ class ApprovalRecordTest(unittest.TestCase):
         self.assertNotIn("_bound_by_the_earlier_recipe", before)
 
     def test_the_changelog_says_where_a_later_export_of_one_version_is_written(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = "- Pilot: a folder that a stored manifest names is never written again. "
         entries = changed.strip().splitlines()
         [entry] = [line for line in entries if line.startswith(opening)]
@@ -2677,7 +2685,7 @@ class ApprovalRecordTest(unittest.TestCase):
             ),
         )
         # The answer the API guide did not list has its own entry among the fixes.
-        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+        fixed = release.split("### Fixed", 1)[1].split("\n### ", 1)[0]
         listed = [
             line
             for line in fixed.splitlines()
@@ -2840,9 +2848,8 @@ class ApprovalRecordTest(unittest.TestCase):
     def test_the_changelog_says_what_changed_and_what_a_store_written_before_it_needs(
         self,
     ) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = (
             "- Pilot: a comment whose state changed after a final approval ends that approval "
             "for good. "
@@ -2888,7 +2895,7 @@ class ApprovalRecordTest(unittest.TestCase):
             "- Pilot: the requester is no longer told to accept a delivery that has ended. ",
         ):
             with self.subTest(name):
-                [entry] = [line for line in unreleased.splitlines() if line.startswith(name)]
+                [entry] = [line for line in release.splitlines() if line.startswith(name)]
                 self.assertEqual(entry.count(pointer), 1)
 
 
@@ -3372,9 +3379,8 @@ class MatterIdRecordTest(unittest.TestCase):
         )
 
     def test_the_changelog_says_which_id_a_new_matter_may_have(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         entries = changed.strip().splitlines()
         self.assertEqual(entries.count(NEW_MATTER_ID_ENTRY), 1)
         # New entries go on top of their subsection: it stands above the entry of the
@@ -3852,9 +3858,8 @@ class ReopenReviewRecordTest(unittest.TestCase):
         self.assertIn("tries 20 commands as each of six actors.", study)
 
     def test_the_changelog_says_that_a_reviewer_reopens_the_review(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
         entries = added.strip().splitlines()
         # New entries go on top of their subsection. It was the first entry until the entry
         # on the second ledger format was added on 2026-12-10, and it is found by its text.
@@ -3863,7 +3868,7 @@ class ReopenReviewRecordTest(unittest.TestCase):
         name = 'the entry "Pilot: a reviewer reopens the review of an approved matter directly"'
         [ended] = [
             line
-            for line in unreleased.splitlines()
+            for line in release.splitlines()
             if line.startswith("- Pilot: a comment whose state changed after a final approval ")
         ]
         self.assertEqual(
@@ -3875,7 +3880,7 @@ class ReopenReviewRecordTest(unittest.TestCase):
         )
         [told] = [
             line
-            for line in unreleased.splitlines()
+            for line in release.splitlines()
             if line.startswith(
                 "- Pilot: the requester is no longer told to accept a delivery that has ended. "
             )
@@ -4887,9 +4892,8 @@ class LedgerRecordTest(unittest.TestCase):
                 self.assertNotIn(gone, plan)
 
     def test_the_changelog_says_that_such_rows_close(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
         entries = added.strip().splitlines()
         # New entries go on top of their subsection: it stands above the entry that was
         # the first one until then. It is found by its text and not by its place, so a
@@ -4903,11 +4907,11 @@ class LedgerRecordTest(unittest.TestCase):
         # The entry on drafts said that such rows stay open. It is corrected in place and
         # names this entry by its opening words; this entry names it in turn.
         [drafts] = [
-            line for line in unreleased.splitlines() if line.startswith(f"- {DRAFTS_ENTRY_NAME}. ")
+            line for line in release.splitlines() if line.startswith(f"- {DRAFTS_ENTRY_NAME}. ")
         ]
         self.assertEqual(drafts.count(DRAFTS_ENTRY_CORRECTED), 1)
-        self.assertNotIn("closed without delivery stay open", unreleased)
-        self.assertNotIn("Three things stay as they were", unreleased)
+        self.assertNotIn("closed without delivery stay open", release)
+        self.assertNotIn("Three things stay as they were", release)
         self.assertEqual(LEDGER_ENTRY.count(f'the entry "{DRAFTS_ENTRY_NAME}" are corrected'), 1)
 
     def test_the_changelog_says_what_a_closing_stamped_early_does(self) -> None:
