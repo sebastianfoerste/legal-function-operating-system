@@ -8,7 +8,9 @@ landscape states from it, so a matrix change that the prose does not follow fail
 """
 
 import ast
+import contextlib
 import csv
+import io
 import json
 import os
 import re
@@ -25,6 +27,8 @@ from unittest import mock
 
 from legal_function_os import outcome_control_tower as tower
 from legal_function_os.bundled import bundled_path
+from legal_function_os.cli import PROG
+from legal_function_os.cli import main as cli_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ROOT / "docs" / "research"
@@ -5339,6 +5343,328 @@ class PyPiDecisionTest(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("\n  build:\n    if: vars.PYPI_PUBLISH == 'true'\n", workflow)
         self.assertIn("\n  publish:\n    needs: build\n", workflow)
+
+
+# The two changelog entries of 2026-12-14 on changes since v0.3.0 that only the release
+# notes named, in full. The section "Compatibility" of the notes states two changes a user
+# of v0.3.0 meets that no entry recorded. The owner's delegate decided that day that the
+# section of release 0.4.0 gets an entry for each such change and that no entry that stood
+# there changes: the two were added below the entry that was the last one under Changed.
+LAST_CHANGED_ENTRY_UNTIL_THEN = (
+    "- `supervised-agent/docs/demo.png` is now a rendering of real CLI output instead of a "
+    "mock image."
+)
+ADDED_WHEN_THE_RELEASE_WAS_PREPARED = (
+    "This entry was added on 2026-12-14, when release 0.4.0 was prepared, because the "
+    "[release notes](docs/releases/v0.4.0.md) name the change and no entry recorded it; the "
+    "change itself was made on "
+)
+# The command line of v0.3.0 that the first entry gives, and what the command says now.
+DPA_INPUT_COMMAND = (
+    "legal-function-os --input sample_requests.json --dpa-input dpa_documents.json --out DIR "
+    "--quiet"
+)
+DPA_INPUT_REFUSAL = (
+    "error: --dpa-input requires --dpa-output PATH (the review is written as JSON); or run "
+    "'legal-function-os dpa-review --input PATH' to print it"
+)
+README_COMMAND_ENTRY_NAME = "The README's DPA command printed no DPA rows"
+DPA_INPUT_ENTRY = (
+    "- DPA review: `--dpa-input` without `--dpa-output` stops the run with exit status 2, and "
+    "nothing is written. "
+    f"Under v0.3.0 `{DPA_INPUT_COMMAND}`, given the two bundled files of those names, ended "
+    "with exit status 0: it ignored the DPA input and wrote the board pack into `DIR`. "
+    f'The same command now writes no file and says "{DPA_INPUT_REFUSAL}". '
+    "With `--dpa-output PATH` added it ends with exit status 0 and writes the board pack and "
+    "the review. "
+    f"{ADDED_WHEN_THE_RELEASE_WAS_PREPARED}2026-10-16 (#17), with the correction of the "
+    f'README\'s command (the entry "{README_COMMAND_ENTRY_NAME}"). '
+    "`docs/CLI.md` says of the two flags that each needs the other. "
+    "`tests/test_cli_new_outputs.py` holds the exit status and `tests/test_cli_subcommands.py` "
+    "the hint, and `tests/test_research_docs.py` runs the command against this entry."
+)
+# The command line of v0.3.0 that the second entry gives, the name of the format the
+# command writes now, the keys the format had under its first name, and the keys it gained.
+# The tag is not read here: what v0.3.0 wrote was reproduced when the entry was written.
+CHANGE_SET_COMMAND = (
+    "python -m src.cli --input examples/matters/saas_msa_deviation.json "
+    "--collaboration-output-dir DIR"
+)
+CHANGE_SET_FORMAT = "document.change-set.v2"
+CHANGE_SET_V1_KEYS = (
+    "schema",
+    "source_digest",
+    "playbook_version",
+    "changes",
+    "sourcePreserved",
+    "exportAllowed",
+)
+CHANGE_SET_NEW_KEYS = ("assessment_id", "playbook_id", "coverageProblems", "allChangesDecided")
+PILOT_WORKFLOW_ENTRY_NAME = "The supervised agent's pilot workflow and reviewer evidence track"
+CHANGE_SET_ENTRY = (
+    "- Supervised agent: the change set that `--collaboration-output-dir` writes is "
+    f"`{CHANGE_SET_FORMAT}`, and it has no `exportAllowed` key. "
+    f"Under v0.3.0 `{CHANGE_SET_COMMAND}`, run in `supervised-agent/`, wrote "
+    "`DIR/document-change-set.json` with the schema `document.change-set.v1`, the key "
+    "`exportAllowed` and two proposed changes with one and the same wording. "
+    f"The same command now writes the schema `{CHANGE_SET_FORMAT}` without `exportAllowed`, "
+    "with the new keys `assessment_id`, `playbook_id`, `coverageProblems` and "
+    "`allChangesDecided`, and with no proposed change: without `--collaboration-source-docx` "
+    "there is no document to locate a change in. "
+    f"{ADDED_WHEN_THE_RELEASE_WAS_PREPARED}2026-10-07 (#13, the entry "
+    f'"{PILOT_WORKFLOW_ENTRY_NAME}"). '
+    "`supervised-agent/docs/API.md` records it in its section on `document.change-set.v2`: "
+    "version 2 removes the flag, and whether an export is allowed is answered only by the "
+    "export gate, `supervised-agent/src/export_gate.py`, which refuses a reviewed document "
+    "while the assessment is not approved. "
+    "`supervised-agent/docs/pilot/CAPABILITY_RECORD.md` gives the reason under \"The export "
+    'inconsistency": the flag was set once every change was decided, and a reviewed DOCX '
+    "could be written while the assessment was still `needs_review`. "
+    "`supervised-agent/tests/test_collaboration_workspace.py` holds that refusal, "
+    "`supervised-agent/tests/test_cli.py` runs the command against this entry, and "
+    "`tests/test_research_docs.py` holds the entry and the format the agent's source defines."
+)
+
+
+def _all_in_one(arguments: Sequence[str]) -> tuple[int, str, str]:
+    """The exit status of the command without a subcommand, what it printed and what it said."""
+
+    printed, said = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(said):
+        status = cli_main(list(arguments))
+    return status, printed.getvalue(), said.getvalue()
+
+
+def _written_keys(source: str, model: str) -> dict[str, Any]:
+    """The keys a model of ``source`` is written with by alias, each with its default.
+
+    A field is written under the alias its ``Field`` gives and under its own name where it
+    gives none, in the order of the class. The default is the first argument of ``Field``,
+    or None where it has none. The module is parsed, not imported, so the root suite needs
+    nothing of the agent's requirements.
+    """
+
+    [found] = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.ClassDef) and node.name == model
+    ]
+    keys: dict[str, Any] = {}
+    for statement in found.body:
+        if not (isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name)):
+            continue
+        key, default, value = statement.target.id, None, statement.value
+        if isinstance(value, ast.Call) and ast.unparse(value.func) == "Field":
+            for keyword in value.keywords:
+                if keyword.arg == "alias":
+                    key = ast.literal_eval(keyword.value)
+            if value.args:
+                default = ast.literal_eval(value.args[0])
+        keys[key] = default
+    return keys
+
+
+class CompatibilityEntriesTest(unittest.TestCase):
+    """Two changes since v0.3.0 that only the release notes named have an entry each.
+
+    Each entry is held in full and against what it states: the first by running its command
+    line, the second by reading the format out of the agent's source, which the root suite
+    does not import. supervised-agent/tests/test_cli.py runs the second command line.
+    """
+
+    def _changed(self) -> list[str]:
+        release = _changelog_section("0.4.0")
+        return release.split("### Changed", 1)[1].split("\n### ", 1)[0].strip().splitlines()
+
+    def test_the_two_entries_stand_below_the_entries_that_stood_under_changed(self) -> None:
+        entries = self._changed()
+        # Both are found by their text. They were not put on top of the subsection as an
+        # entry on a new change is: they record changes of October, so they stand below the
+        # entry that was the last one until then, the later change first.
+        for entry in (DPA_INPUT_ENTRY, CHANGE_SET_ENTRY):
+            self.assertEqual(entries.count(entry), 1, entry[:60])
+            self.assertEqual(entry.count(ADDED_WHEN_THE_RELEASE_WAS_PREPARED), 1, entry[:60])
+        self.assertLess(
+            entries.index(LAST_CHANGED_ENTRY_UNTIL_THEN), entries.index(DPA_INPUT_ENTRY)
+        )
+        self.assertLess(entries.index(DPA_INPUT_ENTRY), entries.index(CHANGE_SET_ENTRY))
+        self.assertIn("change itself was made on 2026-10-16 (#17), ", DPA_INPUT_ENTRY)
+        self.assertIn("change itself was made on 2026-10-07 (#13, ", CHANGE_SET_ENTRY)
+        # The release notes name both changes, as each entry says, in the section on
+        # compatibility of the file the entries link.
+        notes = (ROOT / "docs" / "releases" / "v0.4.0.md").read_text(encoding="utf-8")
+        compatibility = notes.split("\n## Compatibility\n", 1)[1].split("\n## ", 1)[0]
+        for named in (
+            "except that `--dpa-input` without `--dpa-output` stops with exit status 2.",
+            f"The supervised agent's `document.change-set.v1` is `{CHANGE_SET_FORMAT}` now, "
+            "without `exportAllowed`.",
+        ):
+            with self.subTest(named):
+                self.assertEqual(compatibility.count(named), 1)
+        # Each names one earlier entry of the release by its opening words: the correction
+        # of the README under Fixed, and the pilot workflow under Added.
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(len(_fixed_entries(f"- {README_COMMAND_ENTRY_NAME}; ")), 1)
+        self.assertEqual(added.count(f"\n- {PILOT_WORKFLOW_ENTRY_NAME} (#13).\n"), 1)
+
+    def test_the_changelog_says_what_dpa_input_without_dpa_output_does(self) -> None:
+        self.assertEqual(self._changed().count(DPA_INPUT_ENTRY), 1)
+        # The command line the entry gives is run as it stands, with the two bundled files
+        # and a folder that does not exist yet in place of `DIR`.
+        program, *words = DPA_INPUT_COMMAND.split()
+        self.assertEqual(program, PROG)
+        data = ROOT / "src" / "legal_function_os" / "data"
+        with tempfile.TemporaryDirectory() as folder:
+            placed = {
+                "sample_requests.json": str(data / "sample_requests.json"),
+                "dpa_documents.json": str(data / "dpa_documents.json"),
+                "DIR": str(Path(folder) / "DIR"),
+            }
+            self.assertEqual([word for word in words if word in placed], list(placed))
+            arguments = [placed.get(word, word) for word in words]
+            # Exit status 2, the one line the entry quotes, and no file and no folder.
+            self.assertEqual(_all_in_one(arguments), (2, "", DPA_INPUT_REFUSAL + "\n"))
+            self.assertEqual(os.listdir(folder), [])
+            # With the other flag the same command line writes the board pack and the review.
+            review = Path(folder) / "dpa-review.json"
+            status, printed, _ = _all_in_one([*arguments, "--dpa-output", str(review)])
+            self.assertEqual((status, printed), (0, ""))
+            self.assertEqual(sorted(os.listdir(folder)), ["DIR", "dpa-review.json"])
+            self.assertEqual(
+                sorted(os.listdir(placed["DIR"])), ["board-pack.json", "board-pack.md"]
+            )
+            written = json.loads(review.read_text(encoding="utf-8"))
+            self.assertEqual(written["schema"], "legal-function-os.dpa-review.v1")
+        # The record the entry names, and the two tests with what each holds.
+        reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            reference.count(
+                "| `--dpa-input PATH` with `--dpa-output PATH` | DPA review JSON; each needs "
+                "the other |\n"
+            ),
+            1,
+        )
+        for path, test, held in (
+            (
+                "tests/test_cli_new_outputs.py",
+                "def test_dpa_input_without_output_is_rejected_instead_of_ignored(",
+                "self.assertEqual(code, 2)",
+            ),
+            (
+                "tests/test_cli_subcommands.py",
+                "def test_dpa_input_error_points_at_the_subcommand(",
+                "self.assertIn('dpa-review --input PATH', stderr)",
+            ),
+        ):
+            with self.subTest(path):
+                self.assertIn(f"`{path}` ", DPA_INPUT_ENTRY)
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual(source.count(test), 1)
+                # The test as Python writes it back out, so the quotes are single ones.
+                self.assertIn(held, _function(source, test[len("def ") : -1]))
+
+    def test_the_changelog_says_which_format_the_agents_change_set_has(self) -> None:
+        self.assertEqual(self._changed().count(CHANGE_SET_ENTRY), 1)
+        agent = ROOT / "supervised-agent"
+        # The model the agent writes the file from, read out of its source. The keys are
+        # those of v0.3.0 without `exportAllowed` and with the four the entry names, and the
+        # format has the name the entry gives.
+        keys = _written_keys(
+            (agent / "src" / "playbook.py").read_text(encoding="utf-8"), "DocumentChangeSet"
+        )
+        self.assertEqual(keys["schema"], CHANGE_SET_FORMAT)
+        self.assertNotIn("exportAllowed", keys)
+        self.assertEqual([key for key in CHANGE_SET_V1_KEYS if key not in keys], ["exportAllowed"])
+        self.assertEqual(
+            [key for key in keys if key not in CHANGE_SET_V1_KEYS], list(CHANGE_SET_NEW_KEYS)
+        )
+        self.assertEqual(len(keys), len(CHANGE_SET_V1_KEYS) - 1 + len(CHANGE_SET_NEW_KEYS))
+        for key in CHANGE_SET_NEW_KEYS:
+            with self.subTest(key):
+                self.assertEqual(CHANGE_SET_ENTRY.count(f"`{key}`"), 1)
+        # One place builds a change set. It gives the format the same name, and without a
+        # source document it proposes no change.
+        workspace = (agent / "src" / "collaboration_workspace.py").read_text(encoding="utf-8")
+        self.assertEqual(workspace.count("DocumentChangeSet("), 1)
+        build = _function(workspace, "build_change_set")
+        self.assertIn(f"return DocumentChangeSet(schema='{CHANGE_SET_FORMAT}', ", build)
+        self.assertIn(
+            "changes: list[DocumentChange] = []\n"
+            "    problems: list[str] = []\n"
+            "    if source_document is None:\n"
+            "        source = json.dumps(",
+            build,
+        )
+        # The command line of the entry: the flags exist, the input is the agent's own
+        # example, and the file is written by alias under the name the entry gives.
+        *program, input_flag, matter, folder_flag, folder = CHANGE_SET_COMMAND.split()
+        self.assertEqual(program, ["python", "-m", "src.cli"])
+        self.assertEqual(
+            (input_flag, folder_flag, folder), ("--input", "--collaboration-output-dir", "DIR")
+        )
+        command = (agent / "src" / "cli.py").read_text(encoding="utf-8")
+        parser, run = _function(command, "build_parser"), _function(command, "run")
+        for flag in (input_flag, folder_flag, "--collaboration-source-docx"):
+            with self.subTest(flag):
+                self.assertEqual(parser.count(f"parser.add_argument('{flag}', "), 1)
+        self.assertTrue((agent / matter).is_file(), matter)
+        self.assertIn(
+            "change_set = build_change_set(assessment, args.collaboration_source_docx)\n", run
+        )
+        self.assertEqual(
+            run.count(
+                "(output_dir / 'document-change-set.json').write_text("
+                "change_set.model_dump_json(by_alias=True, indent=2) + '\\n', encoding='utf-8')"
+            ),
+            1,
+        )
+        # The two records the entry names say what it takes from them.
+        guide = (agent / "docs" / "API.md").read_text(encoding="utf-8")
+        section = _flat(guide.split(f"\n## `{CHANGE_SET_FORMAT}`\n", 1)[1].split("\n## ", 1)[0])
+        for sentence in (
+            "`document.change-set.v1` carried an `exportAllowed` flag that became true once "
+            "every change was decided. Version 2 removes it.",
+            "whether an export is allowed is answered only by `src/export_gate.py`.",
+        ):
+            with self.subTest(sentence):
+                self.assertIn(sentence, section)
+        # The gate the guide names lists the approval of the assessment among its checks,
+        # and the agent's own test holds that a reviewed document is refused without it.
+        gate = (agent / "src" / "export_gate.py").read_text(encoding="utf-8")
+        self.assertIn('\n    "assessment_approved",\n', _definition(gate, "_ALL_CHECKS"))
+        refusal = _function(
+            (agent / "tests" / "test_collaboration_workspace.py").read_text(encoding="utf-8"),
+            "test_decided_change_set_cannot_export_while_assessment_is_unapproved",
+        )
+        self.assertIn(
+            "with pytest.raises(ExportBlockedError, match='assessment_approved'):\n"
+            "        render_annotated_docx(change_set, source, tmp_path / 'out.docx', "
+            "assessment=assessment)\n"
+            "    assert not (tmp_path / 'out.docx').exists()\n",
+            refusal,
+        )
+        record = (agent / "docs" / "pilot" / "CAPABILITY_RECORD.md").read_text(encoding="utf-8")
+        reason = _flat(
+            record.split("\n## The export inconsistency\n", 1)[1].split("\n## ", 1)[0]
+        )
+        self.assertTrue(
+            reason.startswith(
+                "Before this work, `decide_change` set `DocumentChangeSet.export_allowed` once "
+                "every change was decided, and `render_annotated_docx` checked only that flag. "
+                "A reviewed DOCX could therefore be written while the parent assessment was "
+                "still `needs_review`."
+            ),
+            reason[:200],
+        )
+        # The agent's suite runs the command line and reads this entry.
+        tests = (agent / "tests" / "test_cli.py").read_text(encoding="utf-8")
+        self.assertEqual(
+            tests.count(
+                "def test_the_collaboration_bundle_holds_the_change_set_the_changelog_names("
+            ),
+            1,
+        )
 
 
 if __name__ == "__main__":
