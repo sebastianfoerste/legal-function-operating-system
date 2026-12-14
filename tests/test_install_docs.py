@@ -3,8 +3,10 @@
 The package is not published (owner decision 9 in docs/research/adaptation-plan.md).
 An instruction to install ``legal-function-os`` by name finds nothing on PyPI today,
 and would install someone else's code if another party registered the name. The
-owner's release pull request deletes this file together with the README's
-"not on PyPI" wording.
+release pull request that precedes the PyPI publication deletes this file together
+with the README's "not on PyPI" wording. A release that is not published to PyPI,
+as 0.4.0 is not, keeps both, and its release notes are scanned like every other
+user-facing file.
 """
 
 from __future__ import annotations
@@ -47,10 +49,13 @@ def user_facing_files() -> list[Path]:
     """Files that tell people how to install or run the package.
 
     The ADRs, the research notes and the changelog are records and are not scanned.
+    The release notes under ``docs/releases`` are scanned: the maintainer publishes them
+    as the text of a release, where people read how to run the package.
     """
 
     files = [ROOT / name for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md")]
     files += sorted((ROOT / "docs").glob("*.md"))
+    files += sorted((ROOT / "docs" / "releases").glob("*.md"))
     files += sorted(path for path in (ROOT / "plugins").rglob("*") if path.is_file())
     files += sorted((ROOT / ".claude-plugin").glob("*.json"))
     files += sorted((ROOT / "src" / "legal_function_os").rglob("*.py"))
@@ -148,6 +153,30 @@ class TripwireTests(unittest.TestCase):
         for server in data["mcpServers"].values():
             server["args"] = ["--python", "3.13", "--from", "legal-function-os[mcp]", "legal-function-os-mcp"]
         self.assertEqual([install_source(command) for command in json_commands(data)], ["name"])
+
+    def test_release_notes_are_scanned(self):
+        notes = sorted((ROOT / "docs" / "releases").glob("*.md"))
+        self.assertTrue(notes, "docs/releases holds no release notes")
+        for path in notes:
+            with self.subTest(path.name):
+                self.assertIn(path, user_facing_files())
+        # The command the notes give runs the package from git, and the scan reads it so.
+        text = notes[-1].read_text(encoding="utf-8")
+        commands = [line for _, line in logical_lines(text) if install_source(line)]
+        self.assertTrue(commands, f"{notes[-1].name} gives no command that runs the package")
+        self.assertEqual({install_source(line) for line in commands}, {"git"})
+        # The same command without its git address installs by name, and is caught there.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy = root / "docs" / "releases" / notes[-1].name
+            copy.parent.mkdir(parents=True)
+            by_name = "uvx --from legal-function-os legal-function-os"
+            copy.write_text(text.replace(commands[0], by_name), encoding="utf-8")
+            offenders, from_git = scan([copy], root)
+        self.assertEqual(len(offenders), 1)
+        self.assertTrue(offenders[0].startswith(f"docs/releases/{notes[-1].name}:"), offenders)
+        self.assertTrue(offenders[0].endswith(f": {by_name}"), offenders)
+        self.assertEqual(from_git, len(commands) - 1)
 
     def test_the_scan_reports_each_offending_file(self):
         with tempfile.TemporaryDirectory() as tmp:

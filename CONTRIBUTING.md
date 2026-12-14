@@ -56,3 +56,23 @@ For the industrial robotics deal desk, keep the public facade stable in
 `src/legal_function_os/raas_deal_desk.py`. Add domain logic to the relevant RaaS
 module, add coverage in `tests/test_raas_deal_desk.py`, and keep every external
 action blocked until a named human approval is recorded.
+
+## Releasing
+
+A release is prepared as a pull request, and only the maintainer publishes it.
+
+1. The pull request raises `__version__` in `src/legal_function_os/__init__.py`, gives the
+   entries under "Unreleased" in `CHANGELOG.md` the heading `## [<version>] - <date>` with
+   its compare links, sets `version` and `date-released` in `CITATION.cff` and the
+   placeholder in `.github/ISSUE_TEMPLATE/bug_report.yml`, and adds the release notes as
+   `docs/releases/v<version>.md`. `tests/test_release_consistency.py` fails until these
+   places agree. "Unreleased" stays as a heading above the new one. The date is the day
+   the release is prepared, and it stands in the changelog heading and in `date-released`
+   only.
+2. An agent or contributor never sets a tag, never publishes a release and never uploads
+   a package.
+3. After merging, the maintainer publishes a GitHub release with the tag `v<version>` on
+   `main`. The first line of the notes file is its title and the rest is its text.
+   `release.yml` uploads nothing to PyPI unless the repository variable `PYPI_PUBLISH` is
+   `true`, which is one of the conditions of owner decision 9 in the
+   [adaptation plan](docs/research/adaptation-plan.md).

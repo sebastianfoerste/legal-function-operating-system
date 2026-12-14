@@ -1,6 +1,6 @@
 """The places that name the released version agree, and so do the two that date it.
 
-A release pull request changes these places together:
+A release pull request changes these places together (CONTRIBUTING.md, "Releasing"):
 
 - ``__version__`` in ``src/legal_function_os/__init__.py``. It is the one source of the
   version: ``pyproject.toml`` reads it and ``legal-function-os --version`` prints it.
@@ -8,10 +8,13 @@ A release pull request changes these places together:
 - The heading of the newest release in ``CHANGELOG.md``, ``## [<version>] - <date>``,
   below ``## [Unreleased]``, and the compare links at the foot of that file.
 - The placeholder of the version field in ``.github/ISSUE_TEMPLATE/bug_report.yml``.
+- The release notes, ``docs/releases/v<version>.md``, whose first line is the title of the
+  release: ``# v<version>: <headline>``.
 
 The day of a release stands in two of them: the changelog heading and ``date-released``.
 It is the day the release was prepared. The maintainer sets the tag later, so a change of
 the day is one edit in each of the two, and this test fails until both name the same day.
+The release notes do not name the day, so they need no edit for it.
 
 No test held these places together before, and the changelog records that ``__version__``
 said 0.2.0 in the 0.3.0 release. The checks read the files of the checkout only. They ask
@@ -34,19 +37,27 @@ PACKAGE = "src/legal_function_os/__init__.py"
 CITATION = "CITATION.cff"
 CHANGELOG = "CHANGELOG.md"
 BUG_REPORT = ".github/ISSUE_TEMPLATE/bug_report.yml"
-# Every file that names the released version. The changelog and the citation file also
-# name its day.
+# Every file that names the released version, beside the release notes, whose path names
+# it too. The changelog and the citation file also name its day.
 VERSION_PLACES = (PACKAGE, CITATION, CHANGELOG, BUG_REPORT)
+RELEASE_NOTES = "docs/releases"
 
 VERSION = r"\d+\.\d+\.\d+"
 DAY = r"\d{4}-\d{2}-\d{2}"
 LINK = re.compile(r"^\[[^\]\n]+\]: \S+$", re.M)
 
 
+def notes_path(version: str) -> str:
+    return f"{RELEASE_NOTES}/v{version}.md"
+
+
 def release_places(root: Path = ROOT) -> dict[str, str]:
     """The text of every file that names the released version, by its path."""
 
-    return {path: (root / path).read_text(encoding="utf-8") for path in VERSION_PLACES}
+    places = {path: (root / path).read_text(encoding="utf-8") for path in VERSION_PLACES}
+    for notes in sorted((root / RELEASE_NOTES).glob("*.md")):
+        places[notes.relative_to(root).as_posix()] = notes.read_text(encoding="utf-8")
+    return places
 
 
 def _one(pattern: str, text: str) -> str | None:
@@ -152,6 +163,17 @@ def findings(texts: Mapping[str, str]) -> list[str]:
             f"{CITATION}: `date-released` names {cited_day}, and {CHANGELOG} dates "
             f"release {newest} {newest_day}; the day stands in these two places"
         )
+    notes = notes_path(version)
+    if notes not in texts:
+        return [*found, f"{notes}: the release notes of {version} are missing"]
+    title = texts[notes].split("\n", 1)[0]
+    if not re.fullmatch(rf"# v{re.escape(version)}: \S.*", title):
+        found.append(f"{notes}: the title is `{title}`, not `# v{version}: <headline>`")
+    if newest_day and newest_day in texts[notes]:
+        found.append(
+            f"{notes}: the notes name the day {newest_day}, which stands in {CHANGELOG} "
+            f"and {CITATION} only"
+        )
     return found
 
 
@@ -201,6 +223,7 @@ class TripwireTests(unittest.TestCase):
                 f"and `__version__` is {self.next}",
                 f"{BUG_REPORT}: the placeholder of the version field names {self.version}, "
                 f"and `__version__` is {self.next}",
+                f"{notes_path(self.next)}: the release notes of {self.next} are missing",
             ],
         )
         self.assertEqual(
@@ -233,6 +256,36 @@ class TripwireTests(unittest.TestCase):
             [
                 f"{BUG_REPORT}: the placeholder of the version field names {self.next}, "
                 f"and `__version__` is {self.version}"
+            ],
+        )
+
+    def test_the_release_notes(self) -> None:
+        notes = notes_path(self.version)
+        title = self.texts[notes].split("\n", 1)[0]
+        # The notes of another release under the name of this one, and a title that is none.
+        other = title.replace(f"v{self.version}", f"v{self.next}")
+        self.assertEqual(
+            self.changed(notes, title + "\n", other + "\n"),
+            [f"{notes}: the title is `{other}`, not `# v{self.version}: <headline>`"],
+        )
+        bare = f"v{self.version}"
+        self.assertEqual(
+            self.changed(notes, title + "\n", bare + "\n"),
+            [f"{notes}: the title is `{bare}`, not `# v{self.version}: <headline>`"],
+        )
+        # No notes for the release, although the notes of an earlier one are there.
+        without = {path: text for path, text in self.texts.items() if path != notes}
+        without[notes_path(self.previous)] = self.texts[notes]
+        self.assertEqual(
+            findings(without), [f"{notes}: the release notes of {self.version} are missing"]
+        )
+        # The day in the notes would be a third place to edit when the tag is set later.
+        dated = self.texts[notes] + f"\nPrepared on {self.day}.\n"
+        self.assertEqual(
+            findings({**self.texts, notes: dated}),
+            [
+                f"{notes}: the notes name the day {self.day}, which stands in {CHANGELOG} "
+                f"and {CITATION} only"
             ],
         )
 
@@ -340,6 +393,121 @@ class TripwireTests(unittest.TestCase):
                 f"[0.1.0]: {REPOSITORY}/releases/tag/v0.1.0",
             ],
         )
+
+
+class ReleaseNotesTest(unittest.TestCase):
+    """The notes of the release have the form of the earlier ones, and say it once."""
+
+    def setUp(self) -> None:
+        self.version = legal_function_os.__version__
+        self.notes = (ROOT / notes_path(self.version)).read_text(encoding="utf-8")
+
+    def test_the_title_and_the_sections(self) -> None:
+        title, body = self.notes.split("\n", 1)
+        headline = title.removeprefix(f"# v{self.version}: ")
+        self.assertNotEqual(headline, title)
+        self.assertLessEqual(len(headline.split()), 10, headline)
+        read, _ = headings((ROOT / CHANGELOG).read_text(encoding="utf-8"))
+        previous = read[2][0]
+        self.assertEqual(
+            re.findall(r"^#+ .*$", body, re.M),
+            [
+                "## Reviewer path",
+                f"## What is new since v{previous}",
+                "## Compatibility",
+                "## Not in this release",
+                "## Controls",
+            ],
+        )
+
+    def test_the_reviewer_command_runs_from_git_at_the_tag(self) -> None:
+        command = f"uvx --from git+{REPOSITORY}@v{self.version} legal-function-os"
+        self.assertEqual(self.notes.count(f"```bash\n{command}\n```\n"), 1)
+        self.assertEqual(self.notes.count("```"), 2)
+        # The tag is the maintainer's to set, and the notes are written before it exists.
+        self.assertIn(
+            f"The tag `v{self.version}` exists only once the maintainer has set it.", self.notes
+        )
+
+    def test_the_controls_and_the_wording(self) -> None:
+        controls = self.notes.split("\n## Controls\n", 1)[1]
+        for sentence in (
+            "Synthetic data only.",
+            "No external communication, no signature, no self-approval.",
+            "Selecting an actor in the pilot is not authentication.",
+            "Not legal advice.",
+        ):
+            with self.subTest(sentence):
+                self.assertIn(sentence, controls)
+        # Plain sentences without dashes, and no word that calls a chosen role a login.
+        self.assertEqual(re.findall("[\u2013\u2014]", self.notes), [])
+        self.assertEqual(
+            re.findall(r"sign(?:ed|s|ing)?[- ]in\b|log(?:ged|s|ging)?[- ]?in\b", self.notes, re.I), []
+        )
+
+
+# The section "Releasing" of CONTRIBUTING.md, in full.
+RELEASING = (
+    "A release is prepared as a pull request, and only the maintainer publishes it.",
+    "The pull request raises `__version__` in `src/legal_function_os/__init__.py`, gives the "
+    'entries under "Unreleased" in `CHANGELOG.md` the heading `## [<version>] - <date>` with '
+    "its compare links, sets `version` and `date-released` in `CITATION.cff` and the "
+    "placeholder in `.github/ISSUE_TEMPLATE/bug_report.yml`, and adds the release notes as "
+    "`docs/releases/v<version>.md`.",
+    "`tests/test_release_consistency.py` fails until these places agree.",
+    '"Unreleased" stays as a heading above the new one.',
+    "The date is the day the release is prepared, and it stands in the changelog heading and "
+    "in `date-released` only.",
+    "An agent or contributor never sets a tag, never publishes a release and never uploads a "
+    "package.",
+    "After merging, the maintainer publishes a GitHub release with the tag `v<version>` on "
+    "`main`.",
+    "The first line of the notes file is its title and the rest is its text.",
+    "`release.yml` uploads nothing to PyPI unless the repository variable `PYPI_PUBLISH` is "
+    "`true`, which is one of the conditions of owner decision 9 in the "
+    "[adaptation plan](docs/research/adaptation-plan.md).",
+)
+
+
+class ReleasingRecordTest(unittest.TestCase):
+    """CONTRIBUTING.md says how a release is made, in the words held here."""
+
+    def setUp(self) -> None:
+        self.contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        [_, section] = self.contributing.split("\n## Releasing\n", 1)
+        self.section = section.split("\n## ", 1)[0]
+
+    def test_the_section_is_held_in_full(self) -> None:
+        prose = " ".join(re.sub(r"^\d+\. ", "", self.section, flags=re.M).split())
+        self.assertEqual(prose, " ".join(RELEASING))
+
+    def test_it_names_every_place_held_above(self) -> None:
+        for path in (*VERSION_PLACES, notes_path("<version>"), "tests/test_release_consistency.py"):
+            with self.subTest(path):
+                self.assertEqual(self.section.count(f"`{path}`"), 1)
+
+    def test_a_change_is_still_recorded_under_unreleased(self) -> None:
+        # The sentence of "Working on it" stays true after a release: the heading stays.
+        flat = " ".join(self.contributing.split())
+        self.assertEqual(
+            flat.count(
+                'Record user-facing changes under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).'
+            ),
+            1,
+        )
+        read, _ = headings((ROOT / CHANGELOG).read_text(encoding="utf-8"))
+        self.assertEqual(read[0], ("Unreleased", ""))
+
+    def test_the_release_workflow_is_as_the_section_says(self) -> None:
+        # The workflow is read, never run: its one upload step is in a job that needs the
+        # job the repository variable switches on, and a release is held to its tag.
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        build, publish = workflow.split("\n  publish:\n", 1)
+        self.assertIn("\n  build:\n    if: vars.PYPI_PUBLISH == 'true'\n", build)
+        self.assertTrue(publish.startswith("    needs: build\n"), publish[:40])
+        self.assertEqual(workflow.count("pypi-publish"), 1)
+        self.assertIn("pypa/gh-action-pypi-publish", publish)
+        self.assertIn('if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then', build)
 
 
 if __name__ == "__main__":

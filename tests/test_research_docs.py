@@ -5175,5 +5175,97 @@ class LedgerRecordTest(unittest.TestCase):
         self.assertNotIn("service-event", input_format)
 
 
+# Owner decision 9 of the adaptation plan, PyPI publication (decided on 2026-11-18): how it
+# opens, its six conditions by their opening words, the first of them as corrected on
+# 2026-12-14, and the note of that day in full. Release 0.4.0 was prepared as a GitHub
+# release and is not that publication, so the first condition could no longer name 0.3.0.
+PYPI_DECISION = (
+    "**PyPI publication.** **Decided on 2026-11-18: publish later, and only the owner "
+    "publishes.**"
+)
+PYPI_FIRST_CONDITION = (
+    "- A release pull request raises `__version__` above the latest released version, moves "
+    "the changelog's Unreleased section under the new version, and updates `CITATION.cff`."
+)
+PYPI_CONDITIONS = (
+    PYPI_FIRST_CONDITION,
+    "- In the same pull request, the README works as the PyPI page: install by name, absolute "
+    "links and an absolute image. The by-name test and the git-only wording are removed.",
+    "- On PyPI, a trusted publisher for `legal-function-os` names this repository, "
+    "`release.yml` and the environment `pypi`.",
+    "- The GitHub environment `pypi` requires the owner's approval.",
+    "- The repository variable `PYPI_PUBLISH` is `true`.",
+    "- The owner publishes a GitHub release tagged `v<version>`. A manual run of the workflow "
+    "skips the tag check, so it is not used.",
+)
+THE_FIRST_CONDITION_AS_IT_WAS = '"raises `__version__` above 0.3.0"'
+RELEASE_0_4_0_NOTE = (
+    "Note (2026-12-14): release 0.4.0 was prepared as a GitHub release, and it is not the "
+    "PyPI publication.",
+    "The owner asked for it on 2026-12-01, in the answer to the list of next steps, and the "
+    "owner's delegate decided its form on 2026-12-14.",
+    "The decision of 2026-11-18 stands: the package is not on PyPI, the owner publishes it "
+    "later, and `release.yml` uploads nothing unless the repository variable `PYPI_PUBLISH` "
+    "is `true`.",
+    'The first condition said that a release pull request "raises `__version__` above '
+    '0.3.0".',
+    "Release 0.4.0 does that and is not the release that is published to PyPI, so the "
+    "condition is corrected in place: it now names the release pull request that raises "
+    "`__version__` above the latest released version.",
+    "The README change and the removal of `tests/test_install_docs.py` belong to that later "
+    "release pull request, which precedes the publication.",
+    'Release 0.4.0 keeps both: the README still says "not on PyPI yet", and the test stays '
+    "and now also reads the release notes under `docs/releases/`.",
+)
+
+
+class PyPiDecisionTest(unittest.TestCase):
+    """Decision 9 stays true once a release exists that is not the PyPI publication."""
+
+    def _decision(self) -> tuple[str, str]:
+        """Decision 9 as it was taken, and the note of 2026-12-14 below it."""
+
+        plan = (RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8")
+        items = _numbered_items(_section(plan, "Needs owner decision"))
+        self.assertEqual(list(items), [str(number) for number in range(1, 14)])
+        self.assertEqual(items["9"].count(" Note (2026-12-14): "), 1)
+        decided, note = items["9"].split(" Note (2026-12-14): ", 1)
+        return decided, "Note (2026-12-14): " + note
+
+    def test_the_first_condition_names_the_release_that_is_published_to_pypi(self) -> None:
+        decided, note = self._decision()
+        self.assertTrue(decided.startswith(PYPI_DECISION), decided[:90])
+        # The six conditions stand in their order and end the decision, so "the last four"
+        # are the four that only the owner can meet.
+        self.assertTrue(
+            decided.endswith(
+                " The owner publishes when all of these hold: "
+                + " ".join(PYPI_CONDITIONS)
+                + " The last four steps are the owner's alone."
+            ),
+            decided[-400:],
+        )
+        # What the first condition said is quoted once, in the note, as what stood there.
+        self.assertNotIn("0.3.0", decided)
+        self.assertEqual(note.count(THE_FIRST_CONDITION_AS_IT_WAS), 1)
+
+    def test_the_note_says_what_release_0_4_0_is_and_what_it_leaves(self) -> None:
+        _, note = self._decision()
+        self.assertEqual(note, " ".join(RELEASE_0_4_0_NOTE))
+        self.assertIn("The owner asked for it on 2026-12-01,", RELEASE_0_4_0_NOTE[1])
+        # What the note says holds in the files it names. The release exists in the
+        # changelog and has its notes, the README and the by-name test are as they were,
+        # and the workflow uploads only where the repository variable switches it on.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"^## \[0\.4\.0\] - ", changelog, re.M)), 1)
+        self.assertTrue((ROOT / "docs" / "releases" / "v0.4.0.md").is_file())
+        self.assertIn("not on PyPI yet", (ROOT / "README.md").read_text(encoding="utf-8"))
+        by_name = (ROOT / "tests" / "test_install_docs.py").read_text(encoding="utf-8")
+        self.assertIn('(ROOT / "docs" / "releases").glob("*.md")', by_name)
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("\n  build:\n    if: vars.PYPI_PUBLISH == 'true'\n", workflow)
+        self.assertIn("\n  publish:\n    needs: build\n", workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
