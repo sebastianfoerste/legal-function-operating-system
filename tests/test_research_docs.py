@@ -223,6 +223,26 @@ def _named_entries(text: str) -> list[str]:
     return [name for names in NAMED.findall(text) for name in re.findall(r'"([^"]+)"', names)]
 
 
+def _names_without_one_entry(changelog: str) -> tuple[int, list[str]]:
+    """How many names the changelog gives, and those that open no entry or more than one.
+
+    A name is looked up among the entries of its own release. One that opens no entry
+    there is looked up among the entries of the older releases, which stand below it.
+    """
+
+    releases = re.split(r"^## ", changelog, flags=re.M)[1:]
+    entries = [re.findall(r"^- (.+)$", release, re.M) for release in releases]
+    names, unmatched = 0, []
+    for index, release in enumerate(releases):
+        older = [entry for found in entries[index + 1 :] for entry in found]
+        for name in _named_entries(release):
+            names += 1
+            own = sum(entry.startswith(name) for entry in entries[index])
+            if (own or sum(entry.startswith(name) for entry in older)) != 1:
+                unmatched.append(name)
+    return names, unmatched
+
+
 def _own_words(line: str) -> str:
     """A line of the changelog without what it quotes: code and text in double quotes."""
 
@@ -246,9 +266,11 @@ class ChangelogPointersTest(unittest.TestCase):
         # section", "above" and "below" come to mean another entry, or none. An entry is
         # named by its opening words instead: `the entry "..."`. Every such name has to be
         # the opening of exactly one entry of the same release, so a reworded entry fails
-        # here until the sentences that name it follow. The names of a list are looked up
-        # one by one, also after "entries" and after "named", "called" or "titled". The next
-        # test refuses the pointers this one cannot look up.
+        # here until the sentences that name it follow. A name that opens no entry of its
+        # own release is looked up in the older releases, as the test after the next one
+        # says. The names of a list are looked up one by one, also after "entries" and
+        # after "named", "called" or "titled". The next test refuses the pointers this one
+        # cannot look up.
         for text, names in (
             ('(see the entry "Pilot: one")', ["Pilot: one"]),
             ('The matter list has its own entry, "Pilot: one". Tests:', ["Pilot: one"]),
@@ -267,13 +289,8 @@ class ChangelogPointersTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(_named_entries(text), names)
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        named = 0
-        for release in re.split(r"^## ", text, flags=re.M)[1:]:
-            entries = re.findall(r"^- (.+)$", release, re.M)
-            for name in _named_entries(release):
-                named += 1
-                with self.subTest(name):
-                    self.assertEqual(sum(entry.startswith(name) for entry in entries), 1)
+        named, unmatched = _names_without_one_entry(text)
+        self.assertEqual(unmatched, [], "each of these names has to open exactly one entry")
         self.assertTrue(named, "no entry is named anywhere in the changelog")
 
     def test_no_changelog_entry_points_to_another_by_its_position(self) -> None:
@@ -387,6 +404,63 @@ class ChangelogPointersTest(unittest.TestCase):
                     [],
                     'name the entry by its opening words instead: the entry "..."; a sentence '
                     "that points to no entry and speaks of a place on a page has to be reworded",
+                )
+
+    def test_an_entry_names_one_of_its_own_release_or_of_an_older_one(self) -> None:
+        # Release 0.4.0 took over every entry that stood under "Unreleased". An entry
+        # written after it stands under another heading than the entry it corrects. The
+        # lookup read one release at a time, so it found no entry for such a name, and an
+        # entry under "Unreleased" could not name an entry of a release in the form
+        # `the entry "..."`. A name that opens no entry of its own release is therefore
+        # looked up in the older releases, whose entries no longer change, and has to open
+        # exactly one entry there. An entry cannot name one of a later release. Where a
+        # name opens an entry of its own release, that release alone decides, as before.
+        changelog = (
+            "## [Unreleased]\n\n### Fixed\n\n{unreleased}\n\n"
+            "## [2.0.0] - 2026-02-02\n\n### Added\n\n"
+            "- Pilot: one thing.\n- Pilot: two things.\n- Board pack: a new thing.{newer}\n\n"
+            "## [1.0.0] - 2026-01-01\n\n- Board pack: an old thing.{older}\n- RaaS: a desk.\n"
+        )
+        for unreleased, newer, older, unmatched in (
+            # An entry of the release below is named, and so is one two headings down.
+            ('- Pilot: three. It corrects the entry "Pilot: one".', "", "", []),
+            ('- Pilot: three. It follows the entry "RaaS: a desk".', "", "", []),
+            ("- Pilot: three.", ' See the entry "Pilot: two".', ' See the entry "RaaS".', []),
+            # The own release decides where the name opens an entry of it, one or two.
+            ("- Pilot: three.", ' It replaces the entry "Board pack".', "", []),
+            ('- Board pack: newest. See the entry "Board pack".', "", "", []),
+            ("- Pilot: three.", ' See the entry "Pilot".', "", ["Pilot"]),
+            # No entry, two entries of the older releases, and an entry of a later release.
+            ('- Pilot: three. It corrects the entry "Pilot: four".', "", "", ["Pilot: four"]),
+            ('- A fix. It corrects the entries "Pilot" and "RaaS".', "", "", ["Pilot"]),
+            ('- A fix. It corrects the entry "Board pack".', "", "", ["Board pack"]),
+            ("- Pilot: three.", "", ' See the entry "Pilot: one".', ["Pilot: one"]),
+            ("- Pilot: three.", ' See the entry "Pilot: three".', "", ["Pilot: three"]),
+        ):
+            text = changelog.format(unreleased=unreleased, newer=newer, older=older)
+            with self.subTest(text):
+                names, found = _names_without_one_entry(text)
+                self.assertEqual(found, unmatched)
+                self.assertEqual(names, len(_named_entries(text)))
+        # The same in this changelog: an entry under "Unreleased" names an entry of the
+        # newest release by the words that entry opens with, and a name that opens no
+        # entry is still found.
+        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        named, _ = _names_without_one_entry(text)
+        [top, rest] = text.split("\n## [Unreleased]\n", 1)
+        released = re.findall(r"^- (.+)$", rest.split("\n## [", 1)[1], re.M)
+        # The first words of a released entry that open no other and quote nothing.
+        opening = next(
+            words
+            for words in (" ".join(entry.split()[:6]) for entry in released)
+            if '"' not in words and sum(entry.startswith(words) for entry in released) == 1
+        )
+        for name, unmatched in ((opening, []), ("No entry opens so", ["No entry opens so"])):
+            later = f'### Fixed\n\n- A later correction. It builds on the entry "{name}".\n'
+            with self.subTest(name):
+                self.assertEqual(
+                    _names_without_one_entry(f"{top}\n## [Unreleased]\n\n{later}{rest}"),
+                    (named + 1, unmatched),
                 )
 
 
