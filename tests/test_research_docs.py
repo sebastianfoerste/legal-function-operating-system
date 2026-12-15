@@ -8,7 +8,9 @@ landscape states from it, so a matrix change that the prose does not follow fail
 """
 
 import ast
+import contextlib
 import csv
+import io
 import json
 import os
 import re
@@ -25,6 +27,8 @@ from unittest import mock
 
 from legal_function_os import outcome_control_tower as tower
 from legal_function_os.bundled import bundled_path
+from legal_function_os.cli import PROG
+from legal_function_os.cli import main as cli_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ROOT / "docs" / "research"
@@ -223,6 +227,26 @@ def _named_entries(text: str) -> list[str]:
     return [name for names in NAMED.findall(text) for name in re.findall(r'"([^"]+)"', names)]
 
 
+def _names_without_one_entry(changelog: str) -> tuple[int, list[str]]:
+    """How many names the changelog gives, and those that open no entry or more than one.
+
+    A name is looked up among the entries of its own release. One that opens no entry
+    there is looked up among the entries of the older releases, which stand below it.
+    """
+
+    releases = re.split(r"^## ", changelog, flags=re.M)[1:]
+    entries = [re.findall(r"^- (.+)$", release, re.M) for release in releases]
+    names, unmatched = 0, []
+    for index, release in enumerate(releases):
+        older = [entry for found in entries[index + 1 :] for entry in found]
+        for name in _named_entries(release):
+            names += 1
+            own = sum(entry.startswith(name) for entry in entries[index])
+            if (own or sum(entry.startswith(name) for entry in older)) != 1:
+                unmatched.append(name)
+    return names, unmatched
+
+
 def _own_words(line: str) -> str:
     """A line of the changelog without what it quotes: code and text in double quotes."""
 
@@ -246,9 +270,11 @@ class ChangelogPointersTest(unittest.TestCase):
         # section", "above" and "below" come to mean another entry, or none. An entry is
         # named by its opening words instead: `the entry "..."`. Every such name has to be
         # the opening of exactly one entry of the same release, so a reworded entry fails
-        # here until the sentences that name it follow. The names of a list are looked up
-        # one by one, also after "entries" and after "named", "called" or "titled". The next
-        # test refuses the pointers this one cannot look up.
+        # here until the sentences that name it follow. A name that opens no entry of its
+        # own release is looked up in the older releases, as the test after the next one
+        # says. The names of a list are looked up one by one, also after "entries" and
+        # after "named", "called" or "titled". The next test refuses the pointers this one
+        # cannot look up.
         for text, names in (
             ('(see the entry "Pilot: one")', ["Pilot: one"]),
             ('The matter list has its own entry, "Pilot: one". Tests:', ["Pilot: one"]),
@@ -267,13 +293,8 @@ class ChangelogPointersTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(_named_entries(text), names)
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        named = 0
-        for release in re.split(r"^## ", text, flags=re.M)[1:]:
-            entries = re.findall(r"^- (.+)$", release, re.M)
-            for name in _named_entries(release):
-                named += 1
-                with self.subTest(name):
-                    self.assertEqual(sum(entry.startswith(name) for entry in entries), 1)
+        named, unmatched = _names_without_one_entry(text)
+        self.assertEqual(unmatched, [], "each of these names has to open exactly one entry")
         self.assertTrue(named, "no entry is named anywhere in the changelog")
 
     def test_no_changelog_entry_points_to_another_by_its_position(self) -> None:
@@ -389,13 +410,81 @@ class ChangelogPointersTest(unittest.TestCase):
                     "that points to no entry and speaks of a place on a page has to be reworded",
                 )
 
+    def test_an_entry_names_one_of_its_own_release_or_of_an_older_one(self) -> None:
+        # Release 0.4.0 took over every entry that stood under "Unreleased". An entry
+        # written after it stands under another heading than the entry it corrects. The
+        # lookup read one release at a time, so it found no entry for such a name, and an
+        # entry under "Unreleased" could not name an entry of a release in the form
+        # `the entry "..."`. A name that opens no entry of its own release is therefore
+        # looked up in the older releases, whose entries no longer change, and has to open
+        # exactly one entry there. An entry cannot name one of a later release. Where a
+        # name opens an entry of its own release, that release alone decides, as before.
+        changelog = (
+            "## [Unreleased]\n\n### Fixed\n\n{unreleased}\n\n"
+            "## [2.0.0] - 2026-02-02\n\n### Added\n\n"
+            "- Pilot: one thing.\n- Pilot: two things.\n- Board pack: a new thing.{newer}\n\n"
+            "## [1.0.0] - 2026-01-01\n\n- Board pack: an old thing.{older}\n- RaaS: a desk.\n"
+        )
+        for unreleased, newer, older, unmatched in (
+            # An entry of the release below is named, and so is one two headings down.
+            ('- Pilot: three. It corrects the entry "Pilot: one".', "", "", []),
+            ('- Pilot: three. It follows the entry "RaaS: a desk".', "", "", []),
+            ("- Pilot: three.", ' See the entry "Pilot: two".', ' See the entry "RaaS".', []),
+            # The own release decides where the name opens an entry of it, one or two.
+            ("- Pilot: three.", ' It replaces the entry "Board pack".', "", []),
+            ('- Board pack: newest. See the entry "Board pack".', "", "", []),
+            ("- Pilot: three.", ' See the entry "Pilot".', "", ["Pilot"]),
+            # No entry, two entries of the older releases, and an entry of a later release.
+            ('- Pilot: three. It corrects the entry "Pilot: four".', "", "", ["Pilot: four"]),
+            ('- A fix. It corrects the entries "Pilot" and "RaaS".', "", "", ["Pilot"]),
+            ('- A fix. It corrects the entry "Board pack".', "", "", ["Board pack"]),
+            ("- Pilot: three.", "", ' See the entry "Pilot: one".', ["Pilot: one"]),
+            ("- Pilot: three.", ' See the entry "Pilot: three".', "", ["Pilot: three"]),
+        ):
+            text = changelog.format(unreleased=unreleased, newer=newer, older=older)
+            with self.subTest(text):
+                names, found = _names_without_one_entry(text)
+                self.assertEqual(found, unmatched)
+                self.assertEqual(names, len(_named_entries(text)))
+        # The same in this changelog: an entry under "Unreleased" names an entry of the
+        # newest release by the words that entry opens with, and a name that opens no
+        # entry is still found.
+        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        named, _ = _names_without_one_entry(text)
+        [top, rest] = text.split("\n## [Unreleased]\n", 1)
+        released = re.findall(r"^- (.+)$", rest.split("\n## [", 1)[1], re.M)
+        # The first words of a released entry that open no other and quote nothing.
+        opening = next(
+            words
+            for words in (" ".join(entry.split()[:6]) for entry in released)
+            if '"' not in words and sum(entry.startswith(words) for entry in released) == 1
+        )
+        for name, unmatched in ((opening, []), ("No entry opens so", ["No entry opens so"])):
+            later = f'### Fixed\n\n- A later correction. It builds on the entry "{name}".\n'
+            with self.subTest(name):
+                self.assertEqual(
+                    _names_without_one_entry(f"{top}\n## [Unreleased]\n\n{later}{rest}"),
+                    (named + 1, unmatched),
+                )
 
-def _fixed_entries(opening: str) -> list[str]:
-    """The unreleased entries under Fixed that begin with ``opening``, in their order."""
+
+def _changelog_section(version: str) -> str:
+    """The changelog's section of a named version: what stands under ``## [version]``.
+
+    The entries these tests pin stood under "Unreleased" until release 0.4.0 was prepared.
+    They are part of that release now, so each test names the section it reads.
+    """
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-    fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+    [_, section] = changelog.split(f"\n## [{version}]", 1)
+    return section.split("\n", 1)[1].split("\n## [", 1)[0]
+
+
+def _fixed_entries(opening: str) -> list[str]:
+    """The entries of release 0.4.0 under Fixed that begin with ``opening``, in their order."""
+
+    release = _changelog_section("0.4.0")
+    fixed = release.split("### Fixed", 1)[1].split("\n### ", 1)[0]
     return [line for line in fixed.strip().splitlines() if line.startswith(opening)]
 
 
@@ -2417,9 +2506,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("keeps the exclusions it was built with:", changelog)
 
     def test_the_changelog_says_that_triage_holds_a_listed_document(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         entries = changed.strip().splitlines()
         self.assertEqual(entries.count(TRIAGE_HOLD_ENTRY), 1)
         # New entries go on top of their subsection: it stands above the entry of the
@@ -2435,9 +2523,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("`complete_triage` asks what it asked,", earlier)
 
     def test_the_changelog_says_that_approve_refuses_where_no_package_could_follow(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = (
             "- Pilot: a final approval is refused where no delivery package could follow it. "
         )
@@ -2492,7 +2579,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
             "- Pilot: the requester is no longer told that a package is being prepared when "
             "none can be. "
         )
-        [earlier] = [line for line in unreleased.splitlines() if line.startswith(name)]
+        [earlier] = [line for line in release.splitlines() if line.startswith(name)]
         self.assertEqual(
             earlier.count(
                 'Since 2026-11-30 `approve` refuses such a matter, so only a store written '
@@ -2621,9 +2708,8 @@ class ApprovalRecordTest(unittest.TestCase):
         self.assertNotIn("_bound_by_the_earlier_recipe", before)
 
     def test_the_changelog_says_where_a_later_export_of_one_version_is_written(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = "- Pilot: a folder that a stored manifest names is never written again. "
         entries = changed.strip().splitlines()
         [entry] = [line for line in entries if line.startswith(opening)]
@@ -2677,7 +2763,7 @@ class ApprovalRecordTest(unittest.TestCase):
             ),
         )
         # The answer the API guide did not list has its own entry among the fixes.
-        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+        fixed = release.split("### Fixed", 1)[1].split("\n### ", 1)[0]
         listed = [
             line
             for line in fixed.splitlines()
@@ -2840,9 +2926,8 @@ class ApprovalRecordTest(unittest.TestCase):
     def test_the_changelog_says_what_changed_and_what_a_store_written_before_it_needs(
         self,
     ) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = (
             "- Pilot: a comment whose state changed after a final approval ends that approval "
             "for good. "
@@ -2888,7 +2973,7 @@ class ApprovalRecordTest(unittest.TestCase):
             "- Pilot: the requester is no longer told to accept a delivery that has ended. ",
         ):
             with self.subTest(name):
-                [entry] = [line for line in unreleased.splitlines() if line.startswith(name)]
+                [entry] = [line for line in release.splitlines() if line.startswith(name)]
                 self.assertEqual(entry.count(pointer), 1)
 
 
@@ -3372,9 +3457,8 @@ class MatterIdRecordTest(unittest.TestCase):
         )
 
     def test_the_changelog_says_which_id_a_new_matter_may_have(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         entries = changed.strip().splitlines()
         self.assertEqual(entries.count(NEW_MATTER_ID_ENTRY), 1)
         # New entries go on top of their subsection: it stands above the entry of the
@@ -3852,9 +3936,8 @@ class ReopenReviewRecordTest(unittest.TestCase):
         self.assertIn("tries 20 commands as each of six actors.", study)
 
     def test_the_changelog_says_that_a_reviewer_reopens_the_review(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
         entries = added.strip().splitlines()
         # New entries go on top of their subsection. It was the first entry until the entry
         # on the second ledger format was added on 2026-12-10, and it is found by its text.
@@ -3863,7 +3946,7 @@ class ReopenReviewRecordTest(unittest.TestCase):
         name = 'the entry "Pilot: a reviewer reopens the review of an approved matter directly"'
         [ended] = [
             line
-            for line in unreleased.splitlines()
+            for line in release.splitlines()
             if line.startswith("- Pilot: a comment whose state changed after a final approval ")
         ]
         self.assertEqual(
@@ -3875,7 +3958,7 @@ class ReopenReviewRecordTest(unittest.TestCase):
         )
         [told] = [
             line
-            for line in unreleased.splitlines()
+            for line in release.splitlines()
             if line.startswith(
                 "- Pilot: the requester is no longer told to accept a delivery that has ended. "
             )
@@ -4887,9 +4970,8 @@ class LedgerRecordTest(unittest.TestCase):
                 self.assertNotIn(gone, plan)
 
     def test_the_changelog_says_that_such_rows_close(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
         entries = added.strip().splitlines()
         # New entries go on top of their subsection: it stands above the entry that was
         # the first one until then. It is found by its text and not by its place, so a
@@ -4903,11 +4985,11 @@ class LedgerRecordTest(unittest.TestCase):
         # The entry on drafts said that such rows stay open. It is corrected in place and
         # names this entry by its opening words; this entry names it in turn.
         [drafts] = [
-            line for line in unreleased.splitlines() if line.startswith(f"- {DRAFTS_ENTRY_NAME}. ")
+            line for line in release.splitlines() if line.startswith(f"- {DRAFTS_ENTRY_NAME}. ")
         ]
         self.assertEqual(drafts.count(DRAFTS_ENTRY_CORRECTED), 1)
-        self.assertNotIn("closed without delivery stay open", unreleased)
-        self.assertNotIn("Three things stay as they were", unreleased)
+        self.assertNotIn("closed without delivery stay open", release)
+        self.assertNotIn("Three things stay as they were", release)
         self.assertEqual(LEDGER_ENTRY.count(f'the entry "{DRAFTS_ENTRY_NAME}" are corrected'), 1)
 
     def test_the_changelog_says_what_a_closing_stamped_early_does(self) -> None:
@@ -5169,6 +5251,420 @@ class LedgerRecordTest(unittest.TestCase):
         input_format = (ROOT / "docs" / "INPUT_FORMAT.md").read_text(encoding="utf-8")
         self.assertNotIn("ledger", input_format.lower())
         self.assertNotIn("service-event", input_format)
+
+
+# Owner decision 9 of the adaptation plan, PyPI publication (decided on 2026-11-18): how it
+# opens, its six conditions by their opening words, the first of them as corrected on
+# 2026-12-14, and the note of that day in full. Release 0.4.0 was prepared as a GitHub
+# release and is not that publication, so the first condition could no longer name 0.3.0.
+PYPI_DECISION = (
+    "**PyPI publication.** **Decided on 2026-11-18: publish later, and only the owner "
+    "publishes.**"
+)
+PYPI_FIRST_CONDITION = (
+    "- A release pull request raises `__version__` above the latest released version, moves "
+    "the changelog's Unreleased section under the new version, and updates `CITATION.cff`."
+)
+PYPI_CONDITIONS = (
+    PYPI_FIRST_CONDITION,
+    "- In the same pull request, the README works as the PyPI page: install by name, absolute "
+    "links and an absolute image. The by-name test and the git-only wording are removed.",
+    "- On PyPI, a trusted publisher for `legal-function-os` names this repository, "
+    "`release.yml` and the environment `pypi`.",
+    "- The GitHub environment `pypi` requires the owner's approval.",
+    "- The repository variable `PYPI_PUBLISH` is `true`.",
+    "- The owner publishes a GitHub release tagged `v<version>`. A manual run of the workflow "
+    "skips the tag check, so it is not used.",
+)
+THE_FIRST_CONDITION_AS_IT_WAS = '"raises `__version__` above 0.3.0"'
+RELEASE_0_4_0_NOTE = (
+    "Note (2026-12-14): release 0.4.0 was prepared as a GitHub release, and it is not the "
+    "PyPI publication.",
+    "The owner asked for it on 2026-12-01, in the answer to the list of next steps, and the "
+    "owner's delegate decided its form on 2026-12-14.",
+    "The decision of 2026-11-18 stands: the package is not on PyPI, the owner publishes it "
+    "later, and `release.yml` uploads nothing unless the repository variable `PYPI_PUBLISH` "
+    "is `true`.",
+    'The first condition said that a release pull request "raises `__version__` above '
+    '0.3.0".',
+    "Release 0.4.0 does that and is not the release that is published to PyPI, so the "
+    "condition is corrected in place: it now names the release pull request that raises "
+    "`__version__` above the latest released version.",
+    "The README change and the removal of `tests/test_install_docs.py` belong to that later "
+    "release pull request, which precedes the publication.",
+    'Release 0.4.0 keeps both: the README still says "not on PyPI yet", and the test stays '
+    "and now also reads the release notes under `docs/releases/`.",
+)
+
+
+class PyPiDecisionTest(unittest.TestCase):
+    """Decision 9 stays true once a release exists that is not the PyPI publication."""
+
+    def _decision(self) -> tuple[str, str]:
+        """Decision 9 as it was taken, and the note of 2026-12-14 below it."""
+
+        plan = (RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8")
+        items = _numbered_items(_section(plan, "Needs owner decision"))
+        self.assertEqual(list(items), [str(number) for number in range(1, 14)])
+        self.assertEqual(items["9"].count(" Note (2026-12-14): "), 1)
+        decided, note = items["9"].split(" Note (2026-12-14): ", 1)
+        return decided, "Note (2026-12-14): " + note
+
+    def test_the_first_condition_names_the_release_that_is_published_to_pypi(self) -> None:
+        decided, note = self._decision()
+        self.assertTrue(decided.startswith(PYPI_DECISION), decided[:90])
+        # The six conditions stand in their order and end the decision, so "the last four"
+        # are the four that only the owner can meet.
+        self.assertTrue(
+            decided.endswith(
+                " The owner publishes when all of these hold: "
+                + " ".join(PYPI_CONDITIONS)
+                + " The last four steps are the owner's alone."
+            ),
+            decided[-400:],
+        )
+        # What the first condition said is quoted once, in the note, as what stood there.
+        self.assertNotIn("0.3.0", decided)
+        self.assertEqual(note.count(THE_FIRST_CONDITION_AS_IT_WAS), 1)
+
+    def test_the_note_says_what_release_0_4_0_is_and_what_it_leaves(self) -> None:
+        _, note = self._decision()
+        self.assertEqual(note, " ".join(RELEASE_0_4_0_NOTE))
+        self.assertIn("The owner asked for it on 2026-12-01,", RELEASE_0_4_0_NOTE[1])
+        # What the note says holds in the files it names. The release exists in the
+        # changelog and has its notes, the README and the by-name test are as they were,
+        # and the workflow uploads only where the repository variable switches it on.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"^## \[0\.4\.0\] - ", changelog, re.M)), 1)
+        self.assertTrue((ROOT / "docs" / "releases" / "v0.4.0.md").is_file())
+        self.assertIn("not on PyPI yet", (ROOT / "README.md").read_text(encoding="utf-8"))
+        by_name = (ROOT / "tests" / "test_install_docs.py").read_text(encoding="utf-8")
+        self.assertIn('(ROOT / "docs" / "releases").glob("*.md")', by_name)
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("\n  build:\n    if: vars.PYPI_PUBLISH == 'true'\n", workflow)
+        self.assertIn("\n  publish:\n    needs: build\n", workflow)
+
+
+# The two changelog entries of 2026-12-14 on changes since v0.3.0 that only the release
+# notes named, in full. The section "Compatibility" of the notes states two changes a user
+# of v0.3.0 meets that no entry recorded. The owner's delegate decided that day that the
+# section of release 0.4.0 gets an entry for each such change and that no entry that stood
+# there changes: the two were added below the entry that was the last one under Changed.
+LAST_CHANGED_ENTRY_UNTIL_THEN = (
+    "- `supervised-agent/docs/demo.png` is now a rendering of real CLI output instead of a "
+    "mock image."
+)
+ADDED_WHEN_THE_RELEASE_WAS_PREPARED = (
+    "This entry was added on 2026-12-14, when release 0.4.0 was prepared, because the "
+    "[release notes](docs/releases/v0.4.0.md) name the change and no entry recorded it; the "
+    "change itself was made on "
+)
+# The command line of v0.3.0 that the first entry gives, and what the command says now.
+DPA_INPUT_COMMAND = (
+    "legal-function-os --input sample_requests.json --dpa-input dpa_documents.json --out DIR "
+    "--quiet"
+)
+DPA_INPUT_REFUSAL = (
+    "error: --dpa-input requires --dpa-output PATH (the review is written as JSON); or run "
+    "'legal-function-os dpa-review --input PATH' to print it"
+)
+README_COMMAND_ENTRY_NAME = "The README's DPA command printed no DPA rows"
+DPA_INPUT_ENTRY = (
+    "- DPA review: `--dpa-input` without `--dpa-output` stops the run with exit status 2, and "
+    "nothing is written. "
+    f"Under v0.3.0 `{DPA_INPUT_COMMAND}`, given the two bundled files of those names, ended "
+    "with exit status 0: it ignored the DPA input and wrote the board pack into `DIR`. "
+    f'The same command now writes no file and says "{DPA_INPUT_REFUSAL}". '
+    "With `--dpa-output PATH` added it ends with exit status 0 and writes the board pack and "
+    "the review. "
+    f"{ADDED_WHEN_THE_RELEASE_WAS_PREPARED}2026-10-16 (#17), with the correction of the "
+    f'README\'s command (the entry "{README_COMMAND_ENTRY_NAME}"). '
+    "`docs/CLI.md` says of the two flags that each needs the other. "
+    "`tests/test_cli_new_outputs.py` holds the exit status and `tests/test_cli_subcommands.py` "
+    "the hint, and `tests/test_research_docs.py` runs the command against this entry."
+)
+# The command line of v0.3.0 that the second entry gives, the name of the format the
+# command writes now, the keys the format had under its first name, and the keys it gained.
+# The tag is not read here: what v0.3.0 wrote was reproduced when the entry was written.
+CHANGE_SET_COMMAND = (
+    "python -m src.cli --input examples/matters/saas_msa_deviation.json "
+    "--collaboration-output-dir DIR"
+)
+CHANGE_SET_FORMAT = "document.change-set.v2"
+CHANGE_SET_V1_KEYS = (
+    "schema",
+    "source_digest",
+    "playbook_version",
+    "changes",
+    "sourcePreserved",
+    "exportAllowed",
+)
+CHANGE_SET_NEW_KEYS = ("assessment_id", "playbook_id", "coverageProblems", "allChangesDecided")
+PILOT_WORKFLOW_ENTRY_NAME = "The supervised agent's pilot workflow and reviewer evidence track"
+CHANGE_SET_ENTRY = (
+    "- Supervised agent: the change set that `--collaboration-output-dir` writes is "
+    f"`{CHANGE_SET_FORMAT}`, and it has no `exportAllowed` key. "
+    f"Under v0.3.0 `{CHANGE_SET_COMMAND}`, run in `supervised-agent/`, wrote "
+    "`DIR/document-change-set.json` with the schema `document.change-set.v1`, the key "
+    "`exportAllowed` and two proposed changes with one and the same wording. "
+    f"The same command now writes the schema `{CHANGE_SET_FORMAT}` without `exportAllowed`, "
+    "with the new keys `assessment_id`, `playbook_id`, `coverageProblems` and "
+    "`allChangesDecided`, and with no proposed change: without `--collaboration-source-docx` "
+    "there is no document to locate a change in. "
+    f"{ADDED_WHEN_THE_RELEASE_WAS_PREPARED}2026-10-07 (#13, the entry "
+    f'"{PILOT_WORKFLOW_ENTRY_NAME}"). '
+    "`supervised-agent/docs/API.md` records it in its section on `document.change-set.v2`: "
+    "version 2 removes the flag, and whether an export is allowed is answered only by the "
+    "export gate, `supervised-agent/src/export_gate.py`, which refuses a reviewed document "
+    "while the assessment is not approved. "
+    "`supervised-agent/docs/pilot/CAPABILITY_RECORD.md` gives the reason under \"The export "
+    'inconsistency": the flag was set once every change was decided, and a reviewed DOCX '
+    "could be written while the assessment was still `needs_review`. "
+    "`supervised-agent/tests/test_collaboration_workspace.py` holds that refusal, "
+    "`supervised-agent/tests/test_cli.py` runs the command against this entry, and "
+    "`tests/test_research_docs.py` holds the entry and the format the agent's source defines."
+)
+
+
+def _all_in_one(arguments: Sequence[str]) -> tuple[int, str, str]:
+    """The exit status of the command without a subcommand, what it printed and what it said."""
+
+    printed, said = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(said):
+        status = cli_main(list(arguments))
+    return status, printed.getvalue(), said.getvalue()
+
+
+def _written_keys(source: str, model: str) -> dict[str, Any]:
+    """The keys a model of ``source`` is written with by alias, each with its default.
+
+    A field is written under the alias its ``Field`` gives and under its own name where it
+    gives none, in the order of the class. The default is the first argument of ``Field``,
+    or None where it has none. The module is parsed, not imported, so the root suite needs
+    nothing of the agent's requirements.
+    """
+
+    [found] = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.ClassDef) and node.name == model
+    ]
+    keys: dict[str, Any] = {}
+    for statement in found.body:
+        if not (isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name)):
+            continue
+        key, default, value = statement.target.id, None, statement.value
+        if isinstance(value, ast.Call) and ast.unparse(value.func) == "Field":
+            for keyword in value.keywords:
+                if keyword.arg == "alias":
+                    key = ast.literal_eval(keyword.value)
+            if value.args:
+                default = ast.literal_eval(value.args[0])
+        keys[key] = default
+    return keys
+
+
+class CompatibilityEntriesTest(unittest.TestCase):
+    """Two changes since v0.3.0 that only the release notes named have an entry each.
+
+    Each entry is held in full and against what it states: the first by running its command
+    line, the second by reading the format out of the agent's source, which the root suite
+    does not import. supervised-agent/tests/test_cli.py runs the second command line.
+    """
+
+    def _changed(self) -> list[str]:
+        release = _changelog_section("0.4.0")
+        return release.split("### Changed", 1)[1].split("\n### ", 1)[0].strip().splitlines()
+
+    def test_the_two_entries_stand_below_the_entries_that_stood_under_changed(self) -> None:
+        entries = self._changed()
+        # Both are found by their text. They were not put on top of the subsection as an
+        # entry on a new change is: they record changes of October, so they stand below the
+        # entry that was the last one until then, the later change first.
+        for entry in (DPA_INPUT_ENTRY, CHANGE_SET_ENTRY):
+            self.assertEqual(entries.count(entry), 1, entry[:60])
+            self.assertEqual(entry.count(ADDED_WHEN_THE_RELEASE_WAS_PREPARED), 1, entry[:60])
+        self.assertLess(
+            entries.index(LAST_CHANGED_ENTRY_UNTIL_THEN), entries.index(DPA_INPUT_ENTRY)
+        )
+        self.assertLess(entries.index(DPA_INPUT_ENTRY), entries.index(CHANGE_SET_ENTRY))
+        self.assertIn("change itself was made on 2026-10-16 (#17), ", DPA_INPUT_ENTRY)
+        self.assertIn("change itself was made on 2026-10-07 (#13, ", CHANGE_SET_ENTRY)
+        # The release notes name both changes, as each entry says, in the section on
+        # compatibility of the file the entries link.
+        notes = (ROOT / "docs" / "releases" / "v0.4.0.md").read_text(encoding="utf-8")
+        compatibility = notes.split("\n## Compatibility\n", 1)[1].split("\n## ", 1)[0]
+        for named in (
+            "except that `--dpa-input` without `--dpa-output` stops with exit status 2.",
+            f"The supervised agent's `document.change-set.v1` is `{CHANGE_SET_FORMAT}` now, "
+            "without `exportAllowed`.",
+        ):
+            with self.subTest(named):
+                self.assertEqual(compatibility.count(named), 1)
+        # Each names one earlier entry of the release by its opening words: the correction
+        # of the README under Fixed, and the pilot workflow under Added.
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(len(_fixed_entries(f"- {README_COMMAND_ENTRY_NAME}; ")), 1)
+        self.assertEqual(added.count(f"\n- {PILOT_WORKFLOW_ENTRY_NAME} (#13).\n"), 1)
+
+    def test_the_changelog_says_what_dpa_input_without_dpa_output_does(self) -> None:
+        self.assertEqual(self._changed().count(DPA_INPUT_ENTRY), 1)
+        # The command line the entry gives is run as it stands, with the two bundled files
+        # and a folder that does not exist yet in place of `DIR`.
+        program, *words = DPA_INPUT_COMMAND.split()
+        self.assertEqual(program, PROG)
+        data = ROOT / "src" / "legal_function_os" / "data"
+        with tempfile.TemporaryDirectory() as folder:
+            placed = {
+                "sample_requests.json": str(data / "sample_requests.json"),
+                "dpa_documents.json": str(data / "dpa_documents.json"),
+                "DIR": str(Path(folder) / "DIR"),
+            }
+            self.assertEqual([word for word in words if word in placed], list(placed))
+            arguments = [placed.get(word, word) for word in words]
+            # Exit status 2, the one line the entry quotes, and no file and no folder.
+            self.assertEqual(_all_in_one(arguments), (2, "", DPA_INPUT_REFUSAL + "\n"))
+            self.assertEqual(os.listdir(folder), [])
+            # With the other flag the same command line writes the board pack and the review.
+            review = Path(folder) / "dpa-review.json"
+            status, printed, _ = _all_in_one([*arguments, "--dpa-output", str(review)])
+            self.assertEqual((status, printed), (0, ""))
+            self.assertEqual(sorted(os.listdir(folder)), ["DIR", "dpa-review.json"])
+            self.assertEqual(
+                sorted(os.listdir(placed["DIR"])), ["board-pack.json", "board-pack.md"]
+            )
+            written = json.loads(review.read_text(encoding="utf-8"))
+            self.assertEqual(written["schema"], "legal-function-os.dpa-review.v1")
+        # The record the entry names, and the two tests with what each holds.
+        reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            reference.count(
+                "| `--dpa-input PATH` with `--dpa-output PATH` | DPA review JSON; each needs "
+                "the other |\n"
+            ),
+            1,
+        )
+        for path, test, held in (
+            (
+                "tests/test_cli_new_outputs.py",
+                "def test_dpa_input_without_output_is_rejected_instead_of_ignored(",
+                "self.assertEqual(code, 2)",
+            ),
+            (
+                "tests/test_cli_subcommands.py",
+                "def test_dpa_input_error_points_at_the_subcommand(",
+                "self.assertIn('dpa-review --input PATH', stderr)",
+            ),
+        ):
+            with self.subTest(path):
+                self.assertIn(f"`{path}` ", DPA_INPUT_ENTRY)
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual(source.count(test), 1)
+                # The test as Python writes it back out, so the quotes are single ones.
+                self.assertIn(held, _function(source, test[len("def ") : -1]))
+
+    def test_the_changelog_says_which_format_the_agents_change_set_has(self) -> None:
+        self.assertEqual(self._changed().count(CHANGE_SET_ENTRY), 1)
+        agent = ROOT / "supervised-agent"
+        # The model the agent writes the file from, read out of its source. The keys are
+        # those of v0.3.0 without `exportAllowed` and with the four the entry names, and the
+        # format has the name the entry gives.
+        keys = _written_keys(
+            (agent / "src" / "playbook.py").read_text(encoding="utf-8"), "DocumentChangeSet"
+        )
+        self.assertEqual(keys["schema"], CHANGE_SET_FORMAT)
+        self.assertNotIn("exportAllowed", keys)
+        self.assertEqual([key for key in CHANGE_SET_V1_KEYS if key not in keys], ["exportAllowed"])
+        self.assertEqual(
+            [key for key in keys if key not in CHANGE_SET_V1_KEYS], list(CHANGE_SET_NEW_KEYS)
+        )
+        self.assertEqual(len(keys), len(CHANGE_SET_V1_KEYS) - 1 + len(CHANGE_SET_NEW_KEYS))
+        for key in CHANGE_SET_NEW_KEYS:
+            with self.subTest(key):
+                self.assertEqual(CHANGE_SET_ENTRY.count(f"`{key}`"), 1)
+        # One place builds a change set. It gives the format the same name, and without a
+        # source document it proposes no change.
+        workspace = (agent / "src" / "collaboration_workspace.py").read_text(encoding="utf-8")
+        self.assertEqual(workspace.count("DocumentChangeSet("), 1)
+        build = _function(workspace, "build_change_set")
+        self.assertIn(f"return DocumentChangeSet(schema='{CHANGE_SET_FORMAT}', ", build)
+        self.assertIn(
+            "changes: list[DocumentChange] = []\n"
+            "    problems: list[str] = []\n"
+            "    if source_document is None:\n"
+            "        source = json.dumps(",
+            build,
+        )
+        # The command line of the entry: the flags exist, the input is the agent's own
+        # example, and the file is written by alias under the name the entry gives.
+        *program, input_flag, matter, folder_flag, folder = CHANGE_SET_COMMAND.split()
+        self.assertEqual(program, ["python", "-m", "src.cli"])
+        self.assertEqual(
+            (input_flag, folder_flag, folder), ("--input", "--collaboration-output-dir", "DIR")
+        )
+        command = (agent / "src" / "cli.py").read_text(encoding="utf-8")
+        parser, run = _function(command, "build_parser"), _function(command, "run")
+        for flag in (input_flag, folder_flag, "--collaboration-source-docx"):
+            with self.subTest(flag):
+                self.assertEqual(parser.count(f"parser.add_argument('{flag}', "), 1)
+        self.assertTrue((agent / matter).is_file(), matter)
+        self.assertIn(
+            "change_set = build_change_set(assessment, args.collaboration_source_docx)\n", run
+        )
+        self.assertEqual(
+            run.count(
+                "(output_dir / 'document-change-set.json').write_text("
+                "change_set.model_dump_json(by_alias=True, indent=2) + '\\n', encoding='utf-8')"
+            ),
+            1,
+        )
+        # The two records the entry names say what it takes from them.
+        guide = (agent / "docs" / "API.md").read_text(encoding="utf-8")
+        section = _flat(guide.split(f"\n## `{CHANGE_SET_FORMAT}`\n", 1)[1].split("\n## ", 1)[0])
+        for sentence in (
+            "`document.change-set.v1` carried an `exportAllowed` flag that became true once "
+            "every change was decided. Version 2 removes it.",
+            "whether an export is allowed is answered only by `src/export_gate.py`.",
+        ):
+            with self.subTest(sentence):
+                self.assertIn(sentence, section)
+        # The gate the guide names lists the approval of the assessment among its checks,
+        # and the agent's own test holds that a reviewed document is refused without it.
+        gate = (agent / "src" / "export_gate.py").read_text(encoding="utf-8")
+        self.assertIn('\n    "assessment_approved",\n', _definition(gate, "_ALL_CHECKS"))
+        refusal = _function(
+            (agent / "tests" / "test_collaboration_workspace.py").read_text(encoding="utf-8"),
+            "test_decided_change_set_cannot_export_while_assessment_is_unapproved",
+        )
+        self.assertIn(
+            "with pytest.raises(ExportBlockedError, match='assessment_approved'):\n"
+            "        render_annotated_docx(change_set, source, tmp_path / 'out.docx', "
+            "assessment=assessment)\n"
+            "    assert not (tmp_path / 'out.docx').exists()\n",
+            refusal,
+        )
+        record = (agent / "docs" / "pilot" / "CAPABILITY_RECORD.md").read_text(encoding="utf-8")
+        reason = _flat(
+            record.split("\n## The export inconsistency\n", 1)[1].split("\n## ", 1)[0]
+        )
+        self.assertTrue(
+            reason.startswith(
+                "Before this work, `decide_change` set `DocumentChangeSet.export_allowed` once "
+                "every change was decided, and `render_annotated_docx` checked only that flag. "
+                "A reviewed DOCX could therefore be written while the parent assessment was "
+                "still `needs_review`."
+            ),
+            reason[:200],
+        )
+        # The agent's suite runs the command line and reads this entry.
+        tests = (agent / "tests" / "test_cli.py").read_text(encoding="utf-8")
+        self.assertEqual(
+            tests.count(
+                "def test_the_collaboration_bundle_holds_the_change_set_the_changelog_names("
+            ),
+            1,
+        )
 
 
 if __name__ == "__main__":

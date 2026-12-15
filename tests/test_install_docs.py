@@ -3,8 +3,10 @@
 The package is not published (owner decision 9 in docs/research/adaptation-plan.md).
 An instruction to install ``legal-function-os`` by name finds nothing on PyPI today,
 and would install someone else's code if another party registered the name. The
-owner's release pull request deletes this file together with the README's
-"not on PyPI" wording.
+release pull request that precedes the PyPI publication deletes this file together
+with the README's "not on PyPI" wording. A release that is not published to PyPI,
+as 0.4.0 is not, keeps both, and its release notes are scanned like every other
+user-facing file.
 """
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ INSTALL = re.compile(
     r"|\buv\s+(?:pip\s+install|tool\s+install|add)\b"
     r"|\bpipx\s+run\b|\buvx\b"
 )
+# Where one command on a line ends and the next begins: at an operator of the shell, at a
+# backtick around a command in a sentence, and before the name of an installer.
+NEXT_COMMAND = re.compile(r"[;&|`]|\b(?=(?:pip3?|pipx|pipenv|poetry|pdm|conda|uvx?)\b)")
 # Commands that install by name, each of which the scan must catch.
 BY_NAME = (
     "pip install legal-function-os",
@@ -40,6 +45,7 @@ BY_NAME = (
     "pipenv install legal-function-os",
     "poetry add legal-function-os",
     "pdm add legal-function-os",
+    "conda install legal-function-os",
 )
 
 
@@ -47,10 +53,13 @@ def user_facing_files() -> list[Path]:
     """Files that tell people how to install or run the package.
 
     The ADRs, the research notes and the changelog are records and are not scanned.
+    The release notes under ``docs/releases`` are scanned: the maintainer publishes them
+    as the text of a release, where people read how to run the package.
     """
 
     files = [ROOT / name for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md")]
     files += sorted((ROOT / "docs").glob("*.md"))
+    files += sorted((ROOT / "docs" / "releases").glob("*.md"))
     files += sorted(path for path in (ROOT / "plugins").rglob("*") if path.is_file())
     files += sorted((ROOT / ".claude-plugin").glob("*.json"))
     files += sorted((ROOT / "src" / "legal_function_os").rglob("*.py"))
@@ -93,11 +102,23 @@ def json_commands(data: Any) -> Iterator[str]:
 
 
 def install_source(line: str) -> str | None:
-    """"git" for a line that installs the package from git, "name" for one by name."""
+    """"git" for a line that installs the package from git, "name" for one by name.
+
+    A line without a git address installs by name, as a whole. A line with one is read
+    command by command, so that an install by name beside one from git is found: in the
+    release notes a paragraph is one line. The check reads words and no shell: a command
+    by name with a git address after it, and none of these marks between them, is still
+    read as from git.
+    """
 
     if not (INSTALL.search(line) and PACKAGE.search(line)):
         return None
-    return "git" if "git+" in line else "name"
+    commands = NEXT_COMMAND.split(line) if "git+" in line else [line]
+    by_name = any(
+        INSTALL.search(command) and PACKAGE.search(command) and "git+" not in command
+        for command in commands
+    )
+    return "name" if by_name else "git"
 
 
 def scan(paths: list[Path], root: Path = ROOT) -> tuple[list[str], int]:
@@ -148,6 +169,67 @@ class TripwireTests(unittest.TestCase):
         for server in data["mcpServers"].values():
             server["args"] = ["--python", "3.13", "--from", "legal-function-os[mcp]", "legal-function-os-mcp"]
         self.assertEqual([install_source(command) for command in json_commands(data)], ["name"])
+
+    def test_release_notes_are_scanned(self):
+        notes = sorted((ROOT / "docs" / "releases").glob("*.md"))
+        self.assertTrue(notes, "docs/releases holds no release notes")
+        for path in notes:
+            with self.subTest(path.name):
+                self.assertIn(path, user_facing_files())
+        # The command the notes give runs the package from git, and the scan reads it so.
+        text = notes[-1].read_text(encoding="utf-8")
+        commands = [line for _, line in logical_lines(text) if install_source(line)]
+        self.assertTrue(commands, f"{notes[-1].name} gives no command that runs the package")
+        self.assertEqual({install_source(line) for line in commands}, {"git"})
+        # The same command without its git address installs by name, and is caught there.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy = root / "docs" / "releases" / notes[-1].name
+            copy.parent.mkdir(parents=True)
+            by_name = "uvx --from legal-function-os legal-function-os"
+            copy.write_text(text.replace(commands[0], by_name), encoding="utf-8")
+            offenders, from_git = scan([copy], root)
+        self.assertEqual(len(offenders), 1)
+        self.assertTrue(offenders[0].startswith(f"docs/releases/{notes[-1].name}:"), offenders)
+        self.assertTrue(offenders[0].endswith(f": {by_name}"), offenders)
+        self.assertEqual(from_git, len(commands) - 1)
+        # A second command on the line of the first is read by itself, so the git address
+        # of the first does not cover an install by name.
+        beside = f"{commands[0]} && pip install legal-function-os"
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / notes[-1].name
+            copy.write_text(text.replace(commands[0], beside), encoding="utf-8")
+            offenders, from_git = scan([copy], Path(tmp))
+        self.assertEqual(len(offenders), 1)
+        self.assertTrue(offenders[0].endswith(f": {beside}"), offenders)
+        self.assertEqual(from_git, len(commands) - 1)
+
+    def test_an_install_by_name_beside_one_from_git_is_caught(self):
+        # A line was read as from git as soon as it named a git address anywhere, so a
+        # second command on it could install by name unseen.
+        address = "git+https://github.com/sebastianfoerste/legal-function-operating-system"
+        git = f"uvx --from {address} legal-function-os"
+        # After the command from git, the name of each installer begins a command of its own.
+        for command in BY_NAME:
+            line = f"Run {git}, or later {command}."
+            with self.subTest(line=line):
+                self.assertEqual(install_source(line), "name")
+        # Before a git address, each mark ends the command that installs by name.
+        for mark in ("&&", ";", "|", "`"):
+            line = f"pip install legal-function-os {mark} the source is at {address}"
+            with self.subTest(line=line):
+                self.assertEqual(install_source(line), "name")
+        # A command from git stays one, whatever stands beside it.
+        for line in (
+            f"{git} && legal-function-os --version",
+            f"Run `{git}`, or `pip install -e .` in a clone.",
+            f"uv pip install 'legal-function-os @ {address}'",
+            f"pipx run --spec {address} legal-function-os",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(install_source(line), "git")
+        # The known limit: no mark stands between the install by name and the address.
+        self.assertEqual(install_source(f"pip install legal-function-os or {address}"), "git")
 
     def test_the_scan_reports_each_offending_file(self):
         with tempfile.TemporaryDirectory() as tmp:

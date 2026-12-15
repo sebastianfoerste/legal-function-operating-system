@@ -713,12 +713,21 @@ OLD_STORE_ROW = (
 )
 
 
-def test_the_changelog_states_the_defect_and_its_consequence() -> None:
+def _changelog_section(version: str) -> str:
+    """The changelog's section of a named version: what stands under ``## [version]``."""
+
     changelog = (ROOT.parent / "CHANGELOG.md").read_text(encoding="utf-8")
-    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
+    [_, section] = changelog.split(f"\n## [{version}]", 1)
+    return section.split("\n", 1)[1].split("\n## [", 1)[0]
+
+
+def test_the_changelog_states_the_defect_and_its_consequence() -> None:
+    # The entry stood under "Unreleased" until release 0.4.0 was prepared, and is part of
+    # that release now.
+    release = _changelog_section("0.4.0")
     [entry] = [
         line
-        for line in unreleased.split("### Fixed", 1)[1].splitlines()
+        for line in release.split("### Fixed", 1)[1].splitlines()
         if line.startswith("- Pilot: a comment belongs to its matter. ")
     ]
     for sentence in (

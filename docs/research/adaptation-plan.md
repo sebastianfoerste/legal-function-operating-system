@@ -832,8 +832,8 @@ playbook position next to each change, and the evidence next to each resolution.
    repository says so and gives only install commands from git or from a clone. A test,
    `tests/test_install_docs.py`, fails if a user-facing file tells anyone to install it
    by name. The owner publishes when all of these hold:
-   - A release pull request raises `__version__` above 0.3.0, moves the changelog's
-     Unreleased section under the new version, and updates `CITATION.cff`.
+   - A release pull request raises `__version__` above the latest released version, moves
+     the changelog's Unreleased section under the new version, and updates `CITATION.cff`.
    - In the same pull request, the README works as the PyPI page: install by name,
      absolute links and an absolute image. The by-name test and the git-only wording are
      removed.
@@ -845,6 +845,19 @@ playbook position next to each change, and the evidence next to each resolution.
      workflow skips the tag check, so it is not used.
 
    The last four steps are the owner's alone.
+
+   Note (2026-12-14): release 0.4.0 was prepared as a GitHub release, and it is not the
+   PyPI publication. The owner asked for it on 2026-12-01, in the answer to the list of
+   next steps, and the owner's delegate decided its form on 2026-12-14. The decision of
+   2026-11-18 stands: the package is not on PyPI, the owner publishes it later, and
+   `release.yml` uploads nothing unless the repository variable `PYPI_PUBLISH` is `true`.
+   The first condition said that a release pull request "raises `__version__` above
+   0.3.0". Release 0.4.0 does that and is not the release that is published to PyPI, so
+   the condition is corrected in place: it now names the release pull request that raises
+   `__version__` above the latest released version. The README change and the removal of
+   `tests/test_install_docs.py` belong to that later release pull request, which precedes
+   the publication. Release 0.4.0 keeps both: the README still says "not on PyPI yet", and
+   the test stays and now also reads the release notes under `docs/releases/`.
 10. **Visual migration of committed reviewer artifacts** (D4), with print rules (D3).
     **Decided on 2026-11-18**, as recommended at the owner's request:
     - All five renderers moved to the shared tokens, one renderer per commit: the control
