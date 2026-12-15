@@ -373,7 +373,13 @@ the change on 2026-12-01.
 2026-12-01. It is open to the matter owner, a specialist reviewer and the final approver
 of the matter, whether or not the approval still counts. The reason needs at least 20
 visible characters: a shorter one is answered 409 `transition_blocked` with the evidence
-`reopening_reason_recorded`, and a command without `reason` 422 `invalid_command`. The
+`reopening_reason_recorded`, and a command without `reason` 422 `invalid_command`. Since
+2026-12-08 the count leaves out the characters nobody can read as well: a control
+character other than tab, line feed and carriage return, a blank Braille pattern (U+2800),
+an object replacement character (U+FFFC) and a private-use code point. The same count is
+asked of the reasons of `decline`, `mark_duplicate`, `withdraw` and `snooze`, of the
+question of a snooze and the answer to it, and of a clarification question of
+`decide_change`; section 4 of the runbook has the code points. The
 command cancels every final approval of the matter in the decision record, with
 "review reopened by" and the actor as `invalidated_reason`. It leaves the specialist
 sign-offs, and it records a review decision on the assessment, whose `review_state` is

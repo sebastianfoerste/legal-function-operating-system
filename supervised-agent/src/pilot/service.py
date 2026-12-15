@@ -397,28 +397,44 @@ _IGNORABLE = re.compile(
     "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0"
     "\ufff0-\ufff8\U000e0000-\U000e0fff]"
 )
+# Further characters nobody reads (ADR 0010, third note of 2026-12-08): the control
+# characters, the blank Braille pattern, the object replacement character and the
+# private-use code points. Tab, line feed and carriage return are not in it: they are
+# whitespace and count as whitespace does. A fixed list as well, so that these do not
+# depend on the Unicode tables either. Unassigned code points and combining marks are
+# not in it, because naming them would need those tables.
+_UNREADABLE = re.compile(
+    r"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2800\ufffc"
+    r"\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]"
+)
 
 
 def _visible_length(text: str) -> int:
-    """The characters of ``text`` a reader sees.
+    """The characters of ``text`` a reader sees, counted on the text as it was typed.
 
-    Format characters (category Cf, such as a zero-width space or a word joiner) and the
-    other default-ignorable code points are not counted, and a run of whitespace counts
-    as one space.
+    Format characters (category Cf, such as a zero-width space or a word joiner), the
+    other default-ignorable code points and the characters of ``_UNREADABLE`` are not
+    counted, and a run of whitespace counts as one space. The characters are left out
+    before the whitespace is collapsed, so a control character that Python splits on
+    (U+000B, U+000C, U+001C to U+001F, U+0085) is not counted as whitespace either.
     """
 
-    visible = _IGNORABLE.sub("", "".join(c for c in text if unicodedata.category(c) != "Cf"))
-    return len(" ".join(visible.split()))
+    seen = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    return len(" ".join(_UNREADABLE.sub("", _IGNORABLE.sub("", seen)).split()))
 
 
 def _require_visible_text(value: str | None, minimum: int, label: str) -> str:
     """Text that someone else reads: only the characters they see count toward the
-    minimum, and the text is kept as typed, with runs of whitespace collapsed."""
+    minimum, and the text is kept as typed, with runs of whitespace collapsed.
 
-    text = " ".join((value or "").split())
-    if _visible_length(text) < minimum:
+    The count is taken on the text as typed, not on the text that is kept: the kept text
+    holds a space where a control character that Python splits on was typed, and that
+    control character is not counted."""
+
+    typed = value or ""
+    if _visible_length(typed) < minimum:
         raise InvalidCommandError(f"{label} must be at least {minimum} visible characters")
-    return text
+    return " ".join(typed.split())
 
 
 def _check_evidence_refs(refs: list[str]) -> list[str]:
@@ -2106,7 +2122,8 @@ class PilotService:
                     )
                 payload = {"until": utc_text(moment)}
             else:
-                payload = {"question": _require_visible_text(wanted_question, 10, "question")}
+                # Counted as typed, like the reason, and kept as `wanted_question` reads.
+                payload = {"question": _require_visible_text(str(question or ""), 10, "question")}
             self._claim(ctx)
             self._event(ctx, "matter_snoozed", text, payload)
 

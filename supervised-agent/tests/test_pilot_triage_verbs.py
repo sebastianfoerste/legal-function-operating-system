@@ -522,9 +522,22 @@ def test_a_timed_snooze_tells_the_requester_until_when(tmp_path) -> None:
 # None of these draws anything: a zero-width space and a word joiner (format characters),
 # a combining grapheme joiner (a mark) and a Hangul filler (a letter).
 INVISIBLE = ("\u200b", "\u2060", "\u034f", "\u3164")
+# Nobody reads these either, and since 2026-12-08 they are not counted (ADR 0010, third
+# note of that day): a control character of each kind (C0, delete, C1), a braille blank, an
+# object replacement character and a private-use code point of each of the three ranges.
+UNREADABLE = (
+    "\u0001",
+    "\u007f",
+    "\u009f",
+    "\u2800",
+    "\ufffc",
+    "\ue000",
+    "\U000f0000",
+    "\U0010fffd",
+)
 
 
-@pytest.mark.parametrize("blank", INVISIBLE, ids=lambda c: f"U+{ord(c):04X}")
+@pytest.mark.parametrize("blank", INVISIBLE + UNREADABLE, ids=lambda c: f"U+{ord(c):04X}")
 def test_only_characters_a_reader_sees_count_toward_a_minimum(tmp_path, blank) -> None:
     service, _ = _recorded(tmp_path)
     _open(PilotApi(service), REQUESTER, "PM-OP-2")  # in triage, so the owner can see it
