@@ -8,7 +8,10 @@ landscape states from it, so a matrix change that the prose does not follow fail
 """
 
 import ast
+import contextlib
 import csv
+import io
+import json
 import os
 import re
 import shutil
@@ -17,8 +20,15 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
+
+from legal_function_os import outcome_control_tower as tower
+from legal_function_os.bundled import bundled_path
+from legal_function_os.cli import PROG
+from legal_function_os.cli import main as cli_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ROOT / "docs" / "research"
@@ -217,6 +227,26 @@ def _named_entries(text: str) -> list[str]:
     return [name for names in NAMED.findall(text) for name in re.findall(r'"([^"]+)"', names)]
 
 
+def _names_without_one_entry(changelog: str) -> tuple[int, list[str]]:
+    """How many names the changelog gives, and those that open no entry or more than one.
+
+    A name is looked up among the entries of its own release. One that opens no entry
+    there is looked up among the entries of the older releases, which stand below it.
+    """
+
+    releases = re.split(r"^## ", changelog, flags=re.M)[1:]
+    entries = [re.findall(r"^- (.+)$", release, re.M) for release in releases]
+    names, unmatched = 0, []
+    for index, release in enumerate(releases):
+        older = [entry for found in entries[index + 1 :] for entry in found]
+        for name in _named_entries(release):
+            names += 1
+            own = sum(entry.startswith(name) for entry in entries[index])
+            if (own or sum(entry.startswith(name) for entry in older)) != 1:
+                unmatched.append(name)
+    return names, unmatched
+
+
 def _own_words(line: str) -> str:
     """A line of the changelog without what it quotes: code and text in double quotes."""
 
@@ -240,9 +270,11 @@ class ChangelogPointersTest(unittest.TestCase):
         # section", "above" and "below" come to mean another entry, or none. An entry is
         # named by its opening words instead: `the entry "..."`. Every such name has to be
         # the opening of exactly one entry of the same release, so a reworded entry fails
-        # here until the sentences that name it follow. The names of a list are looked up
-        # one by one, also after "entries" and after "named", "called" or "titled". The next
-        # test refuses the pointers this one cannot look up.
+        # here until the sentences that name it follow. A name that opens no entry of its
+        # own release is looked up in the older releases, as the test after the next one
+        # says. The names of a list are looked up one by one, also after "entries" and
+        # after "named", "called" or "titled". The next test refuses the pointers this one
+        # cannot look up.
         for text, names in (
             ('(see the entry "Pilot: one")', ["Pilot: one"]),
             ('The matter list has its own entry, "Pilot: one". Tests:', ["Pilot: one"]),
@@ -261,13 +293,8 @@ class ChangelogPointersTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(_named_entries(text), names)
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        named = 0
-        for release in re.split(r"^## ", text, flags=re.M)[1:]:
-            entries = re.findall(r"^- (.+)$", release, re.M)
-            for name in _named_entries(release):
-                named += 1
-                with self.subTest(name):
-                    self.assertEqual(sum(entry.startswith(name) for entry in entries), 1)
+        named, unmatched = _names_without_one_entry(text)
+        self.assertEqual(unmatched, [], "each of these names has to open exactly one entry")
         self.assertTrue(named, "no entry is named anywhere in the changelog")
 
     def test_no_changelog_entry_points_to_another_by_its_position(self) -> None:
@@ -383,13 +410,81 @@ class ChangelogPointersTest(unittest.TestCase):
                     "that points to no entry and speaks of a place on a page has to be reworded",
                 )
 
+    def test_an_entry_names_one_of_its_own_release_or_of_an_older_one(self) -> None:
+        # Release 0.4.0 took over every entry that stood under "Unreleased". An entry
+        # written after it stands under another heading than the entry it corrects. The
+        # lookup read one release at a time, so it found no entry for such a name, and an
+        # entry under "Unreleased" could not name an entry of a release in the form
+        # `the entry "..."`. A name that opens no entry of its own release is therefore
+        # looked up in the older releases, whose entries no longer change, and has to open
+        # exactly one entry there. An entry cannot name one of a later release. Where a
+        # name opens an entry of its own release, that release alone decides, as before.
+        changelog = (
+            "## [Unreleased]\n\n### Fixed\n\n{unreleased}\n\n"
+            "## [2.0.0] - 2026-02-02\n\n### Added\n\n"
+            "- Pilot: one thing.\n- Pilot: two things.\n- Board pack: a new thing.{newer}\n\n"
+            "## [1.0.0] - 2026-01-01\n\n- Board pack: an old thing.{older}\n- RaaS: a desk.\n"
+        )
+        for unreleased, newer, older, unmatched in (
+            # An entry of the release below is named, and so is one two headings down.
+            ('- Pilot: three. It corrects the entry "Pilot: one".', "", "", []),
+            ('- Pilot: three. It follows the entry "RaaS: a desk".', "", "", []),
+            ("- Pilot: three.", ' See the entry "Pilot: two".', ' See the entry "RaaS".', []),
+            # The own release decides where the name opens an entry of it, one or two.
+            ("- Pilot: three.", ' It replaces the entry "Board pack".', "", []),
+            ('- Board pack: newest. See the entry "Board pack".', "", "", []),
+            ("- Pilot: three.", ' See the entry "Pilot".', "", ["Pilot"]),
+            # No entry, two entries of the older releases, and an entry of a later release.
+            ('- Pilot: three. It corrects the entry "Pilot: four".', "", "", ["Pilot: four"]),
+            ('- A fix. It corrects the entries "Pilot" and "RaaS".', "", "", ["Pilot"]),
+            ('- A fix. It corrects the entry "Board pack".', "", "", ["Board pack"]),
+            ("- Pilot: three.", "", ' See the entry "Pilot: one".', ["Pilot: one"]),
+            ("- Pilot: three.", ' See the entry "Pilot: three".', "", ["Pilot: three"]),
+        ):
+            text = changelog.format(unreleased=unreleased, newer=newer, older=older)
+            with self.subTest(text):
+                names, found = _names_without_one_entry(text)
+                self.assertEqual(found, unmatched)
+                self.assertEqual(names, len(_named_entries(text)))
+        # The same in this changelog: an entry under "Unreleased" names an entry of the
+        # newest release by the words that entry opens with, and a name that opens no
+        # entry is still found.
+        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        named, _ = _names_without_one_entry(text)
+        [top, rest] = text.split("\n## [Unreleased]\n", 1)
+        released = re.findall(r"^- (.+)$", rest.split("\n## [", 1)[1], re.M)
+        # The first words of a released entry that open no other and quote nothing.
+        opening = next(
+            words
+            for words in (" ".join(entry.split()[:6]) for entry in released)
+            if '"' not in words and sum(entry.startswith(words) for entry in released) == 1
+        )
+        for name, unmatched in ((opening, []), ("No entry opens so", ["No entry opens so"])):
+            later = f'### Fixed\n\n- A later correction. It builds on the entry "{name}".\n'
+            with self.subTest(name):
+                self.assertEqual(
+                    _names_without_one_entry(f"{top}\n## [Unreleased]\n\n{later}{rest}"),
+                    (named + 1, unmatched),
+                )
 
-def _fixed_entries(opening: str) -> list[str]:
-    """The unreleased entries under Fixed that begin with ``opening``, in their order."""
+
+def _changelog_section(version: str) -> str:
+    """The changelog's section of a named version: what stands under ``## [version]``.
+
+    The entries these tests pin stood under "Unreleased" until release 0.4.0 was prepared.
+    They are part of that release now, so each test names the section it reads.
+    """
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-    fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+    [_, section] = changelog.split(f"\n## [{version}]", 1)
+    return section.split("\n", 1)[1].split("\n## [", 1)[0]
+
+
+def _fixed_entries(opening: str) -> list[str]:
+    """The entries of release 0.4.0 under Fixed that begin with ``opening``, in their order."""
+
+    release = _changelog_section("0.4.0")
+    fixed = release.split("### Fixed", 1)[1].split("\n### ", 1)[0]
     return [line for line in fixed.strip().splitlines() if line.startswith(opening)]
 
 
@@ -2244,12 +2339,13 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
 
     def test_the_triage_record_says_that_approve_asks_the_scope_hold(self) -> None:
         # ADR 0010 owns the pilot scope hold. Its note of 2026-11-30 stands after the
-        # decision and its confirmation, as the first dated note. The note of 2026-12-07
-        # and the three of 2026-12-08 follow it and stand before the alternatives.
+        # decision and its confirmation, as the first dated note. The note of 2026-12-07,
+        # the three of 2026-12-08 and the one of 2026-12-10 follow it and stand before the
+        # alternatives.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^Note \((\d{4}-\d{2}-\d{2})\):", text, re.M),
-            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08", "2026-12-08"],
+            ["2026-11-30", "2026-12-07", "2026-12-08", "2026-12-08", "2026-12-08", "2026-12-10"],
         )
         before, after = text.split("\nNote (2026-11-30):", 1)
         self.assertIn("\nConfirmed: 2026-11-20,", before)
@@ -2341,12 +2437,13 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertEqual(service.count("_require_visible_text("), 6)
 
     def test_the_triage_record_says_that_a_reason_nobody_can_read_does_not_count(self) -> None:
-        # The third note of 2026-12-08 is the last dated note of the record and is held in
-        # full. It names the decision with its day and the owner's decision it was taken
-        # under.
+        # The third note of 2026-12-08 is held in full. It was the last dated note of the
+        # record until the note of 2026-12-10 was added below it. It names the decision with
+        # its day and the owner's decision it was taken under.
         text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
-        note, rest = text.split("\nNote (2026-12-08):")[3].split("\n## ", 1)
-        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        note, rest = text.split("\nNote (2026-12-08):")[3].split("\nNote (2026-12-10):", 1)
+        self.assertNotIn("\n## ", note)
+        self.assertTrue(rest.split("\n## ", 1)[1].startswith("Alternatives rejected\n"))
         self.assertEqual(_prose("Note (2026-12-08):" + note), " ".join(UNREADABLE_NOTE))
         # What the second note said is quoted in the third once, as what stood there, and
         # no other part of the record says it any more.
@@ -2409,9 +2506,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("keeps the exclusions it was built with:", changelog)
 
     def test_the_changelog_says_that_triage_holds_a_listed_document(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         entries = changed.strip().splitlines()
         self.assertEqual(entries.count(TRIAGE_HOLD_ENTRY), 1)
         # New entries go on top of their subsection: it stands above the entry of the
@@ -2427,9 +2523,8 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
         self.assertNotIn("`complete_triage` asks what it asked,", earlier)
 
     def test_the_changelog_says_that_approve_refuses_where_no_package_could_follow(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = (
             "- Pilot: a final approval is refused where no delivery package could follow it. "
         )
@@ -2484,7 +2579,7 @@ class EndedDeliveryRecordsTest(unittest.TestCase):
             "- Pilot: the requester is no longer told that a package is being prepared when "
             "none can be. "
         )
-        [earlier] = [line for line in unreleased.splitlines() if line.startswith(name)]
+        [earlier] = [line for line in release.splitlines() if line.startswith(name)]
         self.assertEqual(
             earlier.count(
                 'Since 2026-11-30 `approve` refuses such a matter, so only a store written '
@@ -2613,9 +2708,8 @@ class ApprovalRecordTest(unittest.TestCase):
         self.assertNotIn("_bound_by_the_earlier_recipe", before)
 
     def test_the_changelog_says_where_a_later_export_of_one_version_is_written(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = "- Pilot: a folder that a stored manifest names is never written again. "
         entries = changed.strip().splitlines()
         [entry] = [line for line in entries if line.startswith(opening)]
@@ -2669,7 +2763,7 @@ class ApprovalRecordTest(unittest.TestCase):
             ),
         )
         # The answer the API guide did not list has its own entry among the fixes.
-        fixed = unreleased.split("### Fixed", 1)[1].split("\n### ", 1)[0]
+        fixed = release.split("### Fixed", 1)[1].split("\n### ", 1)[0]
         listed = [
             line
             for line in fixed.splitlines()
@@ -2805,7 +2899,7 @@ class ApprovalRecordTest(unittest.TestCase):
                 title = (adr / name).read_text(encoding="utf-8").splitlines()[0]
                 self.assertTrue(title.startswith(f"# {number}. "), title)
         self.assertEqual(
-            rows[-2:],
+            rows[-3:],
             [
                 (
                     "0013",
@@ -2820,15 +2914,20 @@ class ApprovalRecordTest(unittest.TestCase):
                     "A reviewer reopens the review of an approved matter directly",
                     "Accepted",
                 ),
+                (
+                    "0015",
+                    LEDGER_RECORD,
+                    "A second ledger format closes a request without completion",
+                    "Accepted",
+                ),
             ],
         )
 
     def test_the_changelog_says_what_changed_and_what_a_store_written_before_it_needs(
         self,
     ) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         opening = (
             "- Pilot: a comment whose state changed after a final approval ends that approval "
             "for good. "
@@ -2874,7 +2973,7 @@ class ApprovalRecordTest(unittest.TestCase):
             "- Pilot: the requester is no longer told to accept a delivery that has ended. ",
         ):
             with self.subTest(name):
-                [entry] = [line for line in unreleased.splitlines() if line.startswith(name)]
+                [entry] = [line for line in release.splitlines() if line.startswith(name)]
                 self.assertEqual(entry.count(pointer), 1)
 
 
@@ -3358,9 +3457,8 @@ class MatterIdRecordTest(unittest.TestCase):
         )
 
     def test_the_changelog_says_which_id_a_new_matter_may_have(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        changed = unreleased.split("### Changed", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0]
         entries = changed.strip().splitlines()
         self.assertEqual(entries.count(NEW_MATTER_ID_ENTRY), 1)
         # New entries go on top of their subsection: it stands above the entry of the
@@ -3838,17 +3936,17 @@ class ReopenReviewRecordTest(unittest.TestCase):
         self.assertIn("tries 20 commands as each of six actors.", study)
 
     def test_the_changelog_says_that_a_reviewer_reopens_the_review(self) -> None:
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        added = unreleased.split("### Added", 1)[1].split("\n### ", 1)[0]
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
         entries = added.strip().splitlines()
-        # New entries go on top of their subsection.
-        self.assertEqual(entries[0], REOPEN_ENTRY)
+        # New entries go on top of their subsection. It was the first entry until the entry
+        # on the second ledger format was added on 2026-12-10, and it is found by its text.
+        self.assertEqual(entries.count(REOPEN_ENTRY), 1)
         # Two entries said what the command made untrue. Each now names this entry.
         name = 'the entry "Pilot: a reviewer reopens the review of an approved matter directly"'
         [ended] = [
             line
-            for line in unreleased.splitlines()
+            for line in release.splitlines()
             if line.startswith("- Pilot: a comment whose state changed after a final approval ")
         ]
         self.assertEqual(
@@ -3860,7 +3958,7 @@ class ReopenReviewRecordTest(unittest.TestCase):
         )
         [told] = [
             line
-            for line in unreleased.splitlines()
+            for line in release.splitlines()
             if line.startswith(
                 "- Pilot: the requester is no longer told to accept a delivery that has ended. "
             )
@@ -3873,6 +3971,1700 @@ class ReopenReviewRecordTest(unittest.TestCase):
             1,
         )
         self.assertNotIn("the one transition left to anyone but the requester", told)
+
+
+
+LEDGER_RECORD = "0015-ledger-closed-without-completion.md"
+LEDGER_HEADER = (
+    "Status: Accepted Date: 2026-12-10 Records the owner's decision of 2026-12-01: parent "
+    "tower rows for matters closed without delivery close.",
+    "They are not counted as completed work, not measured against the resolution target and "
+    "not counted as stalled, and they are counted on their own.",
+    "Built on 2026-12-10.",
+    'Closes the item that [ADR 0010](0010-triage-verbs.md) recorded under "Known and out of '
+    'scope".',
+)
+LEDGER_CONTEXT = (
+    "The outcome control tower reads a service-event ledger in the format "
+    "`legal-function-os.service-event-ledger.v1`.",
+    "The format is defined in one place, `src/legal_function_os/outcome_control_tower.py`: the "
+    "name, eleven event types, the transitions between them and the checks of "
+    "`_validate_inputs`.",
+    "No schema file under `contracts/` describes it, `contracts/README.md` names it in one "
+    "sentence, and `docs/INPUT_FORMAT.md` describes the request inputs only.",
+    "Its documented example is the bundled `src/legal_function_os/data/service_events.json`.",
+    "The ledger has one reader, `build_outcome_control_tower`.",
+    "The command `legal-function-os control-tower --events`, the flag `--events-input`, `make "
+    "demo` and `make check-generated` reach it, and so do the pilot's parent outcome view "
+    "(`metrics.build_parent_outcome_view`) and the review room's timing "
+    "(`timing.matter_timing`).",
+    "The board pack and the capacity simulation do not read a ledger, no MCP tool takes one, "
+    "and the Pages site copies the tower's HTML for the bundled v1 example.",
+    "The records name no reader outside this repository.",
+    "The ledger has three writers.",
+    "The bundled example is written by hand.",
+    "The pilot writes one ledger of all scripted matters for the rehearsal "
+    "(`metrics.to_parent_ledger`) and one ledger of a single matter for the room's timing, "
+    "both through `ledger.matter_ledger`.",
+    "In v1 a request ends with `completed` or it stays open.",
+    "`completed` follows `work_started`, `resumed` or `approved`, counts the request as "
+    "completed work and measures it against the resolution target.",
+    "A row that never completes is measured up to the time the ledger is read: its gross time, "
+    "a running wait and its inactive time grow, its resolution target reads `open`, and once "
+    "it has been inactive for the configured time (16 business hours in the bundled outcome "
+    "config) it is counted as stalled and listed in the action queue.",
+    "The pilot closes a matter without delivery in three ways: a withdrawal, a decline and a "
+    "duplicate.",
+    "Its ledger had nothing to say so.",
+    "A store with one delivered matter and one matter of each of the three showed three open "
+    "rows in the parent outcome view, and all three were counted as stalled and listed in the "
+    "action queue once the ledger was read 16 business hours after the last of them had "
+    "closed.",
+)
+# What Decision 9 says since 2026-12-14, below the sentences of 2026-12-10, which stand.
+LEDGER_DECISION_9_CORRECTED = (
+    "Corrected in place on 2026-12-14: the bridge writes the closing entry only at a time the "
+    "parent takes.",
+    "Where the time of the closing event lies before the latest entry of the matter, or is "
+    "not a time with a time zone, it writes no closing entry, and the row of that matter stays "
+    "open as it did before this record.",
+    "A closing at exactly the time of the latest entry is written.",
+    "The note of 2026-12-14 says why.",
+)
+# What Decision 10 says since 2026-12-14 of the time a rehearsal ledger is read at, below
+# the sentences of 2026-12-10, which stand.
+LEDGER_DECISION_10_ADDED = (
+    "Added on 2026-12-14: the rehearsal reads its ledger one hour after the latest entry, and "
+    "for a ledger it writes in v2 `metrics.to_parent_ledger` finds the latest by comparing the "
+    "times as times.",
+    "For a ledger it writes in v1 it finds the latest by comparing them as text, as before.",
+    "The owner's delegate decided it that day, and the note of 2026-12-14 says what it "
+    "changes.",
+)
+LEDGER_DECISION = (
+    "**A second format.** `legal-function-os.service-event-ledger.v2` is v1 plus one event "
+    "type, `closed_without_completion`.",
+    "Nothing else is added and nothing of v1 is changed.",
+    "**Where the event may stand.** It may follow `submitted`, `acknowledged`, `assigned`, "
+    "`work_started`, `waiting_on_business`, `resumed`, `approval_requested`, `approved` and "
+    "`reopened`.",
+    "It may not start a request and may not follow `completed`: a completed request is "
+    "completed work.",
+    "Nothing follows it: no state event and no `external_counsel_referred`.",
+    "It ends a wait on the business that was still running.",
+    "**A reason category and no text.** The event carries `reason_category`, one of "
+    "`withdrawn`, `declined` and `duplicate`, the three ways the pilot can close a matter "
+    "without delivery.",
+    "An event without one of the three is refused.",
+    "The format has no field for the reason a person typed.",
+    "**A v1 ledger is read as before.** It stays valid, the event is not an event type of v1, "
+    "and the tower's output for it does not change by a byte.",
+    "**A v2 ledger without the event** is checked by the same rules as the same ledger in v1, "
+    "and every number the v1 output holds is the same.",
+    "Its output is the second output format of Decision 8, with each new count at 0.",
+    "**One reader, both formats.** `build_outcome_control_tower` reads both, so the command, "
+    "the flag, the pilot's parent outcome view and the room's timing take both.",
+    "An unknown format is refused as before, with a `ValueError`.",
+    "Its message now names both formats.",
+    "**A writer writes v1 whenever it can.** `ledger_schema_for` in the tower's module answers "
+    "the format for a list of events: v1 whenever none of them is `closed_without_completion`, "
+    "and v2 only when one is.",
+    "A ledger that could be written before this record is therefore written byte for byte as "
+    "it was.",
+    "**The tower's output follows the ledger's format.** For a v1 ledger it is "
+    "`legal-function-os.outcome-control-tower.v1`, unchanged.",
+    "For a v2 ledger it is `legal-function-os.outcome-control-tower.v2`: the v1 output plus "
+    "the count of requests closed without completion, in total and by reason category, a count "
+    "per queue and the reason category of each request row.",
+    "No field, state or value is added to the v1 output.",
+    "**The pilot's bridge writes the event.** `ledger.matter_ledger` ends the ledger of a "
+    "matter that was withdrawn, declined or marked a duplicate with "
+    "`closed_without_completion`, at the time of the closing event of the matter and after "
+    "whatever that event was reported as before.",
+    "The reason category is `withdrawn` for `matter_withdrawn`, `declined` for "
+    "`matter_declined` and `duplicate` for `matter_marked_duplicate`.",
+    "The note of the entry is the fixed sentence that names the pilot event, as on every entry "
+    "written from an event, and the reason a person typed stays in the pilot's own records.",
+    *LEDGER_DECISION_9_CORRECTED,
+    "**The parent outcome view shows the row closed.** `metrics.to_parent_ledger` writes the "
+    "event at the scripted time of the closing event and writes the ledger in v2 only when a "
+    "matter of the store was closed so.",
+    "A store without such a matter is written in v1 exactly as before.",
+    *LEDGER_DECISION_10_ADDED,
+)
+LEDGER_FORMAT_PROSE = (
+    "A ledger is one JSON object.",
+    "An event is one JSON object.",
+    "Any other key, such as `note`, is copied to the timeline of the request and is not read.",
+    "Every request needs at least one event.",
+    "The events of a request are read in the order of their time and, at the same time, of "
+    "their `event_id`.",
+    "`external_counsel_referred` is the twelfth event type.",
+    "It changes no state and may stand anywhere but at the start of a request and after "
+    "`submitted`, `acknowledged`, `completed` or `closed_without_completion`.",
+    "Without the last row of this table, the entry `closed_without_completion` in its other "
+    "rows and the key `reason_category`, the tables are v1.",
+    "A request closed without completion, in a v2 ledger: The bundled example is "
+    "`src/legal_function_os/data/service_events_v2.json`: the v1 example with one request "
+    "withdrawn while it waited on the business, one declined after legal's first response and "
+    "one closed as a duplicate before any response.",
+    "`make demo` writes the tower's output for it to `examples/service-event-ledger-v2/`, and "
+    "`make check-generated` compares it.",
+)
+LEDGER_NUMBERS = (
+    "A row closed without completion is a row whose last state event is "
+    "`closed_without_completion`.",
+    "The rule behind each number: the row is closed, what was recorded for it counts as for "
+    "any row, and no measure of delivered work counts it.",
+    "In its row of `requests`: `state` is `closed_without_completion`, and "
+    "`closed_without_completion_reason` is its reason category.",
+    "That key is in every row of a v2 output and is `null` for a row that was not closed so.",
+    "`request_id`, `title`, `request_type`, `queue`, `priority`, `risk`, `submitted_at_utc` "
+    "and the two targets, `response_target_business_hours` and "
+    "`resolution_target_business_hours`, are read from the request and its submission as for "
+    "any row.",
+    "The resolution target is shown and nothing is measured against it.",
+    "`last_event_at_utc` is the time of the closing event.",
+    "`gross_cycle_business_hours` runs from the submission to the closing event, as it runs to "
+    "`completed` for a completed row.",
+    "An open row runs to the time the ledger is read.",
+    "`business_wait_hours` counts a wait that was still running up to the closing event, and "
+    "`legal_controlled_hours` is the gross time less the waits.",
+    "`approval_dwell_hours` counts an approval that was requested and not given up to the "
+    "closing event.",
+    "`inactive_business_hours` is 0 and `stalled` is false, so the row is not in "
+    "`action_queue`.",
+    "`first_response_business_hours` and `response_sla` are measured as for any row: from "
+    "`submitted` to the first `acknowledged`.",
+    "A row closed before any response has none: its response target reads `unmeasured`, and it "
+    "is in neither count of the response attainment.",
+    "`resolution_sla` is `not_applicable`, and the row is in neither count of the resolution "
+    "attainment.",
+    "`reopen_count`, `planned_effort_points` and `observed_effort_minutes` are counted as for "
+    "any row.",
+    "Effort recorded on the closing event is effort of the row.",
+    "In `value_proxy` the internal cost is the cost of the recorded effort, as for any row.",
+    "The estimated minutes avoided, the labour-efficiency value and the external-spend "
+    "avoidance are 0: nothing was delivered, so no saving is claimed.",
+    "The baseline is read as for any row.",
+    "`timeline` holds the closing event as it was given, with its reason category.",
+    "In `executive_summary`: `requests` counts the row.",
+    "`completed_requests` and `open_requests` do not, and `stalled_requests` does not.",
+    "`closed_without_completion_requests` counts it, and `closed_without_completion_by_reason` "
+    "counts it under its reason category.",
+    "All three categories are listed, with 0 where no row closed so.",
+    "`throughput_rate` is the completed rows over all rows, as in v1.",
+    "The row is in the denominator and not in the numerator: it was a request, and it was not "
+    "completed.",
+    "`response_sla_attainment` counts it where it got a first response.",
+    "`resolution_sla_attainment` does not count it.",
+    "`reopen_count` counts its reopenings.",
+    "`states` counts it under `closed_without_completion`.",
+    "`binding_queue` is read from the queue rows, in which the row is neither stalled nor "
+    "open.",
+    "In the rest of the output: The four tiles of `kpi_tiles` are the ones of v1.",
+    '"Completed requests" shows the completed rows over all rows, and "Stalled requests" does '
+    "not count the row.",
+    "The totals of `value_proxy` hold its internal cost and nothing else of it.",
+    "In `queue_calibration`, `requests` counts the row and "
+    "`closed_without_completion_requests` counts it on its own.",
+    "`open_requests` and `stalled_requests` do not.",
+    "Its planned points and its recorded effort are left out of `planned_effort_points`, "
+    "`observed_effort_minutes` and `observed_minutes_per_point`: the plan for it will not be "
+    "carried out, and a calibration over it would set a full plan against part of the work for "
+    "good.",
+    "`bottlenecks` sorts the same rows.",
+    "`schema` and `source.ledger_schema` name the v2 formats.",
+    "`source.request_count` and `source.event_count` count the row and its closing event.",
+    "`generated_at_utc`, `source.config_schema`, `calendar`, `kpi_targets`, `review_gate` and "
+    "`external_action_allowed` are what they are for a v1 ledger.",
+    'The Markdown and the HTML show the count with its reasons, a column "Closed without '
+    'completion" in the queue table, and the state of the row with its reason category.',
+    "For a v2 ledger without the event the new counts are 0 and the reason of every row is "
+    "`null`.",
+)
+LEDGER_CONSEQUENCES = (
+    "In the pilot's parent outcome view a withdrawn, declined or duplicate matter is closed.",
+    "The store of the Context shows one completed request, three closed without completion, "
+    "one of each reason, none open and none stalled.",
+    "The closing entry follows what the closing event was reported as before.",
+    "A decline or a duplicate on an unacknowledged request is `acknowledged` and then closed, "
+    "both at the time of the closing.",
+    "A closing that ends a snooze is `resumed` and then closed.",
+    "A withdrawal while a question to the requester is open closes the request from "
+    "`waiting_on_business`.",
+    "A request withdrawn before legal responded closes from `submitted`, and its response "
+    "target stays `unmeasured`.",
+    "Without its closing entries, the ledger of a store is the ledger it was before, entry for "
+    "entry.",
+    "Two things move with the closing entry.",
+    "Effort recorded since the last reported event travels with it, so the row holds effort "
+    "that had no entry to travel with.",
+    "And the rehearsal reads its ledger one hour after the latest entry, which is now the "
+    "closing entry where it is the latest.",
+    "The room's timing of a matter is unchanged.",
+    "It measured a closed matter to its closing event and called its resolution target not "
+    "applicable before, and it reads the same from the tower now.",
+    "Its one-matter ledger is written in v2 where the matter was closed without delivery.",
+    "The pilot asks the tower's module for the format of each ledger it writes "
+    "(`ledger_schema_for`), so it needs the tower's module of this record or later.",
+    "In this repository both come from one checkout.",
+    "No scenario script closes a matter without delivery.",
+    "The three scripts and the dated rehearsal of 2026-10-06 are unchanged.",
+    "A fresh rehearsal writes a v1 ledger and the parent outcome view it wrote before this "
+    "record, byte for byte.",
+    "It passes the checks of the dated rehearsal with the same steps, and `make demo` writes "
+    "the same v1 examples.",
+    "New files: the bundled v2 example and the tower's output for it, in Markdown, JSON and "
+    "HTML.",
+    "No file under `contracts/` but its README changes.",
+    "Corrected in place, because this record made them untrue.",
+    'ADR 0010 said under "Known and out of scope" that such rows "stay open" and that "only '
+    "the rehearsal's parent outcome view shows them open\".",
+    "Its note of 2026-12-10 quotes what stood there.",
+    "The adaptation plan said the same under F10 and under the owner choice of 2026-11-20 on "
+    "withdrawn matters.",
+    "Choices the owner can revisit without a new record: whether a row closed without "
+    "completion stays in the denominator of the throughput rate (chosen: yes), whether its "
+    "planned points and effort are left out of the queue calibration (chosen: yes), and "
+    "whether it claims a labour-efficiency value or an external-spend avoidance (chosen: no).",
+    "Tests: `tests/test_service_event_ledger_v2.py` holds the format rules, the numbers, the "
+    "outputs and the examples.",
+    "`supervised-agent/tests/test_pilot_closed_without_completion.py` holds the bridge, the "
+    "parent outcome view and the room's timing for a withdrawal, a decline and a duplicate in "
+    "each state a matter can be closed in, and a store without one.",
+    "`tests/test_research_docs.py` holds this record, its row in the index and the note in ADR "
+    "0010.",
+)
+# The three items "What stays out" has since 2026-12-14, each with its day.
+LEDGER_STAYS_OUT_STAMPED_EARLY = (
+    "**A closing stamped before the latest entry of its matter** (added on 2026-12-14).",
+    "The parent refuses a whole ledger in which an entry of a request is earlier than the "
+    "entry before it.",
+    "A closing event whose scripted time lies before the latest ledger entry of its matter "
+    "therefore writes no closing entry.",
+    "The row stays open, the ledger of a store with no other closing stays v1, and the parent "
+    "outcome view of the whole store is the view the store gave before that closing.",
+    "The same holds for a closing whose scripted time is not a time with a time zone.",
+    "No time is moved and none is made up.",
+    "A closing stamped at exactly the time of the latest entry is written and closes the row, "
+    "because the parent takes two entries of a request at the same time.",
+    "The room has no timing for a matter whose closing is stamped before an entry of it, as "
+    "before: it reads a closed matter at the time of its closing event, and the parent refuses "
+    "an entry after the time a ledger is read at.",
+)
+LEDGER_STAYS_OUT_OUT_OF_ORDER = (
+    "**Scripted times out of order** (recorded on 2026-12-14, and so before this record).",
+    "The bridge checks the time of no other entry.",
+    "Where the scripted time of an event lies before the entry before it, the parent refuses "
+    "the ledger and the store has no parent outcome view.",
+    "Two closings are reported as an entry of their own before they close: a decline or a "
+    "duplicate on a request that was never acknowledged as `acknowledged`, and a closing that "
+    "ends a snooze as `resumed`, both at the time of the closing.",
+    "Stamped before the entry before it, that entry stops the view as it did before this "
+    "record.",
+    "The closing entry is then not written either, so the ledger is the one it was.",
+    "`pilot verify` catches no error of the parent tower: where the view cannot be built it "
+    "ends in a Python traceback and writes no `parent-outcome-view.json`.",
+    "No scenario script stamps a step before the step before it.",
+)
+# The third of them names what remains since the decision of the same day: the v1 case.
+LEDGER_STAYS_OUT_READ_AT = (
+    "**The time a v1 rehearsal ledger is read at** (recorded on 2026-12-14 for every rehearsal "
+    "ledger, and so before this record; a decision of the same day leaves it for v1 only).",
+    "The rehearsal reads its ledger one hour after the latest entry, and for a ledger it "
+    "writes in v1 `metrics.to_parent_ledger` finds the latest by comparing the times as text.",
+    "Every scripted time of the three scripts is a whole second in UTC that ends in `Z`, where "
+    "text and time agree.",
+    "An entry written with another offset can be the latest in time and not as text.",
+    "The ledger is then read at a time before that entry, and the parent refuses it: where the "
+    "start of the review is stamped `08:00:00-05:00` after `acknowledged` at `09:10:00Z`, the "
+    "ledger is read at `10:10:00Z`, and the store has no parent outcome view.",
+    "The comparison is left as it is for v1: it sets the `as_of_utc` of every v1 ledger the "
+    "rehearsal writes, and a v1 writer writes what it wrote.",
+    "With entries at `09:20:00Z` and `09:20:00.500000Z` a v1 ledger is read at `10:20:00Z`, "
+    "and compared as times it would be read at `10:20:00.500000Z`.",
+    "A ledger with a closing entry is written in v2 and compares the times as times (Decision "
+    "10), so a closing entry is no such entry any more.",
+)
+LEDGER_STAYS_OUT = (
+    "**v1 is not changed.** A v1 ledger cannot close a request without completion.",
+    "A row of a v1 ledger that never completes stays open and is counted as stalled, as "
+    "before.",
+    "**No reopening.** Nothing follows `closed_without_completion`.",
+    "The pilot's three ways to close a matter without delivery lead to states that accept no "
+    "command.",
+    "**No reason text and no further category.** The three categories are what the pilot can "
+    "close for.",
+    "Another category is another format version.",
+    "**No target for the new count.** `legal-function-os.outcome-config.v1` is unchanged, and "
+    "the count has no KPI tile.",
+    "**No schema file.** v1 has none, and the tower's module stays the definition of both "
+    "formats.",
+    "**A closing without a scripted time.** The rehearsal's ledger holds scripted events only.",
+    "A matter of a scripted store that was closed by a command without a scripted time keeps "
+    "its row open in the parent outcome view, as before.",
+    "The room measures such a matter on the recorded clock, where its closing event has a "
+    "time.",
+    *LEDGER_STAYS_OUT_STAMPED_EARLY,
+    *LEDGER_STAYS_OUT_OUT_OF_ORDER,
+    *LEDGER_STAYS_OUT_READ_AT,
+    "**The Pages site** shows the v1 example as before.",
+    "The v2 example is not published there.",
+)
+# What the note of 2026-12-14 says of the time a ledger is read at. The third new item of
+# "What stays out" was recorded as a limit first; the owner's delegate decided it the same
+# day, and these three items say what was decided and built.
+LEDGER_NOTE_READ_AT = (
+    "**Recorded as a limit, then decided and changed for v2.** The third of those items was "
+    "first recorded on this day as a limit of every rehearsal ledger.",
+    "It named a closing entry: a withdrawal stamped `08:00:00-05:00`, which is 13:00 in UTC, "
+    "after `work_started` at `09:20:00Z` was written, the ledger was read at `10:20:00Z`, the "
+    'parent refused it ("event PM-ROUTINE-001-05 occurs after as_of_utc"), and the store had '
+    "no parent outcome view.",
+    "Before this record the same store gave a view with the row open.",
+    "The owner's delegate decided it on 2026-12-14: compare as times for v2 ledgers only.",
+    "A ledger that holds a closing entry is written in v2, and `metrics.to_parent_ledger` now "
+    "sets the time it is read at one hour after its latest entry as a time.",
+    "That store has a view, its ledger is read at `09:00:00-05:00`, which is 14:00 in UTC, and "
+    "its row is closed as withdrawn.",
+    "Every entry of such a ledger is compared, not the closing entry alone.",
+    "**What the read time of a v2 ledger looks like.** It is written as before: one hour after "
+    "the latest entry, in the offset of that entry, with `Z` for an offset of zero and with "
+    "its fraction of a second.",
+    "Of entries at one moment the latest as text is taken.",
+    "A v2 ledger in which text and time agree on the latest entry is therefore read at the "
+    "time it was read at.",
+    "They agree where every time is written as the three scripts write theirs, a whole second "
+    "in UTC that ends in `Z`.",
+    "Where they do not agree, a ledger that the parent read is now read later: a closing at "
+    "`09:20:00.500000Z` after `work_started` at `09:20:00Z` is read at `10:20:00.500000Z` and "
+    "was read at `10:20:00Z`.",
+    "An entry whose time is not a time with a time zone is not compared.",
+    "The parent refuses the ledger for that entry, and such a store had no view before either.",
+    "**What stays for v1.** A ledger without a closing entry is written in v1, byte for byte "
+    "as before: the line that compares the times as text is the line it was.",
+    "Comparing as times for every ledger was not chosen, because it would change what a v1 "
+    "writer writes.",
+    "The limit stays for v1, and the third of those items now names that case only.",
+    "Decision 10 has the rule.",
+    "The room's ledger of one matter needed no change: `timing.matter_timing` has compared "
+    "times as times since it was written.",
+)
+# The note of 2026-12-14, which stands below "What stays out" and before the alternatives.
+LEDGER_NOTE_STAMPED_EARLY = (
+    "Note (2026-12-14): a closing stamped before the latest entry of its matter writes no "
+    "closing entry.",
+    "The owner's decision of 2026-12-01 stands as recorded.",
+    "The owner's delegate decided this case on 2026-12-14.",
+    "**What was wrong.** As built on 2026-12-10 the bridge wrote the closing entry at the time "
+    "of the closing event, whatever that time was.",
+    "A scripted store held the first script up to `review_started`, where the ledger ends with "
+    "`work_started` at 09:20, and a withdrawal stamped 09:00.",
+    "Its closing entry stood at 09:00 after an entry at 09:20, the parent refused the ledger "
+    '("event PM-ROUTINE-001-05 is out of chronological order for PM-ROUTINE-001"), and the '
+    "store had no parent outcome view.",
+    "Before this record the same store gave a view with the row open.",
+    "A closing whose scripted time was not a time with a time zone left the store without a "
+    "view as well.",
+    "**What holds now.** The bridge writes the closing entry only at a time the parent takes: "
+    "a time with a time zone that no entry of the matter is later than.",
+    "Otherwise it writes none, as for a closing without a scripted time.",
+    "The row stays open, a store with no other closing is written in v1 as before this record, "
+    "and the view of the whole store is built.",
+    "Times are compared as times, so the same moment written with another offset is the same "
+    "time.",
+    "**Not chosen.** The time of the closing is not moved to the time of the latest entry, and "
+    "no time is made up: the ledger would say that the request closed at a time no event of "
+    "the matter holds.",
+    "**A closing at the time of the latest entry** is written, and the row closes.",
+    "The parent refuses an entry that is earlier than the entry before it and takes one at the "
+    "same time.",
+    "A decline on a request that was never acknowledged was written so from the start: "
+    "`acknowledged` and the closing entry at one time.",
+    "**Corrected in place.** Decision 9 said that the bridge ends the ledger of every such "
+    "matter with the event, at the time of the closing event.",
+    "It now names the exception.",
+    '"What stays out" has three more items, each with its day.',
+    "**Recorded and not changed.** The second of those items was so before this record: an "
+    "entry stamped before the entry before it stops the view of the store, and `pilot verify` "
+    "ends in a traceback where the view cannot be built.",
+    "The third was so before this record as well, and it is not changed for a v1 ledger: the "
+    "time such a ledger is read at is found by comparing times as text.",
+    *LEDGER_NOTE_READ_AT,
+    "**Unchanged.** Both formats, the tower, the three scenario scripts, the dated rehearsal of "
+    "2026-10-06 and every schema file.",
+    "A ledger that the bridge wrote on 2026-12-10 and the parent read is written as it was, "
+    "entry for entry.",
+    "Its read time is the one it was where text and time agree on its latest entry.",
+    "**Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds the "
+    "store this was shown on, three more closings stamped before the latest entry, such a row "
+    "beside a row that closes, a closing at the time of the latest entry, a closing whose time "
+    "is no time with a time zone, `pilot verify` on such a store, and the second new item as "
+    "it was.",
+    "For the time a ledger is read at it holds the store the limit was shown on, closings with "
+    "another offset and with a fraction of a second, a ledger in which another entry than the "
+    "closing is the latest, and four v1 ledgers by their hash, one of them the ledger the "
+    "parent refuses.",
+)
+# The changelog entry of that note, in full, and what the entry on the second format says
+# of it since.
+STAMPED_EARLY_ENTRY_NAME = (
+    "Pilot: a closing stamped before the latest ledger entry of its matter no longer stops the "
+    "parent outcome view for the whole store"
+)
+# The entry on the time a ledger with a closing entry is read at (2026-12-14), by its
+# opening words. The entry of the fix before it names it since. It is held in full further
+# down, where the names it uses are defined.
+READ_AT_ENTRY_NAME = (
+    "Pilot: a closing entry that is the latest as a time and not as text no longer stops the "
+    "parent outcome view for the whole store"
+)
+STAMPED_EARLY_ENTRY = (
+    f"- {STAMPED_EARLY_ENTRY_NAME}. "
+    'Since the entry "Outcome control tower and pilot: a second service-event ledger format '
+    "closes a request without completion\" the pilot's bridge wrote the closing entry of a "
+    "matter that was withdrawn, declined or marked a duplicate at the scripted time of its "
+    "closing event, whatever that time was. "
+    "The parent tower refuses a whole ledger in which an entry of a request is earlier than "
+    "the entry before it. "
+    "A store with the first script run up to `review_started`, where the ledger ends with "
+    "`work_started` at 09:20, and a withdrawal stamped 09:00 therefore had no parent outcome "
+    'view ("event PM-ROUTINE-001-05 is out of chronological order for PM-ROUTINE-001"), and '
+    "`pilot verify` ended in a traceback on it and wrote no `parent-outcome-view.json`. "
+    "Before that entry the same store gave a view with the row open. "
+    "An independent review of the second format found it, and the owner's delegate decided the "
+    "case on 2026-12-14: the bridge writes no closing entry where the scripted time of the "
+    "closing lies before the latest ledger entry of its matter. "
+    "The row stays open, a store with no other closing is written in v1 as before, and the "
+    "view of the whole store is the view it gave before that closing. "
+    "No time is moved and none is made up. "
+    "A closing whose scripted time is not a time with a time zone writes no closing entry "
+    "either: since the same entry it had left the store without a view as well. "
+    "A closing stamped at exactly the time of the latest entry is written and closes the row, "
+    "because the tower takes two entries of a request at the same time. "
+    "Times are compared as times, so the same moment written with another offset is the same "
+    "time. "
+    "Known and not changed, recorded in [ADR "
+    '0015](docs/adr/0015-ledger-closed-without-completion.md) under "What stays out": the '
+    "bridge checks the time of no other entry. "
+    "A decline or a duplicate on a request that was never acknowledged is reported as "
+    "`acknowledged` and a closing that ends a snooze as `resumed`, at the time of the closing, "
+    "and stamped before the entry before it that entry stops the view of the store as it did "
+    "before the second format. "
+    "`pilot verify` still ends in a traceback where the view cannot be built. "
+    "And the rehearsal found the latest entry, one hour after which it reads its ledger, by "
+    "comparing times as text: an entry written with another offset than the others, a closing "
+    "entry among them, could lie after that time and stop the view. "
+    "That changed the same day for a ledger with a closing entry and stays so for a ledger "
+    f'without one (the entry "{READ_AT_ENTRY_NAME}"). '
+    "A note of 2026-12-14 in ADR 0015 records the case, and Decision 9 of that record is "
+    "corrected in place. "
+    "The runbook and the capability record say it where they describe the row. "
+    "Tests: `supervised-agent/tests/test_pilot_closed_without_completion.py`; the records are "
+    "held in `tests/test_research_docs.py`."
+)
+LEDGER_ALTERNATIVES = (
+    "**Add the event to v1.** A v1 reader that met it would refuse the ledger, and the rule "
+    "for v1 formats is that no event type is added to them.",
+    "**Report the closing as `completed`.** The request would count as completed work and be "
+    "measured against the resolution target, and `completed` cannot follow `submitted`, "
+    "`acknowledged` or `assigned`.",
+    "**Leave such requests out of the ledger.** A request legal received and answered would "
+    "vanish from the response measure and from every count.",
+    "**Carry the typed reason in the event.** The ledger would hold free text of a matter, and "
+    "the tower copies every key of an event to its output.",
+    "**Keep one output format and add the counts to it.** The v1 output would gain fields, a "
+    "state and a value of `resolution_sla`, which the rule for v1 formats excludes.",
+    "**Write the v1 output for a v2 ledger without the event.** That output would name a "
+    "ledger format in `source.ledger_schema` that no v1 output has named, a new value in a v1 "
+    "format, and the format of the output would depend on the rows and not on the format that "
+    "was read.",
+    "**Write v2 always.** Every ledger the pilot writes today would change, and a reader that "
+    "knows v1 only would refuse it.",
+)
+CLOSED_ROWS_NOTE = (
+    "Note (2026-12-10): parent tower rows for matters closed without delivery close.",
+    "The owner decided it on 2026-12-01: such a row closes, it is not counted as completed "
+    "work, not measured against the resolution target and not counted as stalled, and it is "
+    "counted on its own.",
+    "[ADR 0015](0015-ledger-closed-without-completion.md) records how.",
+    "**A second ledger format.** `legal-function-os.service-event-ledger.v2` is v1 plus one "
+    "event, `closed_without_completion`, with a reason category: `withdrawn`, `declined` or "
+    "`duplicate`. v1 is unchanged and still has no such event.",
+    "**What the bridge writes.** The ledger of a matter that was withdrawn, declined or marked "
+    "a duplicate ends with that event, at the time of the closing event.",
+    "It follows what Decision 10 reports: a decline or a duplicate on an unacknowledged "
+    "request is `acknowledged` and then closed, and a closing that ends a snooze is `resumed` "
+    "and then closed.",
+    "**What the parent outcome view shows.** The row is closed.",
+    "It is not counted as completed, open or stalled, its resolution target reads "
+    "`not_applicable`, and it is counted under its reason category.",
+    "Its response target is measured as before.",
+    "**The room is unchanged.** It marked the resolution target of such a matter not "
+    "applicable and measured it to its closing event, and it does so now.",
+    '**Corrected in place.** The first item under "Known and out of scope" said that such rows '
+    '"stay open, and the tower counts such a row as stalled once it has been inactive for the '
+    'configured time".',
+    'It said: "Closing these rows needs a new event type in that contract, which is its own '
+    "decision.",
+    "Until then the review room marks their resolution target not applicable and measures them "
+    "to their closing event, and only the rehearsal's parent outcome view shows them open.\" "
+    "The item now says what held until 2026-12-10 and what holds since.",
+    "The adaptation plan said the same in two places and is corrected in the same way.",
+    "**What remains.** A matter of a scripted store that was closed by a command without a "
+    "scripted time keeps its row open in the parent outcome view, because the rehearsal's "
+    "ledger holds scripted events only.",
+    "**Unchanged.** The states, the transitions, the three scenario scripts, the dated "
+    "rehearsal of 2026-10-06, the shared contract and every schema file.",
+    "**Tests.** `supervised-agent/tests/test_pilot_closed_without_completion.py` holds a "
+    "withdrawal, a decline and a duplicate in each state a matter can be closed in, the store "
+    "this limit was shown on, and a store without such a matter.",
+)
+CLOSED_ROWS_ITEM = (
+    "Closed on 2026-12-10 (corrected in place; the note of 2026-12-10 says what stood here).",
+    "Parent tower rows for matters closed without delivery (withdrawn, declined or duplicate) "
+    "stayed open until that day, and the tower counted such a row as stalled once it had been "
+    "inactive for the configured time (16 business hours in the bundled outcome config).",
+    "The parent ledger, `legal-function-os.service-event-ledger.v1`, has no event for closing "
+    "without completion.",
+    "Its only closing event, `completed`, counts the request as completed work and measures it "
+    "against the resolution target, and it cannot follow `submitted`, `acknowledged` or "
+    "`assigned`.",
+    "Since 2026-12-10 a second format of the ledger has an event for it, and such a row closes "
+    "([ADR 0015](0015-ledger-closed-without-completion.md)).",
+    "The review room marks the resolution target of such a matter not applicable and measures "
+    "it to its closing event, as before.",
+    "No scenario script closes a matter without delivery.",
+)
+LEDGER_ENTRY = (
+    "- Outcome control tower and pilot: a second service-event ledger format closes a request "
+    "without completion ([ADR 0015](docs/adr/0015-ledger-closed-without-completion.md)). The "
+    "owner decided it on 2026-12-01 and it was built on 2026-12-10. The first format, "
+    "`legal-function-os.service-event-ledger.v1`, has no event for a request that is "
+    "withdrawn, declined or closed as a duplicate. Its row stayed open in the outcome control "
+    "tower and was counted as stalled once it had been inactive for the configured time, and "
+    "the pilot's parent outcome view showed every matter closed without delivery so ([ADR "
+    "0010](docs/adr/0010-triage-verbs.md) recorded it as known and out of scope). "
+    "`legal-function-os.service-event-ledger.v2` is v1 plus one event, "
+    "`closed_without_completion`, with a `reason_category` of `withdrawn`, `declined` or "
+    "`duplicate` and no text of the reason. The event may follow every state event but "
+    "`completed`, and nothing follows it. The tower reads both formats and refuses any other. "
+    "A v1 ledger is read as before and the output for it does not change by a byte, and a v2 "
+    "ledger without the event gives the numbers of the same ledger in v1. For a v2 ledger the "
+    "output is `legal-function-os.outcome-control-tower.v2`: the v1 output plus "
+    "`closed_without_completion_requests` and `closed_without_completion_by_reason` in the "
+    "summary, a count per queue and the reason category of each row. A row closed without "
+    "completion is closed at its closing event. It is not counted as completed, open or "
+    "stalled, its resolution target reads `not_applicable`, it claims no labour-efficiency "
+    "value and no external-spend avoidance, and its planned points and effort are left out of "
+    "the queue calibration. Its response target is measured where it got a first response, its "
+    "effort counts as a cost, and it stays in the denominator of the throughput rate. A writer "
+    "writes v1 whenever no event closes a request so (`ledger_schema_for`), so a ledger that "
+    "could be written before is written as it was. The pilot's bridge writes the event for a "
+    "submitted matter that was withdrawn, declined or marked a duplicate, at the scripted time "
+    "of its closing event, and the parent outcome view shows the row closed. A store without "
+    "such a matter is written in v1 exactly as before, and the dated rehearsal of 2026-10-06 "
+    "is unchanged. A matter closed by a command without a scripted time keeps its row open in "
+    "that view, and since 2026-12-14 so does a matter whose closing is stamped before its "
+    f'latest ledger entry (the entry "{STAMPED_EARLY_ENTRY_NAME}"). New files: the bundled '
+    "example "
+    "`src/legal_function_os/data/service_events_v2.json` and the tower's output for it under "
+    "`examples/service-event-ledger-v2/`, written by `make demo` and compared by `make "
+    "check-generated`. No schema file changes. A note of 2026-12-10 in ADR 0010 corrects its "
+    'known-limit item in place, and the adaptation plan and the entry "Pilot: a scripted draft '
+    'that never reached legal no longer stops the parent outcome view for every other matter" '
+    "are corrected in the same way. Tests: `tests/test_service_event_ledger_v2.py` and "
+    "`supervised-agent/tests/test_pilot_closed_without_completion.py`; the records are held in "
+    "`tests/test_research_docs.py`."
+)
+# What ADR 0010 and the adaptation plan said until 2026-12-10. The note of that day in ADR
+# 0010 quotes the two passages of its item once each, as what stood there.
+THE_OPEN_ROWS_AS_THEY_WERE = (
+    '"stay open, and the tower counts such a row as stalled once it has been inactive for the '
+    'configured time"',
+    '"Closing these rows needs a new event type in that contract, which is its own decision. '
+    "Until then the review room marks their resolution target not applicable and measures them "
+    "to their closing event, and only the rehearsal's parent outcome view shows them open.\"",
+)
+PLAN_KNOWN_LIMIT_CLOSED = (
+    "**Known limit, closed on 2026-12-10.** Parent tower rows for matters closed without "
+    "delivery stayed open and could be counted as stalled, because the parent ledger had no "
+    "event for closing without completion ([ADR 0010](../adr/0010-triage-verbs.md), "
+    "Consequences). A second ledger format has that event since 2026-12-10, and such a row "
+    "closes ([ADR 0015](../adr/0015-ledger-closed-without-completion.md))."
+)
+PLAN_CHOICE_LIMIT_CLOSED = (
+    "One limit stayed and was recorded in [ADR 0010](../adr/0010-triage-verbs.md), amended: "
+    "parent tower rows for matters closed without delivery stayed open, because the parent "
+    "ledger had no event for closing without completion, and a new event type there was its "
+    "own decision. The owner took that decision on 2026-12-01, and since 2026-12-10 such a row "
+    "closes ([ADR 0015](../adr/0015-ledger-closed-without-completion.md))."
+)
+LEDGER_ENTRY_NAME = (
+    "Outcome control tower and pilot: a second service-event ledger format closes a request "
+    "without completion"
+)
+# The changelog entry on the time a ledger with a closing entry is read at, in full
+# (2026-12-14).
+READ_AT_ENTRY = (
+    f"- {READ_AT_ENTRY_NAME}. "
+    "The rehearsal reads its ledger one hour after the latest entry, and it found the latest "
+    "by comparing the times as text. "
+    "An entry written with another offset than the others can be the latest as a time and not "
+    "as text, and the parent tower refuses a ledger that is read before one of its entries. "
+    "It was so before the second ledger format for any entry, and since the entry "
+    f'"{LEDGER_ENTRY_NAME}" a closing entry could be that entry. '
+    "A store with the first script run up to `review_started`, where the ledger ends with "
+    "`work_started` at `09:20:00Z`, and a withdrawal stamped `08:00:00-05:00`, which is 13:00 "
+    "in UTC, had its ledger read at `10:20:00Z` and no parent outcome view "
+    '("event PM-ROUTINE-001-05 occurs after as_of_utc"). '
+    "Before that entry the same store gave a view with the row open. "
+    f'The entry "{STAMPED_EARLY_ENTRY_NAME}" recorded it as a known limit on 2026-12-14, and '
+    "the owner's delegate decided it the same day: compare as times for v2 ledgers only. "
+    "A ledger that holds a closing entry is written in v2, and the time it is read at is now "
+    "one hour after its latest entry as a time. "
+    "That store has a view, its ledger is read at `09:00:00-05:00`, which is 14:00 in UTC, and "
+    "its row is closed as withdrawn. "
+    "Every entry of such a ledger is compared, not the closing entry alone. "
+    "The read time is written as before: one hour after the latest entry, in the offset of "
+    "that entry, with `Z` for an offset of zero and with its fraction of a second. "
+    "Of entries at one moment the latest as text is taken, so a v2 ledger in which text and "
+    "time agree on the latest entry is read at the time it was read at. "
+    "They agree where every time is written as the three scenario scripts write theirs, a "
+    "whole second in UTC that ends in `Z`. "
+    "Where they do not agree, a ledger that the tower read is now read later: a closing at "
+    "`09:20:00.500000Z` after `work_started` at `09:20:00Z` is read at `10:20:00.500000Z` and "
+    "was read at `10:20:00Z`. "
+    "An entry whose time is not a time with a time zone is not compared. "
+    "The tower refuses the ledger for that entry, and such a store had no view before either. "
+    "A ledger without a closing entry is written in v1 and does not change by a byte: it finds "
+    "its latest entry by comparing the times as text, as before. "
+    "The limit stays for it, because that comparison sets the `as_of_utc` of every v1 ledger "
+    "the rehearsal writes. "
+    "With entries at `09:20:00Z` and `09:20:00.500000Z` a v1 ledger is read at `10:20:00Z`, "
+    "and compared as times it would be read at `10:20:00.500000Z`. "
+    "The review room's ledger of one matter needed no change: it has compared times as times "
+    "since it was written. "
+    "[ADR 0015](docs/adr/0015-ledger-closed-without-completion.md) has the rule in Decision "
+    '10, the v1 case under "What stays out" and the decision in its note of 2026-12-14. '
+    "Tests: `supervised-agent/tests/test_pilot_closed_without_completion.py`; the records are "
+    "held in `tests/test_research_docs.py`."
+)
+# The changelog entry on two tests of the second format that held less than the record
+# says, in full (2026-12-14).
+TWO_TESTS_ENTRY = (
+    "- Two tests of 2026-12-10 held less than the record of the second ledger format says. "
+    "[ADR 0015](docs/adr/0015-ledger-closed-without-completion.md) and the entry "
+    f'"{LEDGER_ENTRY_NAME}" say '
+    "that `make check-generated` compares the tower's output for the bundled v2 example. "
+    "The test of it looked for two names in the text of `scripts/check_generated.py` and "
+    "did not run the script, so a check that wrote the v2 example and compared none of its "
+    "three files passed the suite. "
+    "`tests/test_service_event_ledger_v2.py` now runs the check on a copy of the committed "
+    "v2 example and of the bundled data: it passes on the copy as it is, and it fails on each "
+    "of the three files when the file is changed and when it is missing. "
+    "No test held the writer rule of that record, v1 whenever no event closes a request "
+    "without completion, for the review room's ledger of one matter. "
+    "That ledger is written nowhere and the timing reads the same from either format, so a "
+    "room that wrote v2 for every matter passed the pilot's suite. "
+    "`supervised-agent/tests/test_pilot_closed_without_completion.py` now takes the ledger "
+    "as the room hands it to the tower: v1 for an open matter, for a delivered one and for "
+    "one whose closing was not written, and v2 for a withdrawn, a declined and a duplicate "
+    "one. "
+    "An independent review of the second format found both. "
+    "No behaviour changes with these two."
+)
+DRAFTS_ENTRY_NAME = (
+    "Pilot: a scripted draft that never reached legal no longer stops the parent outcome view "
+    "for every other matter"
+)
+DRAFTS_ENTRY_CORRECTED = (
+    "Two things stay as they were. A store in which no matter was submitted has no parent "
+    "outcome view, because the tower needs at least one event. `verify` over a store in which "
+    "a script stopped before its submission gets one step further: it writes "
+    "`parent-outcome-view.json` and still stops at the shared-contract export, which reads each "
+    "script's matter as a matter owner and is refused a draft that only its requester can see. "
+    "A third stayed as it was with this fix and changed on 2026-12-10: parent tower rows for "
+    "matters that were submitted and then closed without delivery stayed open, the limit [ADR "
+    "0010](docs/adr/0010-triage-verbs.md) recorded, and they close since the entry "
+    f'"{LEDGER_ENTRY_NAME}". '
+)
+CONTRACTS_README_LEDGER = (
+    "It takes queue, service levels and the approval tier from `legal_function_os.rules.decide`, "
+    "exports its events in `legal-function-os.service-event-ledger.v1` for the outcome control "
+    "tower, and exports each matter in this shared contract.",
+    "A submitted matter that was withdrawn, declined or marked a duplicate closes in that "
+    "ledger with the event `closed_without_completion` and a reason category, at the scripted "
+    "time of its closing.",
+    "v1 has no such event, so a ledger that holds one is written in "
+    "`legal-function-os.service-event-ledger.v2`, which is v1 plus that event, and a ledger "
+    "that holds none is written in v1 as before ([ADR "
+    "0015](../docs/adr/0015-ledger-closed-without-completion.md)).",
+    "Neither ledger format has a schema file here: "
+    "`src/legal_function_os/outcome_control_tower.py` defines both, and ADR 0015 holds the "
+    "second in full.",
+)
+MODULES_LEDGER_FORMATS = (
+    "The ledger has two formats.",
+    "`legal-function-os.service-event-ledger.v2` is v1 plus one event, "
+    "`closed_without_completion`, for a request that was withdrawn, declined or closed as a "
+    "duplicate.",
+    "Such a request is closed and counted on its own: not as completed work, not against the "
+    "resolution target and not as stalled ([ADR "
+    "0015](adr/0015-ledger-closed-without-completion.md), with the format in full).",
+    "The tower reads both formats, and its output for a v1 ledger is unchanged.",
+    "The [output for the bundled v2 "
+    "example](../examples/service-event-ledger-v2/legal-outcome-control-tower.md) shows the "
+    "count.",
+)
+V2_EXAMPLE = "examples/service-event-ledger-v2/legal-outcome-control-tower"
+
+
+def _table(text: str, first_heading: str) -> list[list[str]]:
+    """The rows of the Markdown table of ``text`` whose first column is ``first_heading``."""
+
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"| {first_heading} |"))
+    rows = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip("|").split("|")])
+    return rows
+
+
+class LedgerRecordTest(unittest.TestCase):
+    """ADR 0015: a second ledger format closes a request without completion.
+
+    tests/test_service_event_ledger_v2.py and
+    supervised-agent/tests/test_pilot_closed_without_completion.py pin the behaviour. These
+    pin the record of it, the format it holds in full against the tower's module, the note
+    in ADR 0010 with the item it corrects in place, and the other records that say it.
+    """
+
+    def test_the_record_is_held_in_full(self) -> None:
+        text = (ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8")
+        self.assertTrue(
+            text.startswith(
+                "# 0015. A second ledger format closes a request without completion\n\n"
+                "- Status: Accepted\n- Date: 2026-12-10\n"
+            )
+        )
+        self.assertEqual(
+            re.findall(r"^## (.+)$", text, re.M),
+            [
+                "Context",
+                "Decision",
+                "The second format in full",
+                "What each number does",
+                "Consequences",
+                "What stays out",
+                "Alternatives rejected",
+            ],
+        )
+        header = text.split("\n## Context\n", 1)[0].split("\n", 1)[1]
+        self.assertEqual(_prose(header), " ".join(LEDGER_HEADER))
+        self.assertEqual(_prose(_section(text, "Context")), " ".join(LEDGER_CONTEXT))
+        decision = _section(text, "Decision")
+        self.assertEqual(
+            re.findall(r"^(\d+)\. ", decision, re.M), [str(n) for n in range(1, 11)]
+        )
+        self.assertEqual(_prose(decision), " ".join(LEDGER_DECISION))
+        self.assertEqual(
+            _prose(_section(text, "What each number does")), " ".join(LEDGER_NUMBERS)
+        )
+        self.assertEqual(_prose(_section(text, "Consequences")), " ".join(LEDGER_CONSEQUENCES))
+        # The record has one dated note, of 2026-12-14. It stands below the items of "What
+        # stays out" and before the alternatives, and both are held in full.
+        self.assertEqual(re.findall(r"^Note \((.+?)\):", text, re.M), ["2026-12-14"])
+        stays_out, note = _section(text, "What stays out").split("\nNote (2026-12-14):", 1)
+        self.assertEqual(_prose(stays_out), " ".join(LEDGER_STAYS_OUT))
+        self.assertEqual(
+            _prose("Note (2026-12-14):" + note), " ".join(LEDGER_NOTE_STAMPED_EARLY)
+        )
+        self.assertEqual(
+            _prose(text.split("\n## Alternatives rejected\n", 1)[1]),
+            " ".join(LEDGER_ALTERNATIVES),
+        )
+        # It is the record of the day it was built, and it names the day of the owner's
+        # decision. What was added on 2026-12-14 names its day where it stands: in
+        # Decisions 9 and 10, in three items of "What stays out" and in the note.
+        self.assertIn("Records the owner's decision of 2026-12-01:", LEDGER_HEADER[0])
+        self.assertIn("The owner's decision of 2026-12-01 stands", LEDGER_NOTE_STAMPED_EARLY[1])
+        self.assertEqual(
+            [sentence for sentence in LEDGER_DECISION if "2026-12-14" in sentence],
+            [
+                LEDGER_DECISION_9_CORRECTED[0],
+                LEDGER_DECISION_9_CORRECTED[-1],
+                LEDGER_DECISION_10_ADDED[0],
+                LEDGER_DECISION_10_ADDED[-1],
+            ],
+        )
+        # Decision 10 ends with what was added, and Decision 9 with what was corrected.
+        self.assertEqual(LEDGER_DECISION[-3:], LEDGER_DECISION_10_ADDED)
+        self.assertEqual(
+            [sentence for sentence in LEDGER_STAYS_OUT if "2026-12-14" in sentence],
+            [
+                LEDGER_STAYS_OUT_STAMPED_EARLY[0],
+                LEDGER_STAYS_OUT_OUT_OF_ORDER[0],
+                LEDGER_STAYS_OUT_READ_AT[0],
+            ],
+        )
+        self.assertNotIn("2026-12-14", text.split("\n## Decision\n", 1)[0])
+        # Plain sentences: no dash that stands for a comma or a colon.
+        self.assertNotIn("\u2014", text)
+        self.assertNotIn("\u2013", text)
+
+    def test_the_format_in_the_record_is_the_one_the_tower_reads(self) -> None:
+        text = (ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8")
+        section = _section(text, "The second format in full")
+        # The prose between the tables and the example is held in full.
+        without_example = re.sub(r"^```json\n.*?^```\n", "", section, flags=re.M | re.S)
+        self.assertEqual(section.count("```"), 2)
+        prose = "\n".join(
+            line for line in without_example.splitlines() if not line.startswith("|")
+        )
+        self.assertEqual(_prose(prose), " ".join(LEDGER_FORMAT_PROSE))
+        # The keys of a ledger and of an event.
+        self.assertEqual(
+            _table(section, "Key")[:3],
+            [
+                ["`schema`", f"`{tower.LEDGER_SCHEMA_V2}`"],
+                ["`as_of_utc`", "The time the ledger is read at: ISO 8601 with a time zone"],
+                ["`events`", "A list of at least one event object"],
+            ],
+        )
+        lines = section.splitlines()
+        keys = _table("\n".join(lines[lines.index("An event is one JSON object.") :]), "Key")
+        self.assertEqual(
+            [(key, required) for key, required, _ in keys],
+            [
+                ("`event_id`", "yes"),
+                ("`request_id`", "yes"),
+                ("`event_type`", "yes"),
+                ("`occurred_at_utc`", "yes"),
+                ("`effort_minutes`", "no"),
+                ("`actor_role`", "no"),
+                ("`reason_category`", "on `closed_without_completion`"),
+            ],
+        )
+        self.assertEqual(keys[-1][2], "`withdrawn`, `declined` or `duplicate`")
+        self.assertEqual(
+            sorted(re.findall(r"`(\w+)`", keys[-1][2])), sorted(tower.CLOSING_REASON_CATEGORIES)
+        )
+        self.assertEqual(len(tower.EVENT_TYPES_V2), 12)
+        self.assertEqual(len(tower.EVENT_TYPES), 11)
+        # The table of transitions is the one the module holds for v2, row for row.
+        closed = tower.CLOSED_WITHOUT_COMPLETION
+        written: dict[str | None, set[str]] = {}
+        for after, follow in _table(section, "After"):
+            state = None if after == "the start of a request" else after.strip("`")
+            self.assertNotIn(state, written)
+            written[state] = set() if follow == "nothing" else set(re.findall(r"`(\w+)`", follow))
+            if follow != "nothing":
+                names = re.findall(r"`(\w+)`", follow)
+                self.assertEqual(follow, ", ".join(f"`{name}`" for name in names))
+        self.assertEqual(written, {**tower.ALLOWED_TRANSITIONS_V2, closed: set()})
+        # Without the last row and the closing event in the other rows, the table is v1.
+        self.assertEqual(
+            {
+                state: allowed - {closed}
+                for state, allowed in written.items()
+                if state != closed
+            },
+            tower.ALLOWED_TRANSITIONS,
+        )
+        # The example of the record is a ledger the tower reads: one request, closed as a
+        # duplicate before any response. The same ledger named v1 is refused.
+        [example] = re.findall(r"^```json\n(.*?)^```\n", section, re.M | re.S)
+        ledger = json.loads(example)
+        self.assertEqual(ledger["schema"], tower.LEDGER_SCHEMA_V2)
+        requests = [
+            request
+            for request in json.loads(bundled_path("sample_requests.json").read_text("utf-8"))
+            if request["id"] == "REQ-1008"
+        ]
+        config = json.loads(bundled_path("outcome_config.json").read_text("utf-8"))
+        output = tower.build_outcome_control_tower(requests, ledger, config)
+        [row] = output["requests"]
+        self.assertEqual(
+            (row["state"], row["closed_without_completion_reason"], row["response_sla"]),
+            (closed, "duplicate", "unmeasured"),
+        )
+        self.assertEqual((row["stalled"], row["resolution_sla"]), (False, "not_applicable"))
+        with self.assertRaises(ValueError):
+            tower.build_outcome_control_tower(
+                requests, {**ledger, "schema": tower.LEDGER_SCHEMA}, config
+            )
+        # The two events of the example are events of the bundled v2 example.
+        bundled = json.loads(bundled_path("service_events_v2.json").read_text("utf-8"))
+        for event in ledger["events"]:
+            with self.subTest(event["event_id"]):
+                self.assertIn(event, bundled["events"])
+        self.assertEqual(ledger["as_of_utc"], bundled["as_of_utc"])
+
+    def test_the_record_names_every_key_of_the_output(self) -> None:
+        # "What each number does" says what holds for a row closed without completion,
+        # number by number. Every key of a v2 output is named there, so a key that is
+        # added to the output later fails here until the record says what it does.
+        def load(name: str) -> Any:
+            return json.loads(bundled_path(name).read_text("utf-8"))
+
+        output = tower.build_outcome_control_tower(
+            load("sample_requests.json"),
+            load("service_events_v2.json"),
+            load("outcome_config.json"),
+        )
+        self.assertEqual(output["schema"], tower.OUTPUT_SCHEMA_V2)
+        text = (ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8")
+        named = set(re.findall(r"`([\w.]+)`", _section(text, "What each number does")))
+        keys = {
+            *output,
+            *output["executive_summary"],
+            *(f"source.{key}" for key in output["source"]),
+            *(key for row in output["requests"] for key in row),
+            *(key for row in output["queue_calibration"] for key in row),
+        }
+        self.assertEqual(sorted(keys - named - {"source", "queue"}), [])
+        self.assertIn("closed_without_completion_requests", keys)
+        self.assertIn("closed_without_completion_reason", keys)
+
+    def test_the_triage_record_says_that_such_rows_close(self) -> None:
+        # The note of 2026-12-10 in ADR 0010 is the last dated note of the record, stands
+        # before the alternatives and is held in full. It names the owner's decision with
+        # its day.
+        text = (ROOT / "docs" / "adr" / "0010-triage-verbs.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("\nNote (2026-12-10):"), 1)
+        before, after = text.split("\nNote (2026-12-10):", 1)
+        note, rest = after.split("\n## ", 1)
+        self.assertTrue(rest.startswith("Alternatives rejected\n"), rest[:40])
+        self.assertNotIn("\nNote (", note)
+        self.assertEqual(_prose("Note (2026-12-10):" + note), " ".join(CLOSED_ROWS_NOTE))
+        self.assertIn("The owner decided it on 2026-12-01:", CLOSED_ROWS_NOTE[1])
+        # The item it corrects in place is held in full, and stands where it stood: first
+        # under "Known and out of scope".
+        item = before.split("- Known and out of scope:\n", 1)[1].split(
+            "\n  - A snooze's `until`", 1
+        )[0]
+        self.assertTrue(item.startswith("  - Closed on 2026-12-10 "))
+        self.assertEqual(_flat(item).removeprefix("- "), " ".join(CLOSED_ROWS_ITEM))
+        # What the item said is quoted in the note once, as what stood there, and no other
+        # part of the record says it any more.
+        flat = _flat(text)
+        for said in THE_OPEN_ROWS_AS_THEY_WERE:
+            with self.subTest(said[:50]):
+                self.assertEqual(flat.count(said.strip('"')), 1)
+                self.assertEqual(_flat("Note (2026-12-10):" + note).count(said), 1)
+        # The plan said the same in two places. Each says what held and what holds now.
+        plan = _flat((RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8"))
+        for sentence in (PLAN_KNOWN_LIMIT_CLOSED, PLAN_CHOICE_LIMIT_CLOSED):
+            with self.subTest(sentence[:40]):
+                self.assertEqual(plan.count(sentence), 1)
+        for gone in (
+            "closed without delivery stay open",
+            "One limit stays and is recorded",
+            "the parent ledger has no event for closing without completion",
+        ):
+            with self.subTest(gone):
+                self.assertNotIn(gone, plan)
+
+    def test_the_changelog_says_that_such_rows_close(self) -> None:
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
+        entries = added.strip().splitlines()
+        # New entries go on top of their subsection: it stands above the entry that was
+        # the first one until then. It is found by its text and not by its place, so a
+        # later entry can stand on top of it.
+        self.assertEqual(entries.count(LEDGER_ENTRY), 1)
+        self.assertLess(entries.index(LEDGER_ENTRY), entries.index(REOPEN_ENTRY))
+        self.assertTrue(LEDGER_ENTRY.startswith(f"- {LEDGER_ENTRY_NAME} ([ADR 0015]("))
+        self.assertIn(
+            "The owner decided it on 2026-12-01 and it was built on 2026-12-10.", LEDGER_ENTRY
+        )
+        # The entry on drafts said that such rows stay open. It is corrected in place and
+        # names this entry by its opening words; this entry names it in turn.
+        [drafts] = [
+            line for line in release.splitlines() if line.startswith(f"- {DRAFTS_ENTRY_NAME}. ")
+        ]
+        self.assertEqual(drafts.count(DRAFTS_ENTRY_CORRECTED), 1)
+        self.assertNotIn("closed without delivery stay open", release)
+        self.assertNotIn("Three things stay as they were", release)
+        self.assertEqual(LEDGER_ENTRY.count(f'the entry "{DRAFTS_ENTRY_NAME}" are corrected'), 1)
+
+    def test_the_changelog_says_what_a_closing_stamped_early_does(self) -> None:
+        # The entry of 2026-12-14 is held in full. New entries go on top of their
+        # subsection: it stands above the entry that was the first one under Fixed until
+        # then. It is found by its text and not by its place.
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(STAMPED_EARLY_ENTRY), 1)
+        self.assertLess(fixed.index(STAMPED_EARLY_ENTRY), fixed.index(UNREADABLE_ENTRY))
+        self.assertEqual(STAMPED_EARLY_ENTRY.count(f'Since the entry "{LEDGER_ENTRY_NAME}" '), 1)
+        self.assertIn("the owner's delegate decided the case on 2026-12-14", STAMPED_EARLY_ENTRY)
+        # The entry on the second format said that only a closing without a scripted time
+        # keeps its row open. It is corrected in place and names this entry.
+        self.assertEqual(
+            LEDGER_ENTRY.count(
+                "keeps its row open in that view, and since 2026-12-14 so does a matter whose "
+                "closing is stamped before its latest ledger entry (the entry "
+                f'"{STAMPED_EARLY_ENTRY_NAME}"). '
+            ),
+            1,
+        )
+        # The refusal the entry and the note quote is the tower's own, word for word: an
+        # entry that is earlier than the entry before it of the same request.
+        quoted = "event PM-ROUTINE-001-05 is out of chronological order for PM-ROUTINE-001"
+        self.assertEqual(STAMPED_EARLY_ENTRY.count(f'("{quoted}")'), 1)
+        self.assertEqual(" ".join(LEDGER_NOTE_STAMPED_EARLY).count(f'("{quoted}")'), 1)
+        config = json.loads(bundled_path("outcome_config.json").read_text("utf-8"))
+        request = json.loads(bundled_path("sample_requests.json").read_text("utf-8"))[0]
+
+        def read(second_at: str) -> dict[str, Any]:
+            events = (("04", "submitted", "2026-09-07T09:20:00Z"), ("05", "acknowledged", second_at))
+            ledger = {
+                "schema": tower.LEDGER_SCHEMA,
+                "as_of_utc": "2026-09-07T10:20:00Z",
+                "events": [
+                    {
+                        "event_id": f"PM-ROUTINE-001-{number}",
+                        "request_id": "PM-ROUTINE-001",
+                        "event_type": event_type,
+                        "occurred_at_utc": at,
+                    }
+                    for number, event_type, at in events
+                ],
+            }
+            return tower.build_outcome_control_tower(
+                [{**request, "id": "PM-ROUTINE-001"}], ledger, config
+            )
+
+        with self.assertRaises(ValueError) as refusal:
+            read("2026-09-07T09:00:00Z")
+        self.assertEqual(str(refusal.exception), quoted)
+        # The same entry at the time of the entry before it is read: the tower takes two
+        # entries of a request at the same time, in v1 as in v2.
+        self.assertEqual(read("2026-09-07T09:20:00Z")["requests"][0]["state"], "acknowledged")
+
+    def test_the_changelog_says_when_a_ledger_with_a_closing_entry_is_read(self) -> None:
+        # The entry of 2026-12-14 on the time a ledger is read at is held in full. It stands
+        # on top of the entry on the two tests, which was the first one under Fixed until
+        # then. It names the entry on the second format and the entry that recorded the
+        # limit by their opening words, and that entry names it in turn.
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(READ_AT_ENTRY), 1)
+        self.assertLess(fixed.index(READ_AT_ENTRY), fixed.index(TWO_TESTS_ENTRY))
+        self.assertTrue(READ_AT_ENTRY.startswith(f"- {READ_AT_ENTRY_NAME}. "))
+        self.assertEqual(READ_AT_ENTRY.count(f'since the entry "{LEDGER_ENTRY_NAME}" '), 1)
+        self.assertEqual(
+            READ_AT_ENTRY.count(f'The entry "{STAMPED_EARLY_ENTRY_NAME}" recorded it as a known'),
+            1,
+        )
+        self.assertIn(
+            "the owner's delegate decided it the same day: compare as times for v2 ledgers only",
+            READ_AT_ENTRY,
+        )
+        # The entry that recorded the limit said that the rehearsal "still finds" the latest
+        # entry by comparing times as text. It is corrected in place and names this entry.
+        self.assertEqual(
+            STAMPED_EARLY_ENTRY.count(
+                "That changed the same day for a ledger with a closing entry and stays so for "
+                f'a ledger without one (the entry "{READ_AT_ENTRY_NAME}"). '
+            ),
+            1,
+        )
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertNotIn("still finds the latest entry", changelog)
+        # The record says the same in three places: Decision 10, the item that now names
+        # the v1 case only, and the note. No part of it says any more that a closing entry
+        # stops the view so.
+        record = _flat((ROOT / "docs" / "adr" / LEDGER_RECORD).read_text(encoding="utf-8"))
+        self.assertNotIn("Since this record a closing entry can be such an entry", record)
+        self.assertNotIn("The comparison is left as it is: it sets", record)
+        self.assertEqual(record.count("compare as times for v2 ledgers only"), 1)
+        self.assertIn("compare as times for v2 ledgers only", LEDGER_NOTE_READ_AT[3])
+        self.assertIn("comparing the times as times", LEDGER_DECISION_10_ADDED[0])
+        self.assertIn("for v1 only", LEDGER_STAYS_OUT_READ_AT[0])
+        # The refusal the entry and the note quote is the tower's own, word for word: the
+        # ledger of that store, read at the time the comparison as text gave. Read at the
+        # time the entry and the note name, the tower takes it, and the row is closed.
+        quoted = "event PM-ROUTINE-001-05 occurs after as_of_utc"
+        self.assertEqual(READ_AT_ENTRY.count(f'("{quoted}")'), 1)
+        self.assertEqual(" ".join(LEDGER_NOTE_READ_AT).count(f'("{quoted}")'), 1)
+        config = json.loads(bundled_path("outcome_config.json").read_text("utf-8"))
+        request = json.loads(bundled_path("sample_requests.json").read_text("utf-8"))[0]
+        day = "2026-09-07T"
+
+        def read(schema: str, read_at: str, *entries: tuple[str, str]) -> dict[str, Any]:
+            events = [
+                {
+                    "event_id": f"PM-ROUTINE-001-{number:02d}",
+                    "request_id": "PM-ROUTINE-001",
+                    "event_type": event_type,
+                    "occurred_at_utc": day + at,
+                }
+                for number, (event_type, at) in enumerate(entries, 1)
+            ]
+            if events[-1]["event_type"] == tower.CLOSED_WITHOUT_COMPLETION:
+                events[-1]["reason_category"] = "withdrawn"
+            ledger = {"schema": schema, "as_of_utc": day + read_at, "events": events}
+            self.assertEqual(tower.ledger_schema_for(events), schema)
+            return tower.build_outcome_control_tower(
+                [{**request, "id": "PM-ROUTINE-001"}], ledger, config
+            )
+
+        withdrawn = (
+            ("submitted", "08:05:00Z"),
+            ("acknowledged", "09:10:00Z"),
+            ("assigned", "09:20:00Z"),
+            ("work_started", "09:20:00Z"),
+            (tower.CLOSED_WITHOUT_COMPLETION, "08:00:00-05:00"),
+        )
+        with self.assertRaises(ValueError) as refusal:
+            read(tower.LEDGER_SCHEMA_V2, "10:20:00Z", *withdrawn)
+        self.assertEqual(str(refusal.exception), quoted)
+        [row] = read(tower.LEDGER_SCHEMA_V2, "09:00:00-05:00", *withdrawn)["requests"]
+        self.assertEqual(
+            (row["state"], row["closed_without_completion_reason"]),
+            (tower.CLOSED_WITHOUT_COMPLETION, "withdrawn"),
+        )
+        # What remains for v1, as the item under "What stays out" says it: the start of
+        # the review stamped the same way, in a ledger read at 10:10:00Z.
+        with self.assertRaises(ValueError) as refusal:
+            read(
+                tower.LEDGER_SCHEMA,
+                "10:10:00Z",
+                *withdrawn[:2],
+                ("assigned", "08:00:00-05:00"),
+                ("work_started", "08:00:00-05:00"),
+            )
+        self.assertEqual(str(refusal.exception), "event PM-ROUTINE-001-03 occurs after as_of_utc")
+        # The times the records name, by the two comparisons. The read time is one hour
+        # after the latest entry, in the offset of that entry and with `Z` for +00:00.
+        def read_at(latest: str) -> str:
+            moment = datetime.fromisoformat((day + latest).replace("Z", "+00:00"))
+            written = (moment + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+            return written.removeprefix(day)
+
+        def as_time(at: str) -> datetime:
+            return datetime.fromisoformat((day + at).replace("Z", "+00:00"))
+
+        for times, as_text, as_times in (
+            (("09:20:00Z", "08:00:00-05:00"), "10:20:00Z", "09:00:00-05:00"),
+            (("09:20:00Z", "09:20:00.500000Z"), "10:20:00Z", "10:20:00.500000Z"),
+            (("09:10:00Z", "08:00:00-05:00"), "10:10:00Z", "09:00:00-05:00"),
+        ):
+            with self.subTest(times):
+                self.assertEqual(read_at(max(times)), as_text)
+                self.assertEqual(read_at(max(times, key=as_time)), as_times)
+        for said in (READ_AT_ENTRY, " ".join(LEDGER_NOTE_READ_AT)):
+            with self.subTest(said[:40]):
+                self.assertIn("`08:00:00-05:00`, which is 13:00 in UTC", said)
+                self.assertIn("`09:00:00-05:00`, which is 14:00 in UTC", said)
+                self.assertIn("is read at `10:20:00.500000Z` and was read at `10:20:00Z`", said)
+        self.assertEqual(as_time("08:00:00-05:00"), as_time("13:00:00Z"))
+        self.assertEqual(as_time("09:00:00-05:00"), as_time("14:00:00Z"))
+        self.assertIn("the ledger is read at `10:10:00Z`", " ".join(LEDGER_STAYS_OUT_READ_AT))
+
+    def test_the_changelog_says_which_tests_held_less_than_the_record(self) -> None:
+        # The entry is held in full and stands on top of the entry of the same day, which
+        # was the first one under Fixed until then. It names the entry on the second
+        # format by its opening words.
+        fixed = _fixed_entries("- ")
+        self.assertEqual(fixed.count(TWO_TESTS_ENTRY), 1)
+        self.assertLess(fixed.index(TWO_TESTS_ENTRY), fixed.index(STAMPED_EARLY_ENTRY))
+        self.assertEqual(TWO_TESTS_ENTRY.count(f'and the entry "{LEDGER_ENTRY_NAME}" say'), 1)
+        # What it says of the record is what the record says.
+        self.assertIn("`make check-generated` compares it.", LEDGER_FORMAT_PROSE[-1])
+        [rule] = [s for s in LEDGER_DECISION if s.startswith("**A writer writes v1 whenever ")]
+        self.assertIn("v1 whenever none of them is `closed_without_completion`", rule)
+        # The two test files it names hold the two tests.
+        for path, test in (
+            (
+                "tests/test_service_event_ledger_v2.py",
+                "def test_the_check_of_the_generated_examples_compares_the_v2_example(",
+            ),
+            (
+                "supervised-agent/tests/test_pilot_closed_without_completion.py",
+                "def test_the_rooms_ledger_of_one_matter_is_v1_unless_the_matter_was_closed_so(",
+            ),
+        ):
+            with self.subTest(path):
+                self.assertIn(f"`{path}` now ", TWO_TESTS_ENTRY)
+                self.assertEqual((ROOT / path).read_text(encoding="utf-8").count(test), 1)
+
+    def test_the_other_records_name_both_formats(self) -> None:
+        # contracts/README.md: the paragraph on the pilot, sentence for sentence.
+        readme = (ROOT / "contracts" / "README.md").read_text(encoding="utf-8")
+        [paragraph] = [
+            line
+            for line in readme.splitlines()
+            if line.startswith("The pilot workflow in `supervised-agent/src/pilot` consumes")
+        ]
+        self.assertTrue(paragraph.endswith(" " + " ".join(CONTRACTS_README_LEDGER)))
+        # No schema file describes a ledger format, as the paragraph says.
+        self.assertEqual(
+            sorted(path.name for path in (ROOT / "contracts").iterdir()),
+            [
+                "README.md",
+                "legal-function-policy.v1.schema.json",
+                "legal-request.v1.schema.json",
+                "legal-workflow-controls.v1.schema.json",
+            ],
+        )
+        # docs/MODULES.md: the paragraph on the two formats, the examples and the data.
+        modules = (ROOT / "docs" / "MODULES.md").read_text(encoding="utf-8")
+        self.assertEqual(_flat(modules).count(" ".join(MODULES_LEDGER_FORMATS)), 1)
+        self.assertIn(
+            f"- [`{V2_EXAMPLE}.md`](../{V2_EXAMPLE}.md) / [`.json`](../{V2_EXAMPLE}.json) / "
+            f"[`.html`](../{V2_EXAMPLE}.html)\n",
+            modules,
+        )
+        self.assertIn(
+            "    service_events_v2.json the same lifecycle in the second ledger format, with three\n"
+            "                           requests closed without completion\n",
+            modules,
+        )
+        # docs/CLI.md: the command reads either format.
+        cli = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "| `control-tower` | Business-time SLAs, waiting time and value from a service-event "
+            "ledger, in either of its two formats ([ADR "
+            "0015](adr/0015-ledger-closed-without-completion.md)) |",
+            cli,
+        )
+        # The files the records name exist, and the verification manifest lists the example.
+        for suffix in ("md", "json", "html"):
+            with self.subTest(suffix):
+                self.assertTrue((ROOT / f"{V2_EXAMPLE}.{suffix}").is_file())
+        manifest = json.loads(
+            (ROOT / "docs" / "verification-manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            {
+                "path": f"{V2_EXAMPLE}.md",
+                "label": "Outcome control tower over the second ledger format, with requests "
+                "closed without completion",
+            },
+            manifest["verification_artifacts"],
+        )
+        # docs/INPUT_FORMAT.md describes the request inputs and no ledger, as ADR 0015 says.
+        input_format = (ROOT / "docs" / "INPUT_FORMAT.md").read_text(encoding="utf-8")
+        self.assertNotIn("ledger", input_format.lower())
+        self.assertNotIn("service-event", input_format)
+
+
+# Owner decision 9 of the adaptation plan, PyPI publication (decided on 2026-11-18): how it
+# opens, its six conditions by their opening words, the first of them as corrected on
+# 2026-12-14, and the note of that day in full. Release 0.4.0 was prepared as a GitHub
+# release and is not that publication, so the first condition could no longer name 0.3.0.
+PYPI_DECISION = (
+    "**PyPI publication.** **Decided on 2026-11-18: publish later, and only the owner "
+    "publishes.**"
+)
+PYPI_FIRST_CONDITION = (
+    "- A release pull request raises `__version__` above the latest released version, moves "
+    "the changelog's Unreleased section under the new version, and updates `CITATION.cff`."
+)
+PYPI_CONDITIONS = (
+    PYPI_FIRST_CONDITION,
+    "- In the same pull request, the README works as the PyPI page: install by name, absolute "
+    "links and an absolute image. The by-name test and the git-only wording are removed.",
+    "- On PyPI, a trusted publisher for `legal-function-os` names this repository, "
+    "`release.yml` and the environment `pypi`.",
+    "- The GitHub environment `pypi` requires the owner's approval.",
+    "- The repository variable `PYPI_PUBLISH` is `true`.",
+    "- The owner publishes a GitHub release tagged `v<version>`. A manual run of the workflow "
+    "skips the tag check, so it is not used.",
+)
+THE_FIRST_CONDITION_AS_IT_WAS = '"raises `__version__` above 0.3.0"'
+RELEASE_0_4_0_NOTE = (
+    "Note (2026-12-14): release 0.4.0 was prepared as a GitHub release, and it is not the "
+    "PyPI publication.",
+    "The owner asked for it on 2026-12-01, in the answer to the list of next steps, and the "
+    "owner's delegate decided its form on 2026-12-14.",
+    "The decision of 2026-11-18 stands: the package is not on PyPI, the owner publishes it "
+    "later, and `release.yml` uploads nothing unless the repository variable `PYPI_PUBLISH` "
+    "is `true`.",
+    'The first condition said that a release pull request "raises `__version__` above '
+    '0.3.0".',
+    "Release 0.4.0 does that and is not the release that is published to PyPI, so the "
+    "condition is corrected in place: it now names the release pull request that raises "
+    "`__version__` above the latest released version.",
+    "The README change and the removal of `tests/test_install_docs.py` belong to that later "
+    "release pull request, which precedes the publication.",
+    'Release 0.4.0 keeps both: the README still says "not on PyPI yet", and the test stays '
+    "and now also reads the release notes under `docs/releases/`.",
+)
+
+
+class PyPiDecisionTest(unittest.TestCase):
+    """Decision 9 stays true once a release exists that is not the PyPI publication."""
+
+    def _decision(self) -> tuple[str, str]:
+        """Decision 9 as it was taken, and the note of 2026-12-14 below it."""
+
+        plan = (RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8")
+        items = _numbered_items(_section(plan, "Needs owner decision"))
+        self.assertEqual(list(items), [str(number) for number in range(1, 14)])
+        self.assertEqual(items["9"].count(" Note (2026-12-14): "), 1)
+        decided, note = items["9"].split(" Note (2026-12-14): ", 1)
+        return decided, "Note (2026-12-14): " + note
+
+    def test_the_first_condition_names_the_release_that_is_published_to_pypi(self) -> None:
+        decided, note = self._decision()
+        self.assertTrue(decided.startswith(PYPI_DECISION), decided[:90])
+        # The six conditions stand in their order and end the decision, so "the last four"
+        # are the four that only the owner can meet.
+        self.assertTrue(
+            decided.endswith(
+                " The owner publishes when all of these hold: "
+                + " ".join(PYPI_CONDITIONS)
+                + " The last four steps are the owner's alone."
+            ),
+            decided[-400:],
+        )
+        # What the first condition said is quoted once, in the note, as what stood there.
+        self.assertNotIn("0.3.0", decided)
+        self.assertEqual(note.count(THE_FIRST_CONDITION_AS_IT_WAS), 1)
+
+    def test_the_note_says_what_release_0_4_0_is_and_what_it_leaves(self) -> None:
+        _, note = self._decision()
+        self.assertEqual(note, " ".join(RELEASE_0_4_0_NOTE))
+        self.assertIn("The owner asked for it on 2026-12-01,", RELEASE_0_4_0_NOTE[1])
+        # What the note says holds in the files it names. The release exists in the
+        # changelog and has its notes, the README and the by-name test are as they were,
+        # and the workflow uploads only where the repository variable switches it on.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"^## \[0\.4\.0\] - ", changelog, re.M)), 1)
+        self.assertTrue((ROOT / "docs" / "releases" / "v0.4.0.md").is_file())
+        self.assertIn("not on PyPI yet", (ROOT / "README.md").read_text(encoding="utf-8"))
+        by_name = (ROOT / "tests" / "test_install_docs.py").read_text(encoding="utf-8")
+        self.assertIn('(ROOT / "docs" / "releases").glob("*.md")', by_name)
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("\n  build:\n    if: vars.PYPI_PUBLISH == 'true'\n", workflow)
+        self.assertIn("\n  publish:\n    needs: build\n", workflow)
+
+
+# The two changelog entries of 2026-12-14 on changes since v0.3.0 that only the release
+# notes named, in full. The section "Compatibility" of the notes states two changes a user
+# of v0.3.0 meets that no entry recorded. The owner's delegate decided that day that the
+# section of release 0.4.0 gets an entry for each such change and that no entry that stood
+# there changes: the two were added below the entry that was the last one under Changed.
+LAST_CHANGED_ENTRY_UNTIL_THEN = (
+    "- `supervised-agent/docs/demo.png` is now a rendering of real CLI output instead of a "
+    "mock image."
+)
+ADDED_WHEN_THE_RELEASE_WAS_PREPARED = (
+    "This entry was added on 2026-12-14, when release 0.4.0 was prepared, because the "
+    "[release notes](docs/releases/v0.4.0.md) name the change and no entry recorded it; the "
+    "change itself was made on "
+)
+# The command line of v0.3.0 that the first entry gives, and what the command says now.
+DPA_INPUT_COMMAND = (
+    "legal-function-os --input sample_requests.json --dpa-input dpa_documents.json --out DIR "
+    "--quiet"
+)
+DPA_INPUT_REFUSAL = (
+    "error: --dpa-input requires --dpa-output PATH (the review is written as JSON); or run "
+    "'legal-function-os dpa-review --input PATH' to print it"
+)
+README_COMMAND_ENTRY_NAME = "The README's DPA command printed no DPA rows"
+DPA_INPUT_ENTRY = (
+    "- DPA review: `--dpa-input` without `--dpa-output` stops the run with exit status 2, and "
+    "nothing is written. "
+    f"Under v0.3.0 `{DPA_INPUT_COMMAND}`, given the two bundled files of those names, ended "
+    "with exit status 0: it ignored the DPA input and wrote the board pack into `DIR`. "
+    f'The same command now writes no file and says "{DPA_INPUT_REFUSAL}". '
+    "With `--dpa-output PATH` added it ends with exit status 0 and writes the board pack and "
+    "the review. "
+    f"{ADDED_WHEN_THE_RELEASE_WAS_PREPARED}2026-10-16 (#17), with the correction of the "
+    f'README\'s command (the entry "{README_COMMAND_ENTRY_NAME}"). '
+    "`docs/CLI.md` says of the two flags that each needs the other. "
+    "`tests/test_cli_new_outputs.py` holds the exit status and `tests/test_cli_subcommands.py` "
+    "the hint, and `tests/test_research_docs.py` runs the command against this entry."
+)
+# The command line of v0.3.0 that the second entry gives, the name of the format the
+# command writes now, the keys the format had under its first name, and the keys it gained.
+# The tag is not read here: what v0.3.0 wrote was reproduced when the entry was written.
+CHANGE_SET_COMMAND = (
+    "python -m src.cli --input examples/matters/saas_msa_deviation.json "
+    "--collaboration-output-dir DIR"
+)
+CHANGE_SET_FORMAT = "document.change-set.v2"
+CHANGE_SET_V1_KEYS = (
+    "schema",
+    "source_digest",
+    "playbook_version",
+    "changes",
+    "sourcePreserved",
+    "exportAllowed",
+)
+CHANGE_SET_NEW_KEYS = ("assessment_id", "playbook_id", "coverageProblems", "allChangesDecided")
+PILOT_WORKFLOW_ENTRY_NAME = "The supervised agent's pilot workflow and reviewer evidence track"
+CHANGE_SET_ENTRY = (
+    "- Supervised agent: the change set that `--collaboration-output-dir` writes is "
+    f"`{CHANGE_SET_FORMAT}`, and it has no `exportAllowed` key. "
+    f"Under v0.3.0 `{CHANGE_SET_COMMAND}`, run in `supervised-agent/`, wrote "
+    "`DIR/document-change-set.json` with the schema `document.change-set.v1`, the key "
+    "`exportAllowed` and two proposed changes with one and the same wording. "
+    f"The same command now writes the schema `{CHANGE_SET_FORMAT}` without `exportAllowed`, "
+    "with the new keys `assessment_id`, `playbook_id`, `coverageProblems` and "
+    "`allChangesDecided`, and with no proposed change: without `--collaboration-source-docx` "
+    "there is no document to locate a change in. "
+    f"{ADDED_WHEN_THE_RELEASE_WAS_PREPARED}2026-10-07 (#13, the entry "
+    f'"{PILOT_WORKFLOW_ENTRY_NAME}"). '
+    "`supervised-agent/docs/API.md` records it in its section on `document.change-set.v2`: "
+    "version 2 removes the flag, and whether an export is allowed is answered only by the "
+    "export gate, `supervised-agent/src/export_gate.py`, which refuses a reviewed document "
+    "while the assessment is not approved. "
+    "`supervised-agent/docs/pilot/CAPABILITY_RECORD.md` gives the reason under \"The export "
+    'inconsistency": the flag was set once every change was decided, and a reviewed DOCX '
+    "could be written while the assessment was still `needs_review`. "
+    "`supervised-agent/tests/test_collaboration_workspace.py` holds that refusal, "
+    "`supervised-agent/tests/test_cli.py` runs the command against this entry, and "
+    "`tests/test_research_docs.py` holds the entry and the format the agent's source defines."
+)
+
+
+def _all_in_one(arguments: Sequence[str]) -> tuple[int, str, str]:
+    """The exit status of the command without a subcommand, what it printed and what it said."""
+
+    printed, said = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(said):
+        status = cli_main(list(arguments))
+    return status, printed.getvalue(), said.getvalue()
+
+
+def _written_keys(source: str, model: str) -> dict[str, Any]:
+    """The keys a model of ``source`` is written with by alias, each with its default.
+
+    A field is written under the alias its ``Field`` gives and under its own name where it
+    gives none, in the order of the class. The default is the first argument of ``Field``,
+    or None where it has none. The module is parsed, not imported, so the root suite needs
+    nothing of the agent's requirements.
+    """
+
+    [found] = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.ClassDef) and node.name == model
+    ]
+    keys: dict[str, Any] = {}
+    for statement in found.body:
+        if not (isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name)):
+            continue
+        key, default, value = statement.target.id, None, statement.value
+        if isinstance(value, ast.Call) and ast.unparse(value.func) == "Field":
+            for keyword in value.keywords:
+                if keyword.arg == "alias":
+                    key = ast.literal_eval(keyword.value)
+            if value.args:
+                default = ast.literal_eval(value.args[0])
+        keys[key] = default
+    return keys
+
+
+class CompatibilityEntriesTest(unittest.TestCase):
+    """Two changes since v0.3.0 that only the release notes named have an entry each.
+
+    Each entry is held in full and against what it states: the first by running its command
+    line, the second by reading the format out of the agent's source, which the root suite
+    does not import. supervised-agent/tests/test_cli.py runs the second command line.
+    """
+
+    def _changed(self) -> list[str]:
+        release = _changelog_section("0.4.0")
+        return release.split("### Changed", 1)[1].split("\n### ", 1)[0].strip().splitlines()
+
+    def test_the_two_entries_stand_below_the_entries_that_stood_under_changed(self) -> None:
+        entries = self._changed()
+        # Both are found by their text. They were not put on top of the subsection as an
+        # entry on a new change is: they record changes of October, so they stand below the
+        # entry that was the last one until then, the later change first.
+        for entry in (DPA_INPUT_ENTRY, CHANGE_SET_ENTRY):
+            self.assertEqual(entries.count(entry), 1, entry[:60])
+            self.assertEqual(entry.count(ADDED_WHEN_THE_RELEASE_WAS_PREPARED), 1, entry[:60])
+        self.assertLess(
+            entries.index(LAST_CHANGED_ENTRY_UNTIL_THEN), entries.index(DPA_INPUT_ENTRY)
+        )
+        self.assertLess(entries.index(DPA_INPUT_ENTRY), entries.index(CHANGE_SET_ENTRY))
+        self.assertIn("change itself was made on 2026-10-16 (#17), ", DPA_INPUT_ENTRY)
+        self.assertIn("change itself was made on 2026-10-07 (#13, ", CHANGE_SET_ENTRY)
+        # The release notes name both changes, as each entry says, in the section on
+        # compatibility of the file the entries link.
+        notes = (ROOT / "docs" / "releases" / "v0.4.0.md").read_text(encoding="utf-8")
+        compatibility = notes.split("\n## Compatibility\n", 1)[1].split("\n## ", 1)[0]
+        for named in (
+            "except that `--dpa-input` without `--dpa-output` stops with exit status 2.",
+            f"The supervised agent's `document.change-set.v1` is `{CHANGE_SET_FORMAT}` now, "
+            "without `exportAllowed`.",
+        ):
+            with self.subTest(named):
+                self.assertEqual(compatibility.count(named), 1)
+        # Each names one earlier entry of the release by its opening words: the correction
+        # of the README under Fixed, and the pilot workflow under Added.
+        release = _changelog_section("0.4.0")
+        added = release.split("### Added", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(len(_fixed_entries(f"- {README_COMMAND_ENTRY_NAME}; ")), 1)
+        self.assertEqual(added.count(f"\n- {PILOT_WORKFLOW_ENTRY_NAME} (#13).\n"), 1)
+
+    def test_the_changelog_says_what_dpa_input_without_dpa_output_does(self) -> None:
+        self.assertEqual(self._changed().count(DPA_INPUT_ENTRY), 1)
+        # The command line the entry gives is run as it stands, with the two bundled files
+        # and a folder that does not exist yet in place of `DIR`.
+        program, *words = DPA_INPUT_COMMAND.split()
+        self.assertEqual(program, PROG)
+        data = ROOT / "src" / "legal_function_os" / "data"
+        with tempfile.TemporaryDirectory() as folder:
+            placed = {
+                "sample_requests.json": str(data / "sample_requests.json"),
+                "dpa_documents.json": str(data / "dpa_documents.json"),
+                "DIR": str(Path(folder) / "DIR"),
+            }
+            self.assertEqual([word for word in words if word in placed], list(placed))
+            arguments = [placed.get(word, word) for word in words]
+            # Exit status 2, the one line the entry quotes, and no file and no folder.
+            self.assertEqual(_all_in_one(arguments), (2, "", DPA_INPUT_REFUSAL + "\n"))
+            self.assertEqual(os.listdir(folder), [])
+            # With the other flag the same command line writes the board pack and the review.
+            review = Path(folder) / "dpa-review.json"
+            status, printed, _ = _all_in_one([*arguments, "--dpa-output", str(review)])
+            self.assertEqual((status, printed), (0, ""))
+            self.assertEqual(sorted(os.listdir(folder)), ["DIR", "dpa-review.json"])
+            self.assertEqual(
+                sorted(os.listdir(placed["DIR"])), ["board-pack.json", "board-pack.md"]
+            )
+            written = json.loads(review.read_text(encoding="utf-8"))
+            self.assertEqual(written["schema"], "legal-function-os.dpa-review.v1")
+        # The record the entry names, and the two tests with what each holds.
+        reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        self.assertEqual(
+            reference.count(
+                "| `--dpa-input PATH` with `--dpa-output PATH` | DPA review JSON; each needs "
+                "the other |\n"
+            ),
+            1,
+        )
+        for path, test, held in (
+            (
+                "tests/test_cli_new_outputs.py",
+                "def test_dpa_input_without_output_is_rejected_instead_of_ignored(",
+                "self.assertEqual(code, 2)",
+            ),
+            (
+                "tests/test_cli_subcommands.py",
+                "def test_dpa_input_error_points_at_the_subcommand(",
+                "self.assertIn('dpa-review --input PATH', stderr)",
+            ),
+        ):
+            with self.subTest(path):
+                self.assertIn(f"`{path}` ", DPA_INPUT_ENTRY)
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual(source.count(test), 1)
+                # The test as Python writes it back out, so the quotes are single ones.
+                self.assertIn(held, _function(source, test[len("def ") : -1]))
+
+    def test_the_changelog_says_which_format_the_agents_change_set_has(self) -> None:
+        self.assertEqual(self._changed().count(CHANGE_SET_ENTRY), 1)
+        agent = ROOT / "supervised-agent"
+        # The model the agent writes the file from, read out of its source. The keys are
+        # those of v0.3.0 without `exportAllowed` and with the four the entry names, and the
+        # format has the name the entry gives.
+        keys = _written_keys(
+            (agent / "src" / "playbook.py").read_text(encoding="utf-8"), "DocumentChangeSet"
+        )
+        self.assertEqual(keys["schema"], CHANGE_SET_FORMAT)
+        self.assertNotIn("exportAllowed", keys)
+        self.assertEqual([key for key in CHANGE_SET_V1_KEYS if key not in keys], ["exportAllowed"])
+        self.assertEqual(
+            [key for key in keys if key not in CHANGE_SET_V1_KEYS], list(CHANGE_SET_NEW_KEYS)
+        )
+        self.assertEqual(len(keys), len(CHANGE_SET_V1_KEYS) - 1 + len(CHANGE_SET_NEW_KEYS))
+        for key in CHANGE_SET_NEW_KEYS:
+            with self.subTest(key):
+                self.assertEqual(CHANGE_SET_ENTRY.count(f"`{key}`"), 1)
+        # One place builds a change set. It gives the format the same name, and without a
+        # source document it proposes no change.
+        workspace = (agent / "src" / "collaboration_workspace.py").read_text(encoding="utf-8")
+        self.assertEqual(workspace.count("DocumentChangeSet("), 1)
+        build = _function(workspace, "build_change_set")
+        self.assertIn(f"return DocumentChangeSet(schema='{CHANGE_SET_FORMAT}', ", build)
+        self.assertIn(
+            "changes: list[DocumentChange] = []\n"
+            "    problems: list[str] = []\n"
+            "    if source_document is None:\n"
+            "        source = json.dumps(",
+            build,
+        )
+        # The command line of the entry: the flags exist, the input is the agent's own
+        # example, and the file is written by alias under the name the entry gives.
+        *program, input_flag, matter, folder_flag, folder = CHANGE_SET_COMMAND.split()
+        self.assertEqual(program, ["python", "-m", "src.cli"])
+        self.assertEqual(
+            (input_flag, folder_flag, folder), ("--input", "--collaboration-output-dir", "DIR")
+        )
+        command = (agent / "src" / "cli.py").read_text(encoding="utf-8")
+        parser, run = _function(command, "build_parser"), _function(command, "run")
+        for flag in (input_flag, folder_flag, "--collaboration-source-docx"):
+            with self.subTest(flag):
+                self.assertEqual(parser.count(f"parser.add_argument('{flag}', "), 1)
+        self.assertTrue((agent / matter).is_file(), matter)
+        self.assertIn(
+            "change_set = build_change_set(assessment, args.collaboration_source_docx)\n", run
+        )
+        self.assertEqual(
+            run.count(
+                "(output_dir / 'document-change-set.json').write_text("
+                "change_set.model_dump_json(by_alias=True, indent=2) + '\\n', encoding='utf-8')"
+            ),
+            1,
+        )
+        # The two records the entry names say what it takes from them.
+        guide = (agent / "docs" / "API.md").read_text(encoding="utf-8")
+        section = _flat(guide.split(f"\n## `{CHANGE_SET_FORMAT}`\n", 1)[1].split("\n## ", 1)[0])
+        for sentence in (
+            "`document.change-set.v1` carried an `exportAllowed` flag that became true once "
+            "every change was decided. Version 2 removes it.",
+            "whether an export is allowed is answered only by `src/export_gate.py`.",
+        ):
+            with self.subTest(sentence):
+                self.assertIn(sentence, section)
+        # The gate the guide names lists the approval of the assessment among its checks,
+        # and the agent's own test holds that a reviewed document is refused without it.
+        gate = (agent / "src" / "export_gate.py").read_text(encoding="utf-8")
+        self.assertIn('\n    "assessment_approved",\n', _definition(gate, "_ALL_CHECKS"))
+        refusal = _function(
+            (agent / "tests" / "test_collaboration_workspace.py").read_text(encoding="utf-8"),
+            "test_decided_change_set_cannot_export_while_assessment_is_unapproved",
+        )
+        self.assertIn(
+            "with pytest.raises(ExportBlockedError, match='assessment_approved'):\n"
+            "        render_annotated_docx(change_set, source, tmp_path / 'out.docx', "
+            "assessment=assessment)\n"
+            "    assert not (tmp_path / 'out.docx').exists()\n",
+            refusal,
+        )
+        record = (agent / "docs" / "pilot" / "CAPABILITY_RECORD.md").read_text(encoding="utf-8")
+        reason = _flat(
+            record.split("\n## The export inconsistency\n", 1)[1].split("\n## ", 1)[0]
+        )
+        self.assertTrue(
+            reason.startswith(
+                "Before this work, `decide_change` set `DocumentChangeSet.export_allowed` once "
+                "every change was decided, and `render_annotated_docx` checked only that flag. "
+                "A reviewed DOCX could therefore be written while the parent assessment was "
+                "still `needs_review`."
+            ),
+            reason[:200],
+        )
+        # The agent's suite runs the command line and reads this entry.
+        tests = (agent / "tests" / "test_cli.py").read_text(encoding="utf-8")
+        self.assertEqual(
+            tests.count(
+                "def test_the_collaboration_bundle_holds_the_change_set_the_changelog_names("
+            ),
+            1,
+        )
 
 
 if __name__ == "__main__":

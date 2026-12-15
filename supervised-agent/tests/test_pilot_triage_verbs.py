@@ -614,7 +614,8 @@ def _tower(events: list[dict[str, Any]], as_of: str) -> dict[str, Any]:
     )
     intake = PilotIntake.model_validate(scenario("routine")["intake"])
     entries = matter_ledger("M", events, as_of=as_of)
-    ledger = {"schema": tower.LEDGER_SCHEMA, "as_of_utc": as_of, "events": entries}
+    # The first format, or the second where the matter was closed without delivery.
+    ledger = {"schema": tower.ledger_schema_for(entries), "as_of_utc": as_of, "events": entries}
     [row] = tower.build_outcome_control_tower([parent_request("M", intake)], ledger, config)[
         "requests"
     ]
@@ -667,17 +668,28 @@ def test_a_timed_snooze_never_ends_after_the_ledger_is_read() -> None:
 
 
 def test_closing_in_triage_is_a_response_and_ends_a_wait() -> None:
+    # Since 2026-12-10 the request then closes: the parent's second ledger format has an
+    # event for closing without completion (ADR 0015 in the parent repository). Until
+    # then the ledger ended with the response, or with the end of the wait.
     declined = [*SUBMITTED, _event("matter_declined", "2026-11-02T09:00:00Z")]
     assert _mapped(declined, "2026-11-02T09:00:00Z")[1:] == [
-        ("acknowledged", "2026-11-02T09:00:00Z")
+        ("acknowledged", "2026-11-02T09:00:00Z"),
+        ("closed_without_completion", "2026-11-02T09:00:00Z"),
     ]
     snoozed = [
         *SUBMITTED,
         _event("matter_snoozed", "2026-11-02T09:00:00Z", note=PAUSE, question=QUESTION),
         _event("matter_marked_duplicate", "2026-11-02T11:00:00Z", original_matter_id="M-0"),
     ]
-    assert _mapped(snoozed, "2026-11-02T11:00:00Z")[-1] == ("resumed", "2026-11-02T11:00:00Z")
-    assert _tower(snoozed, "2026-11-02T11:00:00Z")["state"] == "resumed"
+    assert _mapped(snoozed, "2026-11-02T11:00:00Z")[-2:] == [
+        ("resumed", "2026-11-02T11:00:00Z"),
+        ("closed_without_completion", "2026-11-02T11:00:00Z"),
+    ]
+    row = _tower(snoozed, "2026-11-02T11:00:00Z")
+    assert row["state"] == "closed_without_completion"
+    assert row["closed_without_completion_reason"] == "duplicate"
+    # The wait ran from the snooze to the closing, two business hours.
+    assert (row["business_wait_hours"], row["resolution_sla"]) == (2.0, "not_applicable")
 
 
 def test_every_reader_takes_the_snooze_from_one_function() -> None:

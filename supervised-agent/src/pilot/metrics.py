@@ -468,7 +468,12 @@ def to_parent_ledger(store: PilotStore) -> tuple[list[dict[str, Any]], dict[str,
     The parent lifecycle has no revision loop, so revision cycles are folded into
     the working state and the approval request is reported once, at final approval.
     A matter is a request here from its submission to legal on, and its first ledger
-    entry is that submission at its scripted time. A draft has no ``intake_submitted``
+    entry is that submission at its scripted time. A matter withdrawn, declined or marked
+    a duplicate closes with the parent's ``closed_without_completion`` event at the
+    scripted time of that closing, and the ledger is then written in the parent's second
+    format. A closing whose scripted time lies before an entry of its matter, or is not a
+    time with a zone, writes no such event, like a closing without a scripted time: the
+    row stays open. A draft has no ``intake_submitted``
     event, whether it is still in intake or was withdrawn there. It is left out: legal
     never received it, so there is no service event to measure. A submitted matter is
     never left out. If its submission carries no scripted time, the ledger has no first
@@ -505,11 +510,27 @@ def to_parent_ledger(store: PilotStore) -> tuple[list[dict[str, Any]], dict[str,
             "the ledger starts a request at its scripted submission"
         )
     latest = max((e["occurred_at_utc"] for e in ledger_events), default=None)
+    # The first format whenever no matter was closed without delivery, so a store without
+    # one is written exactly as before. The second format only when one was (ADR 0015).
+    tower = parent_module("outcome_control_tower")
+    schema = tower.ledger_schema_for(ledger_events)
+    if schema != tower.LEDGER_SCHEMA:
+        # The ledger is read one hour after its latest entry. The line above finds that
+        # entry by comparing the times as text and stays as it is for the first format: it
+        # sets the ``as_of_utc`` of every v1 ledger, and a v1 writer writes what it wrote.
+        # A ledger with a closing entry compares them as times, so no entry written with
+        # another offset lies after the time the ledger is read at (ADR 0015, note of
+        # 2026-12-14). Of entries at one moment the latest as text is taken, so a ledger
+        # in which text and time agree on the latest entry is read at the time it was read
+        # at. An entry whose time is no time with a zone is not compared: the parent
+        # refuses the ledger for it.
+        timed = ((parse_time(e["occurred_at_utc"]), e["occurred_at_utc"]) for e in ledger_events)
+        latest = max(((m, t) for m, t in timed if m is not None), default=(None, None))[1]
     as_of = (
         (_parse(latest) + timedelta(hours=1)).isoformat().replace("+00:00", "Z") if latest else ""
     )
     ledger = {
-        "schema": "legal-function-os.service-event-ledger.v1",
+        "schema": schema,
         "as_of_utc": as_of,
         "events": ledger_events,
     }

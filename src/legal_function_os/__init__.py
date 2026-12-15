@@ -10,4 +10,4 @@ from legal_function_os.board_pack import BoardPack, build_board_pack, render_mar
 from legal_function_os.rules import Decision, decide
 
 __all__ = ["decide", "Decision", "build_board_pack", "render_markdown", "BoardPack"]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

@@ -623,9 +623,11 @@ playbook position next to each change, and the evidence next to each resolution.
   contract. It is now `rejected`, like a declined or duplicate one, and only a delivered
   and accepted matter closes `approved`
   ([owner choice 2](#owner-choices-after-the-plan-was-finished-2026-11-20)).
-- **Known limit.** Parent tower rows for matters closed without delivery stay open and
-  can be counted as stalled, because the parent ledger has no event for closing without
-  completion ([ADR 0010](../adr/0010-triage-verbs.md), Consequences).
+- **Known limit, closed on 2026-12-10.** Parent tower rows for matters closed without
+  delivery stayed open and could be counted as stalled, because the parent ledger had no
+  event for closing without completion ([ADR 0010](../adr/0010-triage-verbs.md),
+  Consequences). A second ledger format has that event since 2026-12-10, and such a row
+  closes ([ADR 0015](../adr/0015-ledger-closed-without-completion.md)).
 
 ### F11. Local inbound adapter (built; the Slack, Teams and email decision)
 
@@ -830,8 +832,8 @@ playbook position next to each change, and the evidence next to each resolution.
    repository says so and gives only install commands from git or from a clone. A test,
    `tests/test_install_docs.py`, fails if a user-facing file tells anyone to install it
    by name. The owner publishes when all of these hold:
-   - A release pull request raises `__version__` above 0.3.0, moves the changelog's
-     Unreleased section under the new version, and updates `CITATION.cff`.
+   - A release pull request raises `__version__` above the latest released version, moves
+     the changelog's Unreleased section under the new version, and updates `CITATION.cff`.
    - In the same pull request, the README works as the PyPI page: install by name,
      absolute links and an absolute image. The by-name test and the git-only wording are
      removed.
@@ -843,6 +845,19 @@ playbook position next to each change, and the evidence next to each resolution.
      workflow skips the tag check, so it is not used.
 
    The last four steps are the owner's alone.
+
+   Note (2026-12-14): release 0.4.0 was prepared as a GitHub release, and it is not the
+   PyPI publication. The owner asked for it on 2026-12-01, in the answer to the list of
+   next steps, and the owner's delegate decided its form on 2026-12-14. The decision of
+   2026-11-18 stands: the package is not on PyPI, the owner publishes it later, and
+   `release.yml` uploads nothing unless the repository variable `PYPI_PUBLISH` is `true`.
+   The first condition said that a release pull request "raises `__version__` above
+   0.3.0". Release 0.4.0 does that and is not the release that is published to PyPI, so
+   the condition is corrected in place: it now names the release pull request that raises
+   `__version__` above the latest released version. The README change and the removal of
+   `tests/test_install_docs.py` belong to that later release pull request, which precedes
+   the publication. Release 0.4.0 keeps both: the README still says "not on PyPI yet", and
+   the test stays and now also reads the release notes under `docs/releases/`.
 10. **Visual migration of committed reviewer artifacts** (D4), with print rules (D3).
     **Decided on 2026-11-18**, as recommended at the owner's request:
     - All five renderers moved to the shared tokens, one renderer per commit: the control
@@ -981,10 +996,12 @@ owner took the recommended option for each.
    the state table has a `closed` entry, if a closing-outcome entry is missing or
    changed, or if `contract_review_state` does not begin with the closed branch that
    returns `CLOSED_OUTCOME_REVIEW_STATE.get(closed_outcome or "", "rejected")`
-   (`tests/test_shared_contract_check.py`). One limit stays and is recorded in
+   (`tests/test_shared_contract_check.py`). One limit stayed and was recorded in
    [ADR 0010](../adr/0010-triage-verbs.md), amended: parent tower rows for matters closed
-   without delivery stay open, because the parent ledger has no event for closing without
-   completion, and a new event type there is its own decision.
+   without delivery stayed open, because the parent ledger had no event for closing
+   without completion, and a new event type there was its own decision. The owner took
+   that decision on 2026-12-01, and since 2026-12-10 such a row closes
+   ([ADR 0015](../adr/0015-ledger-closed-without-completion.md)).
 3. **No German requester labels.** [ADR 0011](../adr/0011-requester-vocabulary.md) stands.
    No German stage label is added in the pilot or in the core, the two German sentences in
    `legal-function-os.shared-space.v1` stay as they are, and German comes back only

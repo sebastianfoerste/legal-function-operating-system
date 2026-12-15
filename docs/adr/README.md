@@ -19,3 +19,4 @@ Rejected. A Proposed record names a choice the maintainer still has to make.
 | [0012](0012-intake-guidance.md) | Intake guidance: a team's own texts, each with a review record bound to the text; nothing bundled | Accepted |
 | [0013](0013-approval-bound-to-the-reviewed-state.md) | A final approval is bound to the reviewed state, and a comment's change of state ends it for good | Accepted |
 | [0014](0014-reopen-review.md) | A reviewer reopens the review of an approved matter directly | Accepted |
+| [0015](0015-ledger-closed-without-completion.md) | A second ledger format closes a request without completion | Accepted |

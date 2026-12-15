@@ -14,6 +14,7 @@
     { "path": "examples/legal-capacity-simulation.md", "label": "Capacity simulation and binding constraints" },
     { "path": "examples/legal-outcome-control-tower.md", "label": "Outcome control tower" },
     { "path": "examples/legal-outcome-control-tower.html", "label": "Outcome control tower browser view" },
+    { "path": "examples/service-event-ledger-v2/legal-outcome-control-tower.md", "label": "Outcome control tower over the second ledger format, with requests closed without completion" },
     { "path": "examples/approval-matrix.md", "label": "Approval matrix by value band and risk" },
     { "path": "examples/approval-matrix.html", "label": "Approval matrix browser view" },
     { "path": "examples/intake-page.html", "label": "Request intake page (saves a request file; sends nothing)" },

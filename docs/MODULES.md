@@ -105,6 +105,15 @@ minutes and keeps every monetary figure inside an explicit assumption-based prox
 Each headline tile shows its target (optional, under `kpi_targets` in the outcome
 config), the difference from it in words, and the ledger's as-of time and source.
 
+The ledger has two formats. `legal-function-os.service-event-ledger.v2` is v1 plus one
+event, `closed_without_completion`, for a request that was withdrawn, declined or
+closed as a duplicate. Such a request is closed and counted on its own: not as
+completed work, not against the resolution target and not as stalled
+([ADR 0015](adr/0015-ledger-closed-without-completion.md), with the format in full). The
+tower reads both formats, and its output for a v1 ledger is unchanged. The
+[output for the bundled v2 example](../examples/service-event-ledger-v2/legal-outcome-control-tower.md)
+shows the count.
+
 Context: the
 [2025 Thomson Reuters Legal Department Operations Index](https://legal.thomsonreuters.com/en/insights/reports/legal-department-operations-index)
 reports under-resourcing, growing in-house workloads, and constrained budgets.
@@ -203,6 +212,7 @@ Python 3.10 or later, standard library only. Execution is offline and determinis
 - [`examples/board-pack.md`](../examples/board-pack.md) / [`.json`](../examples/board-pack.json)
 - [`examples/legal-capacity-simulation.md`](../examples/legal-capacity-simulation.md) / [`.json`](../examples/legal-capacity-simulation.json)
 - [`examples/legal-outcome-control-tower.md`](../examples/legal-outcome-control-tower.md) / [`.json`](../examples/legal-outcome-control-tower.json) / [`.html`](../examples/legal-outcome-control-tower.html)
+- [`examples/service-event-ledger-v2/legal-outcome-control-tower.md`](../examples/service-event-ledger-v2/legal-outcome-control-tower.md) / [`.json`](../examples/service-event-ledger-v2/legal-outcome-control-tower.json) / [`.html`](../examples/service-event-ledger-v2/legal-outcome-control-tower.html)
 - [`examples/approval-matrix.md`](../examples/approval-matrix.md) / [`.json`](../examples/approval-matrix.json) / [`.html`](../examples/approval-matrix.html)
 - [`examples/intake-page.html`](../examples/intake-page.html)
 - [`examples/message-drafts.md`](../examples/message-drafts.md) / [`.json`](../examples/message-drafts.json)
@@ -248,6 +258,8 @@ src/legal_function_os/
     sample_requests.json   synthetic general legal requests
     sample_messages.jsonl  synthetic message export for message-drafts
     service_events.json    versioned synthetic request lifecycle
+    service_events_v2.json the same lifecycle in the second ledger format, with three
+                           requests closed without completion
     outcome_config.json    business calendar, value assumptions and KPI targets
     capacity_scenarios.json  illustrative capacity constraints
     dpa_documents.json     synthetic Art. 28 GDPR processing agreements
