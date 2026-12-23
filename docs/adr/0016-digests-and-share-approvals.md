@@ -1,6 +1,6 @@
 # 0016. One canonical form for digests, and a share approval counts only for the request it was given for
 
-- Status: Proposed
+- Status: Accepted (2026-12-23)
 - Date: 2026-12-22
 - Amends [ADR 0011](0011-requester-vocabulary.md), Decision 2: fields are added to
   `legal-function-os.shared-space.v1`, and entries it released before are withheld.
@@ -117,7 +117,10 @@ needs one form.
   of the fields can find the rest by trying values.
 - A request with an unpaired surrogate in one of its texts is now an error in `validate`. It
   passed the check before, and `triage` then stopped with a traceback.
-- Nothing in the repository but the tests reads the shared space, as ADR 0011 records.
+- Besides the tests, only the command line and the board pack read the shared space. The
+  command line names on standard error each request that is withheld although an approval for it
+  is documented, and the board pack counts the approvals when it is given them (Decision 7).
+  When ADR 0011 was written, only the tests read it.
 - **Older digests stay as they are.** They are stored or published, and a new form would change
   them without a gain. In the core these are `source_digest` in
   `src/legal_function_os/raas_sources.py` and the `resource_digest` of the knowledge portal
@@ -144,7 +147,5 @@ needs one form.
 
 ## Left to the owner
 
-- Whether this record, and with it the amendment of ADR 0011, is accepted. Until then the
-  code follows it, and it can be changed.
 - Whether an approval should also expire after a time. The core reads no clock, so the
   approvals file would have to carry the date it is compared with.

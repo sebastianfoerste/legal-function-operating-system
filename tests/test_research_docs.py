@@ -2925,7 +2925,7 @@ class ApprovalRecordTest(unittest.TestCase):
                     DIGEST_RECORD,
                     "One canonical form for digests, and a share approval counts only for the "
                     "request it was given for",
-                    "Proposed",
+                    "Accepted",
                 ),
             ],
         )
