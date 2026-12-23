@@ -18,7 +18,15 @@ from typing import Any
 
 from legal_function_os.design_tokens import TOKENS_CSS
 from legal_function_os.policy import Policy, default_policy
-from legal_function_os.rules import approval_chain, assess_risk, decide
+from legal_function_os.rules import (
+    BOARD_NOTE,
+    GENERAL_COUNSEL,
+    LEGAL_OPS_LEAD,
+    REVIEWER,
+    approval_chain,
+    assess_risk,
+    decide,
+)
 
 SCHEMA = "legal-function-os.approval-matrix.v1"
 RISKS = ("LOW", "MEDIUM", "HIGH")
@@ -52,6 +60,20 @@ def _unreachable(risk: str, reached: set[str]) -> str:
             return "Every request in this band is HIGH risk."
         return f"Every request in this band is at least {lowest} risk."
     return f"No combination of request details gives {risk} risk in this band."
+
+
+def approval_ladder(policy: Policy) -> list[dict[str, str]]:
+    """When each tier joins the approval chain, lowest tier first."""
+
+    return [
+        {"when": "Every request", "adds": REVIEWER},
+        {"when": f'Value band "{policy.legal_ops_lead_from}" or above', "adds": LEGAL_OPS_LEAD},
+        {
+            "when": f'Value band "{policy.general_counsel_from}" or above, or HIGH risk',
+            "adds": GENERAL_COUNSEL,
+        },
+        {"when": f'Value band "{policy.board_note_from}" or above', "adds": BOARD_NOTE},
+    ]
 
 
 def build_approval_matrix(
@@ -108,15 +130,7 @@ def build_approval_matrix(
     return {
         "schema": SCHEMA,
         "policy": rules.name,
-        "approval_ladder": [
-            {"when": "Every request", "adds": "Reviewer"},
-            {"when": f'Value band "{rules.legal_ops_lead_from}" or above', "adds": "Legal Ops Lead"},
-            {
-                "when": f'Value band "{rules.general_counsel_from}" or above, or HIGH risk',
-                "adds": "General Counsel",
-            },
-            {"when": f'Value band "{rules.board_note_from}" or above', "adds": "Board note"},
-        ],
+        "approval_ladder": approval_ladder(rules),
         "risk_ladder": [
             {
                 "risk": "HIGH",

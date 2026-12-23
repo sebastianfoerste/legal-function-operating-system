@@ -57,7 +57,7 @@ LLM legal skills describe escalation and approval rules in prose. This repo ship
 uvx --python 3.13 --from "legal-function-os[mcp] @ git+https://github.com/sebastianfoerste/legal-function-operating-system" legal-function-os-mcp
 ```
 
-Tools (all read-only): `triage_requests`, `board_pack`, `dpa_review`, `legal_request_schema`. Input that breaks the request contract is rejected rather than decided. The core package stays standard-library-only; `mcp` is an optional extra (`mcp>=1.30,<2`, [ADR 0002](adr/0002-mcp-2x-path.md)). The approval chain comes from `triage_requests`; there is no separate approval-matrix tool. When an agent prepares the `dpa_review` input, it maps the agreement's clauses to the playbook keys first, and the result depends on that mapping, which a human has to check. The [CLI reference](CLI.md#legal-function-os-mcp) has the command.
+Tools (all read-only): `triage_requests`, `board_pack`, `dpa_review`, `legal_request_schema`. Input that breaks the request contract is rejected rather than decided. `triage_requests` and `board_pack` name the policy they applied and its digest. The core package stays standard-library-only; `mcp` is an optional extra (`mcp>=1.30,<2`, [ADR 0002](adr/0002-mcp-2x-path.md)). The approval chain comes from `triage_requests`; there is no separate approval-matrix tool. When an agent prepares the `dpa_review` input, it maps the agreement's clauses to the playbook keys first, and the result depends on that mapping, which a human has to check. The [CLI reference](CLI.md#legal-function-os-mcp) has the command.
 
 ## Part of the EU regulation as code suite
 
@@ -96,6 +96,9 @@ By [@sebastianfoerste](https://github.com/sebastianfoerste):
     chat or mail service, captures nothing live and replies to no one, and its drafts
     need legal to fill every blank before triage. `validate` refuses every blank but
     `type`, which it only warns about ([ADR 0009](adr/0009-message-drafts.md)).
+12. The digests show that a policy or a request changed after someone approved it. They are
+    not signatures: whoever can edit a file can write a name and copy a digest
+    ([ADR 0016](adr/0016-digests-and-share-approvals.md)).
 
 Controls (synthetic inputs only, no external communication, no self-approval) are listed in [MODULES.md](MODULES.md#controls).
 
@@ -111,4 +114,4 @@ structured, testable, and reviewable.
 - [Competitive research, October 2026](research/2026-10-competitive-landscape.md) and the [adaptation plan](research/adaptation-plan.md)
 - [Reviewer script](RAAS_REVIEWER_SCRIPT.md) · [Collaboration programme](COLLABORATION_PROGRAMME.md) · [Consolidation](CONSOLIDATION.md)
 - [Supervised agent](../supervised-agent/) and its [pilot case study](../supervised-agent/docs/pilot/CASE_STUDY.md); shared contract: [`contracts/legal-workflow-controls.v1.schema.json`](../contracts/legal-workflow-controls.v1.schema.json)
-- [Board pack](../examples/board-pack.md) · [Outcome control tower](../examples/legal-outcome-control-tower.md) · [Capacity simulation](../examples/legal-capacity-simulation.md) · [Approval matrix](../examples/approval-matrix.md) · [Intake page](../examples/intake-page.html) · [Message drafts](../examples/message-drafts.md) · [Architecture](architecture.svg)
+- [Board pack](../examples/board-pack.md) · [Outcome control tower](../examples/legal-outcome-control-tower.md) · [Capacity simulation](../examples/legal-capacity-simulation.md) · [Approval matrix](../examples/approval-matrix.md) · [Decision table](../examples/decision-table.md) · [Intake page](../examples/intake-page.html) · [Message drafts](../examples/message-drafts.md) · [Architecture](architecture.svg)

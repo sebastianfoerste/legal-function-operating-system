@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from legal_function_os.canonical import UNPAIRED_SURROGATE, has_unpaired_surrogate, printable
 from legal_function_os.policy import Policy, default_policy
 from legal_function_os.rules import ROUTING, URGENCIES, VALUE_BANDS
 
@@ -204,7 +205,7 @@ def validate_request(
         return [Issue("error", index, None, None, f"expected a JSON object, got {_kind(request)}")]
 
     raw_id = request.get("id")
-    request_id = raw_id if isinstance(raw_id, str) and raw_id.strip() else None
+    request_id = printable(raw_id) if isinstance(raw_id, str) and raw_id.strip() else None
     issues: list[Issue] = []
 
     def add(severity: Severity, field: str | None, message: str) -> None:
@@ -219,6 +220,13 @@ def validate_request(
         value = request.get(field)
         if value is not None and not isinstance(value, str):
             add("error", field, f"expected a string, got {_kind(value)}")
+
+    # Such text cannot be written to a file or hashed, so it stops here with its place.
+    for field in (*TEXT_FIELDS, *AUXILIARY_TEXT_FIELDS, "facts", "dependencies"):
+        value = request.get(field)
+        texts = value if isinstance(value, list) else [value]
+        if any(isinstance(text, str) and has_unpaired_surrogate(text) for text in texts):
+            add("error", field, UNPAIRED_SURROGATE)
 
     request_type = request.get("type")
     if request_type is None or (isinstance(request_type, str) and not request_type.strip()):
@@ -286,7 +294,7 @@ def validate_request(
         if meant:
             add(
                 "error",
-                str(key),
+                printable(str(key)),
                 f"unknown field, so its value would be ignored (did you mean {meant!r}?); "
                 "prefix your own fields with x_",
             )
@@ -315,7 +323,7 @@ def validate_requests(requests: Any, policy: Policy | None = None) -> Validation
                     Issue(
                         "error",
                         index,
-                        request_id,
+                        printable(request_id),
                         "id",
                         f"same id as request {first_seen[request_id] + 1}; ids must be unique",
                     )

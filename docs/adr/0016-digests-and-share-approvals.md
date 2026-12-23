@@ -1,0 +1,150 @@
+# 0016. One canonical form for digests, and a share approval counts only for the request it was given for
+
+- Status: Proposed
+- Date: 2026-12-22
+- Amends [ADR 0011](0011-requester-vocabulary.md), Decision 2: fields are added to
+  `legal-function-os.shared-space.v1`, and entries it released before are withheld.
+- Uses the form that [ADR 0012](0012-intake-guidance.md) gave a guidance review, and applies
+  to a share approval what [ADR 0013](0013-approval-bound-to-the-reviewed-state.md) records
+  for the final approval in the supervised agent's pilot.
+
+## Context
+
+**A policy could not be named exactly.** `triage` printed the name of the policy it applied,
+and the board pack printed none. Two files can carry the same name and different
+thresholds, so an output did not say which thresholds it rests on, and a person who
+approved the thresholds had nothing to refer to that changes when they change.
+
+**A share approval named a request by its id alone.** The shared space released an entry when
+an approval for its id carried a name and a note of at least 20 characters. An approval
+given for a request below EUR 50,000 went on releasing the entry after the same request had
+moved above EUR 1 million with uncapped liability, although its approval chain had grown
+from the Reviewer to General Counsel and a board note. The entry also shows the title, the
+queue, the service level, the deadline and what the requester has to do, and each of them
+could change after the approval.
+
+**The repository had several ways to hash JSON.** They differ in the spaces between the parts
+and in how they write characters outside ASCII, and none refuses a value that another
+program would write differently. A digest that a person records and another program checks
+needs one form.
+
+## Decision
+
+1. **One canonical form.** `src/legal_function_os/canonical.py` writes a value as JSON with
+   the keys of every object sorted, no spaces between the parts, and every character as it is
+   (only the quotation mark, the backslash and the control characters below U+0020 are
+   escaped). The digest is the SHA-256 of that text in UTF-8, in lower-case hex. For the
+   values accepted here this is the text of RFC 8785 (JSON Canonicalization Scheme).
+   Refused are the values that programs write or sort differently: a number with a decimal
+   point or an exponent, a whole number beyond 2^53 - 1, a key with a character above U+FFFF
+   (Python sorts keys by code point, RFC 8785 by UTF-16 code unit), text with an unpaired
+   surrogate, and any type JSON does not have. Nothing is converted to text.
+2. **The policy digest** is the digest of the policy as the rules apply it
+   (`Policy.to_dict()`): every value of the file, without `$schema` and without the keys that
+   start with `x_` or `_`. A sign-off noted in such a key therefore does not change the digest
+   it names. A policy without a canonical form is refused when it is read, with the place of
+   the problem. `triage`, `board-pack`, `policy show`, `validate --coverage` and the MCP tools
+   `triage_requests` and `board_pack` give the name of the policy and this digest.
+3. **The rules carry a version.** `RULES_VERSION` in `src/legal_function_os/rules.py` is a
+   whole number that goes up with every change of what `decide()` returns for some request and
+   policy, a wording included. A test compares the decisions for more than 5,000 requests
+   with a recorded digest and fails when they change under the same number.
+4. **The decision digest**, `decision_digest` on every decision, is the digest of this object:
+
+   ```text
+   {"policy_digest": ..., "request": {...}, "rules_version": 1}
+   ```
+
+   `request` holds the nine fields `decide()` reads (`DECISION_FIELDS`): `id`, `title`,
+   `type`, `value_band`, `personal_data`, `non_eea_transfer`, `uncapped_liability`, `urgency`
+   and `sla_breached`. Each is taken as the rules read it, and a field that is null counts as
+   left out: a flag is then `false`, the value band the lowest band of the policy, the urgency
+   `standard` and the type `""`. A log exported again with every default written out gives the
+   same digest. A test records which fields `decide()` reads, so a tenth one cannot be read
+   without joining the digest.
+5. **The share digest** covers what a share approval releases. It is the digest of this object:
+
+   ```text
+   {"decision_digest": ..., "released": {"awaiting_business_input": ..., "deadline": ...}}
+   ```
+
+   A deadline that is left out is `null`. The entry shows the deadline as `next_update_due` and
+   words `requester_action` by `awaiting_business_input`. No decision reads either, so they
+   are bound here and leave the decision digest alone.
+6. **An approval records the share digest.** The approvals file (`--approvals`) maps a request
+   id to `approved_by`, `note` and `share_digest`, the value `legal-function-os triage` prints
+   for the request. The entry says how the approval stands in `approval_binding`, and why it is
+   withheld in `approval_note`:
+
+   | `approval_binding` | When | `approval_note` | Entry |
+   | --- | --- | --- | --- |
+   | `null` | No approval, or one without a name or a note of 20 characters | `null` | withheld |
+   | `matches` | The recorded digest is the current one | `null` | released |
+   | `stale` | Another digest is recorded | approval covers an earlier version | withheld |
+   | `unverifiable` | No digest is recorded | approval predates digest binding; approve again against the current digest | withheld |
+
+   A `share_digest` that is not 64 lower-case hex digits is refused before anything is
+   written, with exit status 2.
+7. **The counts.** The summary of the shared space counts `approval_stale` and
+   `approval_unverifiable`. The board pack shows the same summary under "Share approvals" when
+   it is given the approvals (`board-pack --approvals`), and `share_approvals` is `null` when
+   it is not.
+8. **`shared-space.v1` stays v1.** Five fields are added: `approval_binding` and
+   `approval_note` on an entry, the two counts in the summary, and `approval_binding_rule`
+   beside `share_gate`. No field is renamed or removed, and `share_gate` and the German
+   sentences keep their words. The output carries no digest, no approver and no note of the
+   approver: a requester who sees a digest could try values for the fields they are not shown
+   until it matches.
+9. **One test vector.** [`contracts/digest-test-vector.v1.json`](../../contracts/digest-test-vector.v1.json)
+   holds a synthetic policy, two synthetic requests, one of them with every optional field left
+   out or null, and the expected text and digests.
+   `scripts/build_digest_test_vector.js` computes it without the Python package, and the
+   core's tests compare the two. Another program that checks these digests can test itself
+   against it.
+
+## Consequences
+
+- **Approvals recorded before this change release nothing.** Each has to be given again
+  against the current share digest. Keeping them would have kept the defect for every
+  approval that exists.
+- Any change to the policy, a reworded description included, ends every share approval, and so
+  does a new `RULES_VERSION`. The binding is deliberately broad: which change matters for an
+  approval is for the approver to say.
+- A digest is not a signature. Anyone who can edit the approvals file can write a name and copy
+  the digest `triage` prints. The binding shows that a request changed after its approval was
+  recorded. It does not show who recorded it.
+- The digests are not a fingerprint that hides the request: someone who has a digest and most
+  of the fields can find the rest by trying values.
+- A request with an unpaired surrogate in one of its texts is now an error in `validate`. It
+  passed the check before, and `triage` then stopped with a traceback.
+- Nothing in the repository but the tests reads the shared space, as ADR 0011 records.
+- **Older digests stay as they are.** They are stored or published, and a new form would change
+  them without a gain. In the core these are `source_digest` in
+  `src/legal_function_os/raas_sources.py` and the `resource_digest` of the knowledge portal
+  in `src/legal_function_os/collaboration_workspace.py`. In the supervised agent they are
+  all of its digests, among them the audit hash in `supervised-agent/models.py`, the hash
+  chain of the pilot's store and `canonical_sha256` in
+  `supervised-agent/src/pilot/evidence/harness_review.py`. `guidance_digest` in
+  `src/legal_function_os/intake_page.py` already gives the digest of Decision 1. A new digest
+  in the core uses `canonical_digest`.
+
+## Alternatives rejected
+
+- **Releasing an approval without a digest, with a marker.** The entry would still show what
+  nobody approved, and a marker does not reach the requester who reads the status.
+- **Reusing the decision digest for the approval.** The deadline and the open question to the
+  business could then change after the approval and be released. Adding both to the decision
+  digest would change the digest of a decision that is the same.
+- **`shared-space.v2`.** A consumer of v1 reads the fields it knows and finds them unchanged.
+  It sees fewer released entries, as it does whenever an approval is missing.
+- **Hashing the policy file as it stands.** Its layout, the order of its keys and the note of
+  the sign-off itself would change the digest.
+- **Sorting keys the way RFC 8785 does, and accepting every key.** The core would carry its own
+  JSON writer for request types no one has used. Refusing them keeps the standard library's.
+
+## Left to the owner
+
+- Whether this record, and with it the amendment of ADR 0011, is accepted. Until then the
+  code follows it, and it can be changed.
+- Whether an approval should also expire after a time. The core reads no clock, so the
+  approvals file would have to carry the date it is compared with.

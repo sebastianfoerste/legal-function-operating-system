@@ -54,7 +54,7 @@ The file format is published as
 
 | Key | Default | What it drives |
 | --- | --- | --- |
-| `name`, `description` | Default illustrative policy | Shown when the policy is applied, and in `triage` output |
+| `name`, `description` | Default illustrative policy | The name is shown when the policy is applied and in the outputs that give the [policy digest](#sign-off-and-the-policy-digest); `policy show` prints both |
 | `value_bands` | `none`, `<50k`, `50k-250k`, `250k-1m`, `>1m` | The values a request's `value_band` may take, lowest first. A request without one is in the first band |
 | `routing.by_type` | 10 request types (see [Request types and queues](INPUT_FORMAT.md#request-types-and-queues)) | The queue that owns each request type. A type not in the table is flagged for manual triage |
 | `routing.unknown_type` | `General` | The queue for a missing or unknown type |
@@ -89,6 +89,51 @@ in code, where the tests pin them:
   cross-border AI/privacy specialist for `ai_governance` with a non-EEA transfer.
 - The escalations for a missed SLA, a high-risk blocker and an active dispute.
 
+`legal-function-os policy show` lists them with the values of your policy. They carry a
+version number, which goes up when one of them changes.
+
+## Sign-off and the policy digest
+
+`legal-function-os policy show --policy policy.json` prints everything the policy decides in
+one table: who signs off from which value, what sets the risk and the priority, the service
+levels, the routing table, the referrals, the escalations, and the rules that stay in code.
+[`examples/decision-table.md`](../examples/decision-table.md) shows the default policy. Give
+it to the person who approves your thresholds.
+
+The table carries the policy digest, a SHA-256 over every value the policy sets. The same
+digest is printed by `triage`, `board-pack` and `validate --coverage`, so an output can be
+traced to the thresholds that were approved. Any change to a value, a queue name or a
+sentence gives another digest. The order of the keys, the layout of the file, `$schema` and
+your own `x_` and `_` keys do not. So the person who signs off can record it in the file:
+
+```json
+"x_approved_by": "Kim Example, 2026-12-01, policy digest f4a1617d0d02…"
+```
+
+Nothing checks such a note. A digest shows that the values are the ones the note was
+written for, and anyone who can edit the file can write a note.
+[ADR 0016](adr/0016-digests-and-share-approvals.md) defines the digest.
+
+## Which outcomes a policy can reach
+
+`legal-function-os validate --policy policy.json --coverage` decides every combination of
+request type, value band, personal data, non-EEA transfer, uncapped liability, missed SLA
+and urgency under the policy (3,520 for the default one) and lists each queue, approval
+tier, referral and escalation that none of them reaches. The default policy reaches all of
+them. With the `dispute` row removed from the routing table, it reports:
+
+```text
+## Not reached: 2 of 17 outcomes
+
+- External counsel "External: litigation counsel": It needs a request of type "dispute", which the routing table does not have. The rules still give it to a request that names the type. That request goes to the queue "General" for unknown types, unless it has a non-EEA transfer, and is flagged for manual triage.
+- Escalation "Active dispute: notify General Counsel.": It needs a request of type "dispute", which the routing table does not have. The rules still give it to a request that names the type. That request goes to the queue "General" for unknown types, unless it has a non-EEA transfer, and is flagged for manual triage.
+```
+
+The request types are the ones of the routing table and one that is not in it, so "not
+reached" means that no request of a type you listed gets there. An outcome that is not
+reached can be what you want: a team without corporate work needs no corporate counsel. It
+is reported and does not fail the run. Without `--input` only the policy is checked.
+
 ## How a policy is checked
 
 A policy is checked in full before anything is decided or written. Every problem is
@@ -107,6 +152,9 @@ The policy cannot be applied. Nothing was written.
 - The approval tiers must rise in order: Legal Ops Lead, then General Counsel, then
   the board note. `risk.medium_from` may not be above `risk.high_from`.
 - Service levels are whole numbers above zero.
+- Every value must have a digest that another program computes the same way: no unpaired
+  surrogate in a text, no request type with a character above U+FFFF (an emoji, for
+  example) and no whole number beyond 9007199254740991.
 - Keys starting with `x_` or `_` are yours (for example `"x_approved_by": "GC, 2026-10-01"`),
   and `"$schema"` may point an editor at the published schema.
 
@@ -118,7 +166,7 @@ they will not pass a policy with different ones.
 ## Where a policy applies
 
 `--policy` works with `triage`, `board-pack`, `validate`, `capacity`,
-`control-tower`, `approval-matrix` and `intake-page`, and with the original all-in-one flags
+`control-tower`, `approval-matrix`, `policy show` and `intake-page`, and with the original all-in-one flags
 (`legal-function-os --policy policy.json --input requests.json --out reports`), where
 it applies to every output they write. `legal-function-os approval-matrix --policy
 policy.json --out reports` shows who must sign off under your thresholds; without
@@ -127,7 +175,8 @@ policy.json --out reports` shows who must sign off under your thresholds; withou
 Treat the file like code. Keep it under version control, review a change before it
 is applied, and record who approved the thresholds in an `x_` field. A CI job can
 run `legal-function-os validate --policy policy.json --input requests.csv` to stop a
-broken policy or request log before a report is built.
+broken policy or request log before a report is built, and `policy show --policy
+policy.json --format json` gives it the digest to compare with the one that was approved.
 
 ## Your own intake questions
 

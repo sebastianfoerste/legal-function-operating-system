@@ -19,7 +19,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from legal_function_os.shared_space import build_shared_space
+from legal_function_os.shared_space import build_shared_space, share_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 PILOT = ROOT / "supervised-agent" / "src" / "pilot"
@@ -55,7 +55,7 @@ def _pilot_states() -> tuple[str, ...]:
 
 def _core_entry(approved: bool = True, **fields: Any) -> dict[str, Any]:
     request = {"id": "REQ-1", "title": "Synthetic NDA review", "type": "nda", **fields}
-    approvals = {"REQ-1": APPROVAL} if approved else {}
+    approvals = {"REQ-1": {**APPROVAL, "share_digest": share_digest(request)}} if approved else {}
     space = build_shared_space([request], approvals)
     assert space["schema"] == "legal-function-os.shared-space.v1"
     return space["entries"][0]

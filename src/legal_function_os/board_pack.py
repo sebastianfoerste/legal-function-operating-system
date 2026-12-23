@@ -6,8 +6,9 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
-from legal_function_os.policy import Policy
-from legal_function_os.rules import Decision, decide
+from legal_function_os.policy import Policy, default_policy, policy_digest
+from legal_function_os.rules import IN_HOUSE, RULES_VERSION, Decision, decide
+from legal_function_os.shared_space import build_shared_space
 
 DISCLAIMER = (
     "Board pack generated from deterministic legal-operations rules over synthetic "
@@ -19,11 +20,19 @@ TRIAGE_NOTE = (
     "triage artifact, not legal advice, and every consequential decision requires human review."
 )
 
+SHARE_DIGEST_NOTE = (
+    "An approval to show a request's status to its requester records the share digest as "
+    "`share_digest`. It stops counting once a value it covers changes in the request, the "
+    "policy or the rules."
+)
+
 
 @dataclass
 class BoardPack:
     title: str
     period: str
+    policy: str
+    policy_digest: str
     totals: dict[str, Any]
     by_type: dict[str, int]
     by_priority: dict[str, int]
@@ -33,12 +42,17 @@ class BoardPack:
     external_referrals: list[dict[str, str]]
     board_attention: list[dict[str, str]]
     sla_breaches: list[dict[str, str]]
+    # The summary of the shared space for the approvals the pack was given, or None.
+    share_approvals: dict[str, int] | None
     decisions: list[Decision]
 
     def to_dict(self) -> dict[str, Any]:
         d = {
             "title": self.title,
             "period": self.period,
+            "policy": self.policy,
+            "policy_digest": self.policy_digest,
+            "rules_version": RULES_VERSION,
             "disclaimer": DISCLAIMER,
             "totals": self.totals,
             "by_type": self.by_type,
@@ -49,15 +63,22 @@ class BoardPack:
             "external_referrals": self.external_referrals,
             "board_attention": self.board_attention,
             "sla_breaches": self.sla_breaches,
+            "share_approvals": self.share_approvals,
             "decisions": [dec.to_dict() for dec in self.decisions],
         }
         return d
 
 
 def build_board_pack(
-    requests: list[dict], period: str = "current period", policy: Policy | None = None
+    requests: list[dict],
+    period: str = "current period",
+    policy: Policy | None = None,
+    approvals: dict[str, dict[str, Any]] | None = None,
 ) -> BoardPack:
-    decisions = [decide(r, policy) for r in requests]
+    """The pack for ``requests``; ``approvals`` (share approvals by request id) are counted."""
+
+    applied = policy if policy is not None else default_policy()
+    decisions = [decide(r, applied) for r in requests]
 
     by_type = dict(Counter(d.type for d in decisions))
     by_priority = dict(Counter(d.priority for d in decisions))
@@ -72,7 +93,7 @@ def build_board_pack(
     external_referrals = [
         {"id": d.request_id, "title": d.title, "referral": d.external_counsel}
         for d in decisions
-        if d.external_counsel != "in-house"
+        if d.external_counsel != IN_HOUSE
     ]
     board_attention = [
         {"id": d.request_id, "title": d.title, "risk": d.risk, "type": d.type}
@@ -97,6 +118,8 @@ def build_board_pack(
     return BoardPack(
         title="Legal Function: Board Operations Pack",
         period=period,
+        policy=applied.name,
+        policy_digest=policy_digest(applied),
         totals=totals,
         by_type=by_type,
         by_priority=by_priority,
@@ -106,6 +129,9 @@ def build_board_pack(
         external_referrals=external_referrals,
         board_attention=board_attention,
         sla_breaches=sla_breaches,
+        share_approvals=(
+            None if approvals is None else build_shared_space(requests, approvals, policy=applied)["summary"]
+        ),
         decisions=decisions,
     )
 
@@ -122,6 +148,26 @@ def _plural(count: int, singular: str, plural: str | None = None) -> str:
     return singular if count == 1 else (plural or singular + "s")
 
 
+def _policy_lines(policy: str, digest: str) -> list[str]:
+    return [f"_Policy: {' '.join(policy.split())}_", "", f"_Policy digest: `{digest}`_", ""]
+
+
+def _share_approval_lines(counts: dict[str, int]) -> list[str]:
+    stale, unverifiable = counts["approval_stale"], counts["approval_unverifiable"]
+    lines = [
+        "## Share approvals",
+        "",
+        f"- **{counts['shared']}** of {counts['total']} {_plural(counts['total'], 'request')} "
+        "released to the requester",
+        f"- **{stale}** {_plural(stale, 'approval covers', 'approvals cover')} an earlier version "
+        f"· **{unverifiable}** {_plural(unverifiable, 'approval predates', 'approvals predate')} "
+        "digest binding",
+    ]
+    if stale or unverifiable:
+        lines.append("- Such a request is withheld until it is approved again against its current digest")
+    return [*lines, ""]
+
+
 def render_markdown(pack: BoardPack) -> str:
     t = pack.totals
     lines: list[str] = []
@@ -129,6 +175,7 @@ def render_markdown(pack: BoardPack) -> str:
     lines.append("")
     lines.append(f"_Period: {pack.period}_")
     lines.append("")
+    lines.extend(_policy_lines(pack.policy, pack.policy_digest))
     lines.append("## Executive summary")
     lines.append("")
     lines.append(
@@ -171,6 +218,9 @@ def render_markdown(pack: BoardPack) -> str:
             lines.append(f"| {item['id']} | {item['title']} | {item['referral']} |")
         lines.append("")
 
+    if pack.share_approvals is not None:
+        lines.extend(_share_approval_lines(pack.share_approvals))
+
     lines.extend(_kv_table("By risk", pack.by_risk))
     lines.extend(_kv_table("By priority", pack.by_priority))
     lines.extend(_kv_table("By queue", pack.by_queue))
@@ -194,13 +244,20 @@ def render_markdown(pack: BoardPack) -> str:
     return "\n".join(lines)
 
 
-def render_triage_markdown(decisions: list[Decision], policy: str | None = None) -> str:
-    """Render per-request decisions: the outcome, then the reasons behind it."""
+def render_triage_markdown(
+    decisions: list[Decision],
+    policy: Policy | None = None,
+    share_digests: dict[str, str] | None = None,
+) -> str:
+    """Render per-request decisions: the outcome, then the reasons behind it.
+
+    ``share_digests`` holds the share digest of each request by its id (shared_space.py).
+    """
 
     noun = "request" if len(decisions) == 1 else "requests"
     lines = [f"# Legal request triage: {len(decisions)} {noun}", ""]
-    if policy:
-        lines.extend([f"_Policy: {policy}_", ""])
+    if policy is not None:
+        lines.extend(_policy_lines(policy.name, policy_digest(policy)))
     for d in decisions:
         lines.append(f"## {d.request_id}: {d.title}")
         lines.append("")
@@ -219,6 +276,14 @@ def render_triage_markdown(decisions: list[Decision], policy: str | None = None)
         lines.append("Why:")
         lines.append("")
         lines.extend(f"- {reason}" for reason in d.rationale)
+        lines.append("")
+        lines.append(f"Decision digest: `{d.decision_digest}`")
+        lines.append("")
+        if share_digests:
+            lines.append(f"Share digest: `{share_digests[d.request_id]}`")
+            lines.append("")
+    if decisions and share_digests:
+        lines.append(SHARE_DIGEST_NOTE)
         lines.append("")
     lines.append("---")
     lines.append("")

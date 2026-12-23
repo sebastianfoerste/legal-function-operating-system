@@ -1,0 +1,317 @@
+{
+  "schema": "legal-function-os.decision-table.v1",
+  "policy": "Default illustrative policy",
+  "description": "The value bands, queues, service levels and thresholds the rules shipped with. Illustrative internal guardrails for synthetic requests, not a recommendation: run legal-function-os init to write your own.",
+  "policy_digest": "f4a1617d0d02c71d6a046d82af5673c1f581e7136a54cc9e11b04e8428842fc5",
+  "rules_version": 1,
+  "value_bands": [
+    "none",
+    "<50k",
+    "50k-250k",
+    "250k-1m",
+    ">1m"
+  ],
+  "approval": [
+    {
+      "approver": "Reviewer",
+      "signs_off": "Every request",
+      "next": "Legal Ops Lead"
+    },
+    {
+      "approver": "Legal Ops Lead",
+      "signs_off": "Value band \"50k-250k\" or above",
+      "next": "General Counsel"
+    },
+    {
+      "approver": "General Counsel",
+      "signs_off": "Value band \"250k-1m\" or above, or HIGH risk",
+      "next": "Board note"
+    },
+    {
+      "approver": "Board note",
+      "signs_off": "Value band \">1m\" or above",
+      "next": null
+    }
+  ],
+  "risk": [
+    {
+      "risk": "HIGH",
+      "when": "Personal data transferred outside the EEA",
+      "reason": "Personal data transferred outside the EEA."
+    },
+    {
+      "risk": "HIGH",
+      "when": "Value band \">1m\" or above",
+      "reason": "Value over EUR 1 million."
+    },
+    {
+      "risk": "HIGH",
+      "when": "Uncapped liability",
+      "reason": "Uncapped liability exposure."
+    },
+    {
+      "risk": "HIGH",
+      "when": "A dispute at value band \"250k-1m\" or above",
+      "reason": "Dispute value of EUR 250,000 or more."
+    },
+    {
+      "risk": "MEDIUM",
+      "when": "Value band \"250k-1m\" or above",
+      "reason": "Value from EUR 250,000 to EUR 1 million."
+    },
+    {
+      "risk": "MEDIUM",
+      "when": "Personal data processed",
+      "reason": "Personal data processed."
+    },
+    {
+      "risk": "MEDIUM",
+      "when": "Request type corporate",
+      "reason": "Type 'corporate' carries elevated baseline risk."
+    },
+    {
+      "risk": "MEDIUM",
+      "when": "Request type fundraising",
+      "reason": "Type 'fundraising' carries elevated baseline risk."
+    },
+    {
+      "risk": "MEDIUM",
+      "when": "Request type ai_governance",
+      "reason": "Type 'ai_governance' carries elevated baseline risk."
+    },
+    {
+      "risk": "LOW",
+      "when": "Otherwise",
+      "reason": "No elevated-risk signals detected."
+    }
+  ],
+  "priority": [
+    {
+      "urgency": "blocker",
+      "LOW": "P1_blocker",
+      "MEDIUM": "P1_blocker",
+      "HIGH": "P1_blocker"
+    },
+    {
+      "urgency": "high",
+      "LOW": "P2_high",
+      "MEDIUM": "P2_high",
+      "HIGH": "P2_high"
+    },
+    {
+      "urgency": "standard",
+      "LOW": "P3_standard",
+      "MEDIUM": "P3_standard",
+      "HIGH": "P2_high"
+    },
+    {
+      "urgency": "low",
+      "LOW": "P4_low",
+      "MEDIUM": "P3_standard",
+      "HIGH": "P2_high"
+    }
+  ],
+  "routing": [
+    {
+      "request": "commercial_contract",
+      "queue": "Commercial"
+    },
+    {
+      "request": "vendor_review",
+      "queue": "Commercial"
+    },
+    {
+      "request": "dpa",
+      "queue": "Privacy"
+    },
+    {
+      "request": "privacy_query",
+      "queue": "Privacy"
+    },
+    {
+      "request": "ai_governance",
+      "queue": "Legal Ops (AI)"
+    },
+    {
+      "request": "corporate",
+      "queue": "Corporate / GC"
+    },
+    {
+      "request": "fundraising",
+      "queue": "Corporate / GC"
+    },
+    {
+      "request": "employment",
+      "queue": "Employment"
+    },
+    {
+      "request": "dispute",
+      "queue": "Litigation"
+    },
+    {
+      "request": "ip",
+      "queue": "Commercial"
+    },
+    {
+      "request": "A type that is not listed, or none",
+      "queue": "General"
+    },
+    {
+      "request": "Any request with a non-EEA transfer",
+      "queue": "Privacy"
+    }
+  ],
+  "sla": [
+    {
+      "priority": "P1_blocker",
+      "response_hours": 4,
+      "resolution_days": 1
+    },
+    {
+      "priority": "P2_high",
+      "response_hours": 8,
+      "resolution_days": 3
+    },
+    {
+      "priority": "P3_standard",
+      "response_hours": 16,
+      "resolution_days": 5
+    },
+    {
+      "priority": "P4_low",
+      "response_hours": 40,
+      "resolution_days": 10
+    }
+  ],
+  "external_counsel": [
+    {
+      "when": "A dispute at value band \"250k-1m\" or above",
+      "referral": "External: litigation counsel"
+    },
+    {
+      "when": "Request type corporate or fundraising",
+      "referral": "External: corporate counsel"
+    },
+    {
+      "when": "Request type ai_governance with a non-EEA transfer",
+      "referral": "External: cross-border AI/privacy specialist"
+    },
+    {
+      "when": "Otherwise",
+      "referral": "in-house"
+    }
+  ],
+  "escalations": [
+    {
+      "when": "The SLA was missed",
+      "escalation": "SLA breached: escalate to Legal Ops Lead.",
+      "board_attention": "no"
+    },
+    {
+      "when": "HIGH risk with urgency blocker",
+      "escalation": "High-risk blocker: escalate to General Counsel immediately.",
+      "board_attention": "no"
+    },
+    {
+      "when": "Value band \">1m\" or above",
+      "escalation": "Value over EUR 1 million: add to board awareness list.",
+      "board_attention": "yes"
+    },
+    {
+      "when": "Every dispute",
+      "escalation": "Active dispute: notify General Counsel.",
+      "board_attention": "from value band \"250k-1m\""
+    }
+  ],
+  "rules_in_code": [
+    "Every approval chain starts with the Reviewer, and HIGH risk adds General Counsel whatever the value.",
+    "Personal data with a non-EEA transfer is HIGH risk, and so is uncapped liability. Personal data alone is at least MEDIUM risk.",
+    "The priority follows from urgency and risk, as the priority table shows.",
+    "A non-EEA transfer decides the queue whatever the request type.",
+    "The rules name four request types themselves: dispute, corporate, fundraising, ai_governance. Their referrals and the dispute escalation apply to a request that names the type, also when the routing table does not list it.",
+    "A missed SLA and a HIGH-risk blocker are escalated under every policy. The policy sets no wording for these two or for a dispute.",
+    "A request whose type is missing or not listed is flagged for manual triage.",
+    "A request without a value band counts as the lowest band, and one without an urgency as \"standard\"."
+  ],
+  "sign_off": "This table records no sign-off and approves nothing. Whoever signs it off can record that in the policy file under a key of their own, for example `\"x_approved_by\"`, together with the digest. Keys that start with `x_` or `_` are not part of the digest, so the note does not change it. A change to any value that the policy sets does.",
+  "policy_document": {
+    "schema": "legal-function-os.policy.v1",
+    "name": "Default illustrative policy",
+    "description": "The value bands, queues, service levels and thresholds the rules shipped with. Illustrative internal guardrails for synthetic requests, not a recommendation: run legal-function-os init to write your own.",
+    "value_bands": [
+      "none",
+      "<50k",
+      "50k-250k",
+      "250k-1m",
+      ">1m"
+    ],
+    "routing": {
+      "by_type": {
+        "commercial_contract": "Commercial",
+        "vendor_review": "Commercial",
+        "dpa": "Privacy",
+        "privacy_query": "Privacy",
+        "ai_governance": "Legal Ops (AI)",
+        "corporate": "Corporate / GC",
+        "fundraising": "Corporate / GC",
+        "employment": "Employment",
+        "dispute": "Litigation",
+        "ip": "Commercial"
+      },
+      "unknown_type": "General",
+      "non_eea_transfer": "Privacy"
+    },
+    "sla": {
+      "P1_blocker": {
+        "response_hours": 4,
+        "resolution_days": 1
+      },
+      "P2_high": {
+        "response_hours": 8,
+        "resolution_days": 3
+      },
+      "P3_standard": {
+        "response_hours": 16,
+        "resolution_days": 5
+      },
+      "P4_low": {
+        "response_hours": 40,
+        "resolution_days": 10
+      }
+    },
+    "approval": {
+      "legal_ops_lead_from": "50k-250k",
+      "general_counsel_from": "250k-1m",
+      "board_note_from": ">1m"
+    },
+    "risk": {
+      "high_from": {
+        "value_band": ">1m",
+        "reason": "Value over EUR 1 million."
+      },
+      "medium_from": {
+        "value_band": "250k-1m",
+        "reason": "Value from EUR 250,000 to EUR 1 million."
+      },
+      "dispute_high_from": {
+        "value_band": "250k-1m",
+        "reason": "Dispute value of EUR 250,000 or more."
+      },
+      "elevated_types": [
+        "corporate",
+        "fundraising",
+        "ai_governance"
+      ]
+    },
+    "external_counsel": {
+      "dispute_from": "250k-1m"
+    },
+    "escalation": {
+      "board_awareness_from": {
+        "value_band": ">1m",
+        "message": "Value over EUR 1 million: add to board awareness list."
+      },
+      "dispute_board_attention_from": "250k-1m"
+    }
+  }
+}

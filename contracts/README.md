@@ -41,3 +41,22 @@ the rules apply. It is generated from the policy checks in
 committed file drifts. The checks a schema cannot express, such as a threshold
 naming one of the file's own value bands, are described in
 [`docs/CUSTOMIZE.md`](../docs/CUSTOMIZE.md).
+
+## Digest test vector
+
+[`digest-test-vector.v1.json`](digest-test-vector.v1.json) holds expected values for the
+canonical JSON form and for the policy, decision and share digests that
+[ADR 0016](../docs/adr/0016-digests-and-share-approvals.md) defines: sample values with their
+canonical text and SHA-256, one synthetic policy with its digest, and two synthetic requests
+with the objects that are hashed and the decision and share digests. The second request
+leaves out every optional field or sets it to null, which shows the values that count then.
+`scripts/build_digest_test_vector.js` computes the file in JavaScript, without the Python
+package:
+
+```bash
+node scripts/build_digest_test_vector.js > contracts/digest-test-vector.v1.json
+```
+
+`tests/test_digests.py` and `tests/test_shared_space.py` compare it with the Python code. The
+decision and share digests in it belong to one version of the rules, so a new
+`RULES_VERSION` needs the file written again.

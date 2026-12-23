@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
+from legal_function_os.canonical import MAX_INTEGER, canonical_problems
 from legal_function_os.policy import PRIORITIES, Policy, SlaTarget, Threshold, default_policy
 
 Ask = Callable[[str], str]
@@ -96,6 +97,9 @@ def _routing_changes(current: dict[str, str]):
                 routing.pop(request_type, None)
         if not routing:
             raise ValueError("Keep at least one request type in the routing table.")
+        # A policy the interview writes has to pass the check that reads it.
+        for place, reason in canonical_problems(routing):
+            raise ValueError(f"{place}: {reason}.")
         return routing
 
     return parse
@@ -107,6 +111,8 @@ def _sla(answer: str) -> SlaTarget:
         raise ValueError(
             "Give two whole numbers above 0: response hours, resolution days (e.g. 8, 3)."
         )
+    if any(int(part) > MAX_INTEGER for part in parts):
+        raise ValueError(f"Give numbers up to {MAX_INTEGER}.")
     return SlaTarget(int(parts[0]), int(parts[1]))
 
 

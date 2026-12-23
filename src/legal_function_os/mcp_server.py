@@ -27,8 +27,16 @@ from typing import Any
 
 from legal_function_os.board_pack import build_board_pack
 from legal_function_os.contract_intelligence import build_dpa_review, check_dpa_documents
-from legal_function_os.policy import Policy, PolicyError, default_policy, load_policy, parse_policy
-from legal_function_os.rules import decide
+from legal_function_os.policy import (
+    Policy,
+    PolicyError,
+    default_policy,
+    load_policy,
+    parse_policy,
+    policy_digest,
+)
+from legal_function_os.rules import RULES_VERSION, decide
+from legal_function_os.shared_space import share_digest
 from legal_function_os.validation import request_schema, validate_requests
 
 
@@ -71,10 +79,18 @@ def triage_requests(
     """Validate legal requests and return risk, priority, queue, SLA, approval chain and escalations.
 
     ``policy`` is an optional policy object (the format ``legal-function-os init``
-    writes); without it the server's policy applies.
+    writes); without it the server's policy applies. The result names the policy that
+    was applied and its digest, and gives the share digest of each request by its id.
     """
     applied, warnings = _issues(requests, policy)
-    return {"decisions": [decide(r, applied).to_dict() for r in requests], "warnings": warnings}
+    return {
+        "policy": applied.name,
+        "policy_digest": policy_digest(applied),
+        "rules_version": RULES_VERSION,
+        "decisions": [decide(r, applied).to_dict() for r in requests],
+        "share_digests": {r["id"]: share_digest(r, applied) for r in requests},
+        "warnings": warnings,
+    }
 
 
 def board_pack(
@@ -84,7 +100,8 @@ def board_pack(
 ) -> dict[str, Any]:
     """Aggregate decided requests into a board-ready pack (totals, approvals, referrals, breaches).
 
-    ``policy`` is an optional policy object; without it the server's policy applies.
+    ``policy`` is an optional policy object; without it the server's policy applies. The
+    pack names the policy that was applied and its digest.
     """
     applied, warnings = _issues(requests, policy)
     pack = build_board_pack(requests, period, applied).to_dict()

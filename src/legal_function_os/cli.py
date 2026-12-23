@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -50,6 +51,7 @@ from legal_function_os.contract_intelligence import (
     check_dpa_documents,
     render_dpa_markdown,
 )
+from legal_function_os.decision_table import build_decision_table, render_decision_table_markdown
 from legal_function_os.intake import InputError, load_requests
 from legal_function_os.intake_page import (
     IntakeGuidanceError,
@@ -76,10 +78,17 @@ from legal_function_os.outcome_control_tower import (
     render_outcome_markdown,
     write_outcome_artifacts,
 )
-from legal_function_os.policy import Policy, PolicyError, load_policy, render_policy_json
+from legal_function_os.policy import (
+    Policy,
+    PolicyError,
+    load_policy,
+    policy_digest,
+    render_policy_json,
+)
+from legal_function_os.policy_coverage import build_policy_coverage, render_coverage_markdown
 from legal_function_os.policy_init import InterviewError, run_interview
-from legal_function_os.rules import decide
-from legal_function_os.shared_space import build_shared_space
+from legal_function_os.rules import RULES_VERSION, decide
+from legal_function_os.shared_space import build_shared_space, share_digest
 from legal_function_os.validation import ValidationReport, validate_requests
 from legal_function_os.workspace import build_legal_function_workspace
 
@@ -177,6 +186,38 @@ def _load_valid_requests(
     return loaded.requests, report
 
 
+APPROVALS_HELP = (
+    "JSON file mapping a request id to a documented share approval: approved_by, note and the "
+    f"share_digest that '{PROG} triage' prints (see docs/CLI.md)."
+)
+
+
+def _load_approvals(path: str) -> dict[str, dict[str, Any]]:
+    """Read a share-approvals file. An empty entry means no approval."""
+
+    approvals = _read_json(path, "approvals")
+    if not isinstance(approvals, dict) or any(v and not isinstance(v, dict) for v in approvals.values()):
+        raise _error(f"approvals {path}: expected an object that maps a request id to an approval object")
+    for request_id, approval in approvals.items():
+        recorded = approval.get("share_digest") if approval else None
+        if recorded in (None, ""):
+            continue
+        if not isinstance(recorded, str) or not re.fullmatch(r"[0-9a-f]{64}", recorded):
+            raise _error(
+                f"approvals {path}: {request_id}: share_digest: expected 64 lower-case hex digits, "
+                f"as '{PROG} triage' prints them"
+            )
+    return approvals
+
+
+def _note_withheld(space: dict[str, Any]) -> None:
+    """Name each request that is withheld although an approval for it is documented."""
+
+    for entry in space["entries"]:
+        if entry["approval_note"]:
+            print(f"note: {entry['request_id']} is withheld: {entry['approval_note']}", file=sys.stderr)
+
+
 def _emit(text: str) -> None:
     sys.stdout.write(text if text.endswith("\n") else text + "\n")
 
@@ -202,27 +243,37 @@ def _triage(args: argparse.Namespace) -> int:
         if unknown:
             raise _error(f"no request with id {', '.join(unknown)} in the input")
         decisions = [decision for decision in decisions if decision.request_id in args.id]
+    shown = {decision.request_id for decision in decisions}
+    share_digests = {
+        request["id"]: share_digest(request, policy) for request in requests if request["id"] in shown
+    }
     if args.format == "json":
         _emit(
             _json(
                 {
                     "schema": TRIAGE_SCHEMA,
                     "policy": policy.name,
+                    "policy_digest": policy_digest(policy),
+                    "rules_version": RULES_VERSION,
                     "request_count": len(decisions),
                     "decisions": [decision.to_dict() for decision in decisions],
+                    "share_digests": share_digests,
                     "warnings": [issue.to_dict() for issue in report.warnings],
                 }
             )
         )
     else:
-        _emit(render_triage_markdown(decisions, policy=policy.name))
+        _emit(render_triage_markdown(decisions, policy, share_digests))
     return 0
 
 
 def _board_pack(args: argparse.Namespace) -> int:
     policy = _load_policy(args.policy)
     requests, _ = _load_valid_requests(args.input, policy)
-    pack = build_board_pack(requests, period=args.period, policy=policy)
+    approvals = _load_approvals(args.approvals) if args.approvals is not None else None
+    if approvals is not None:
+        _note_withheld(build_shared_space(requests, approvals, policy=policy))
+    pack = build_board_pack(requests, period=args.period, policy=policy, approvals=approvals)
     markdown, payload = render_markdown(pack), _json(pack.to_dict())
     if args.out:
         _write(args.out, {"board-pack.md": markdown, "board-pack.json": payload})
@@ -296,6 +347,13 @@ def _message_drafts(args: argparse.Namespace) -> int:
 
 def _validate(args: argparse.Namespace) -> int:
     policy = _load_policy(args.policy)
+    coverage = build_policy_coverage(policy) if args.coverage else None
+    if coverage is not None and args.input is None:
+        # The coverage depends only on the policy; the bundled sample requests use the
+        # default value bands and would be reported as mistakes of another policy.
+        print("note: no --input given, so only the policy is checked", file=sys.stderr)
+        _emit(_json(coverage) if args.format == "json" else render_coverage_markdown(coverage))
+        return 0
     try:
         loaded = load_requests(args.input)
     except InputError as exc:
@@ -309,6 +367,7 @@ def _validate(args: argparse.Namespace) -> int:
                     "source": loaded.source,
                     "policy": policy.name,
                     "notes": loaded.notes,
+                    **({"coverage": coverage} if coverage is not None else {}),
                 }
             )
         )
@@ -319,6 +378,8 @@ def _validate(args: argparse.Namespace) -> int:
             _emit(line)
         verdict = "valid" if report.ok else "not valid"
         _emit(f"{loaded.source}: {verdict} ({report.summary()})")
+        if coverage is not None:
+            _emit("\n" + render_coverage_markdown(coverage))
     return 0 if report.ok else 2
 
 
@@ -462,6 +523,17 @@ def _approval_matrix(args: argparse.Namespace) -> int:
         _emit(_json(matrix) if args.format == "json" else render_approval_markdown(matrix))
     return 0
 
+
+def _policy_show(args: argparse.Namespace) -> int:
+    table = build_decision_table(_load_policy(args.policy))
+    markdown, payload = render_decision_table_markdown(table), _json(table)
+    if args.out:
+        _write(args.out, {"decision-table.md": markdown, "decision-table.json": payload})
+    else:
+        _emit(payload if args.format == "json" else markdown)
+    return 0
+
+
 # name: (one-line summary, handler). The order is the order of the help and docs.
 COMMANDS: dict[str, tuple[str, Handler]] = {
     "triage": (
@@ -499,6 +571,10 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "approval-matrix": (
         "Show who must sign off for each value band and risk level, from the rules and policy.",
         _approval_matrix,
+    ),
+    "policy": (
+        "Show the rules a policy applies as a table to sign off, with the policy's digest.",
+        _policy_show,
     ),
     "init": (
         "Write a policy file (value bands, queues, SLAs, thresholds) from a short interview.",
@@ -562,6 +638,14 @@ def command_parser() -> argparse.ArgumentParser:
     board = parsers["board-pack"]
     _add_input(board)
     board.add_argument("--period", default="current period", help="Reporting period label.")
+    board.add_argument(
+        "--approvals",
+        metavar="PATH",
+        help=(
+            "Count the share approvals in this file: released, covering an earlier version, or "
+            "without a digest. " + APPROVALS_HELP
+        ),
+    )
     _add_format(board, out="board-pack.md and board-pack.json")
     board.add_argument(
         "--fail-on-breach",
@@ -571,6 +655,14 @@ def command_parser() -> argparse.ArgumentParser:
 
     validate = parsers["validate"]
     _add_input(validate)
+    validate.add_argument(
+        "--coverage",
+        action="store_true",
+        help=(
+            "Also list each queue, approval tier, referral and escalation that no request can "
+            "reach under the policy. Without --input only the policy is checked."
+        ),
+    )
     _add_format(validate, out=None)
 
     intake = parsers["intake-page"]
@@ -635,6 +727,15 @@ def command_parser() -> argparse.ArgumentParser:
     matrix = parsers["approval-matrix"]
     _add_input(matrix, INPUT_HELP.removesuffix(".") + ", or none with --policy.")
     _add_format(matrix, out="approval-matrix.md, .json and .html")
+
+    actions = parsers["policy"].add_subparsers(dest="action", metavar="ACTION", required=True)
+    summary = (
+        "Print the approval matrix, risk, routing, SLA and escalation rules, and the rules that "
+        "stay in code, with the SHA-256 digest of the policy."
+    )
+    show = actions.add_parser("show", help=summary, description=summary)
+    show.add_argument("--policy", metavar="PATH", help=POLICY_HELP)
+    _add_format(show, out="decision-table.md and decision-table.json")
 
     init = parsers["init"]
     init.add_argument(
@@ -726,7 +827,7 @@ def legacy_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--approvals",
         default=None,
-        help="Optional JSON file mapping a request id to a documented share approval.",
+        help="Optional, read with --shared-space-output: " + APPROVALS_HELP,
     )
     parser.add_argument(
         "--dpa-input",
@@ -767,22 +868,17 @@ def _legacy_main(argv: list[str]) -> int:
         )
         return 2
     dpa_documents: list[dict[str, Any]] = []
-    approvals: Any = {}
+    approvals: dict[str, dict[str, Any]] | None = None
     # Read before anything is written, so a file that cannot be read leaves no outputs.
     try:
         if args.dpa_input:
             dpa_documents = _load_dpa_documents(args.dpa_input)
         if args.approvals and args.shared_space_output:
-            approvals = _read_json(args.approvals, "approvals")
-            # An empty entry means no approval; anything else must be an approval object.
-            if not isinstance(approvals, dict) or any(v and not isinstance(v, dict) for v in approvals.values()):
-                raise _error(
-                    f"approvals {args.approvals}: expected an object that maps a request id to an approval object"
-                )
+            approvals = _load_approvals(args.approvals)
     except _Failure as failure:
         return failure.status
 
-    pack = build_board_pack(requests, period=args.period, policy=policy)
+    pack = build_board_pack(requests, period=args.period, policy=policy, approvals=approvals)
     markdown = render_markdown(pack)
 
     if not args.quiet:
@@ -884,15 +980,9 @@ def _legacy_main(argv: list[str]) -> int:
         )
 
     if args.shared_space_output:
-        Path(args.shared_space_output).write_text(
-            json.dumps(
-                build_shared_space(requests, approvals, period=args.period, policy=policy),
-                indent=2,
-                ensure_ascii=False,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        space = build_shared_space(requests, approvals or {}, period=args.period, policy=policy)
+        _note_withheld(space)
+        Path(args.shared_space_output).write_text(_json(space), encoding="utf-8")
 
     if args.dpa_input and args.dpa_output:
         Path(args.dpa_output).write_text(_json(build_dpa_review(dpa_documents)), encoding="utf-8")
