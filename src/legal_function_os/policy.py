@@ -23,6 +23,7 @@ from functools import lru_cache
 from typing import Any
 
 from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
+from legal_function_os.canonical import canonical_digest, canonical_problems
 
 SCHEMA_ID = "legal-function-os.policy.v1"
 SCHEMA_URL = (
@@ -142,6 +143,16 @@ class Policy:
 
         names = [*self.routing.values(), self.non_eea_transfer_queue, self.unknown_type_queue]
         return list(dict.fromkeys(names))
+
+
+def policy_digest(policy: Policy) -> str:
+    """SHA-256 of the policy's canonical JSON: the values it applies, whatever file they came from.
+
+    Your own ``x_`` and ``_`` keys, ``$schema``, the order of the keys and the layout of the
+    file are not part of it, so a sign-off noted in the file does not change it.
+    """
+
+    return canonical_digest(policy.to_dict())
 
 
 # --- Checking ----------------------------------------------------------------
@@ -367,9 +378,7 @@ def parse_policy(data: Any, source: str = "policy") -> Policy:
     awareness = check.threshold(escalation, "board_awareness_from", "escalation", bands, "message")
     dispute_board = check.band(escalation, "dispute_board_attention_from", "escalation", bands)
 
-    if check.problems:
-        raise PolicyError(source, check.problems)
-    return Policy(
+    policy = Policy(
         name=name,
         description=description,
         value_bands=bands,
@@ -389,6 +398,12 @@ def parse_policy(data: Any, source: str = "policy") -> Policy:
         dispute_board_attention_from=dispute_board,
         source=source,
     )
+    # A policy whose digest another program could compute differently is not applied.
+    for where, reason in canonical_problems(policy.to_dict()):
+        check.problem(where, reason)
+    if check.problems:
+        raise PolicyError(source, check.problems)
+    return policy
 
 
 def load_policy(path: str | None = None) -> Policy:

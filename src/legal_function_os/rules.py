@@ -16,9 +16,29 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from legal_function_os.policy import Policy, default_policy
+from legal_function_os.canonical import canonical_digest
+from legal_function_os.policy import Policy, default_policy, policy_digest
+
+# The version of the rules in this file, one number up for every change of what decide()
+# returns for some request and policy, a wording included. It is part of every decision
+# digest (docs/adr/0016-digests-and-share-approvals.md). tests/test_digests.py holds the
+# decisions of each version and fails when they change under the same number.
+RULES_VERSION = 1
 
 # --- Reference data ----------------------------------------------------------
+
+# The request fields decide() reads. Everything else in a request leaves the decision alone.
+DECISION_FIELDS = (
+    "id",
+    "title",
+    "type",
+    "value_band",
+    "personal_data",
+    "non_eea_transfer",
+    "uncapped_liability",
+    "urgency",
+    "sla_breached",
+)
 
 # Requester urgency, most urgent first. A request without one is "standard".
 URGENCIES = ("blocker", "high", "standard", "low")
@@ -32,6 +52,33 @@ SLA = {
     priority: {"response_hours": target.response_hours, "resolution_days": target.resolution_days}
     for priority, target in default_policy().sla.items()
 }
+
+# The request types the rules name themselves, whatever the routing table of the policy.
+DISPUTE = "dispute"
+CORPORATE_TYPES = ("corporate", "fundraising")
+AI_GOVERNANCE = "ai_governance"
+NAMED_TYPES = (DISPUTE, *CORPORATE_TYPES, AI_GOVERNANCE)
+
+# What the rules say under every policy: approval tiers, referrals, escalations and the
+# reasons that no policy sets. The functions below return these texts, decision_table.py
+# prints them and policy_coverage.py asks for each outcome whether a request reaches it.
+REVIEWER = "Reviewer"
+LEGAL_OPS_LEAD = "Legal Ops Lead"
+GENERAL_COUNSEL = "General Counsel"
+BOARD_NOTE = "Board note"
+APPROVAL_TIERS = (REVIEWER, LEGAL_OPS_LEAD, GENERAL_COUNSEL, BOARD_NOTE)
+IN_HOUSE = "in-house"
+LITIGATION_COUNSEL = "External: litigation counsel"
+CORPORATE_COUNSEL = "External: corporate counsel"
+AI_PRIVACY_SPECIALIST = "External: cross-border AI/privacy specialist"
+REFERRALS = (LITIGATION_COUNSEL, CORPORATE_COUNSEL, AI_PRIVACY_SPECIALIST)
+SLA_BREACH_ESCALATION = "SLA breached: escalate to Legal Ops Lead."
+BLOCKER_ESCALATION = "High-risk blocker: escalate to General Counsel immediately."
+DISPUTE_ESCALATION = "Active dispute: notify General Counsel."
+TRANSFER_REASON = "Personal data transferred outside the EEA."
+UNCAPPED_REASON = "Uncapped liability exposure."
+PERSONAL_DATA_REASON = "Personal data processed."
+LOW_RISK_REASON = "No elevated-risk signals detected."
 
 
 def _policy(policy: Policy | None) -> Policy:
@@ -53,6 +100,7 @@ class Decision:
     escalations: list[str]
     board_attention: bool
     rationale: list[str]
+    decision_digest: str       # what the decision rests on; see decision_digest()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -69,6 +117,10 @@ def _value_index(band: str | None, policy: Policy | None = None) -> int:
 
 # --- Risk -------------------------------------------------------------------
 
+def elevated_reason(request_type: str) -> str:
+    return f"Type '{request_type}' carries elevated baseline risk."
+
+
 def assess_risk(req: dict, policy: Policy | None = None) -> tuple[str, list[str]]:
     rules = _policy(policy)
     reasons: list[str] = []
@@ -81,14 +133,14 @@ def assess_risk(req: dict, policy: Policy | None = None) -> tuple[str, list[str]
     high = False
     if non_eea and personal_data:
         high = True
-        reasons.append("Personal data transferred outside the EEA.")
+        reasons.append(TRANSFER_REASON)
     if rules.reaches(band, rules.high_risk_from.value_band):
         high = True
         reasons.append(rules.high_risk_from.text)
     if uncapped:
         high = True
-        reasons.append("Uncapped liability exposure.")
-    if rtype == "dispute" and rules.reaches(band, rules.dispute_high_risk_from.value_band):
+        reasons.append(UNCAPPED_REASON)
+    if rtype == DISPUTE and rules.reaches(band, rules.dispute_high_risk_from.value_band):
         high = True
         reasons.append(rules.dispute_high_risk_from.text)
     if high:
@@ -100,14 +152,14 @@ def assess_risk(req: dict, policy: Policy | None = None) -> tuple[str, list[str]
         reasons.append(rules.medium_risk_from.text)
     if personal_data:
         medium = True
-        reasons.append("Personal data processed.")
+        reasons.append(PERSONAL_DATA_REASON)
     if rtype in rules.elevated_types:
         medium = True
-        reasons.append(f"Type '{rtype}' carries elevated baseline risk.")
+        reasons.append(elevated_reason(rtype))
     if medium:
         return "MEDIUM", reasons
 
-    reasons.append("No elevated-risk signals detected.")
+    reasons.append(LOW_RISK_REASON)
     return "LOW", reasons
 
 
@@ -146,14 +198,14 @@ def approval_chain(req: dict, risk: str, policy: Policy | None = None) -> list[s
     rules = _policy(policy)
     band = req.get("value_band")
     rules.band_index(band)  # an unknown band is an error, even below every threshold
-    chain: list[str] = ["Reviewer"]
+    chain: list[str] = [REVIEWER]
 
     if rules.reaches(band, rules.legal_ops_lead_from):
-        chain.append("Legal Ops Lead")
+        chain.append(LEGAL_OPS_LEAD)
     if rules.reaches(band, rules.general_counsel_from) or risk == "HIGH":
-        chain.append("General Counsel")
+        chain.append(GENERAL_COUNSEL)
     if rules.reaches(band, rules.board_note_from):
-        chain.append("Board note")
+        chain.append(BOARD_NOTE)
     # De-duplicate while preserving order.
     return list(dict.fromkeys(chain))
 
@@ -163,16 +215,16 @@ def approval_chain(req: dict, risk: str, policy: Policy | None = None) -> list[s
 def external_counsel(req: dict, risk: str, policy: Policy | None = None) -> str:
     rules = _policy(policy)
     rtype = req.get("type", "")
-    if rtype == "dispute" and rules.reaches(req.get("value_band"), rules.dispute_counsel_from):
+    if rtype == DISPUTE and rules.reaches(req.get("value_band"), rules.dispute_counsel_from):
         # Material disputes need litigation capacity and procedural expertise.
-        return "External: litigation counsel"
-    if rtype in {"corporate", "fundraising"}:
+        return LITIGATION_COUNSEL
+    if rtype in CORPORATE_TYPES:
         # Corporate events are episodic and specialist-heavy for a lean legal function.
-        return "External: corporate counsel"
-    if rtype == "ai_governance" and req.get("non_eea_transfer"):
+        return CORPORATE_COUNSEL
+    if rtype == AI_GOVERNANCE and req.get("non_eea_transfer"):
         # Cross-border AI governance needs combined AI, privacy and transfer analysis.
-        return "External: cross-border AI/privacy specialist"
-    return "in-house"
+        return AI_PRIVACY_SPECIALIST
+    return IN_HOUSE
 
 
 # --- Escalation rules -------------------------------------------------------
@@ -186,24 +238,57 @@ def escalations(
     board_attention = False
 
     if req.get("sla_breached"):
-        items.append("SLA breached: escalate to Legal Ops Lead.")
+        items.append(SLA_BREACH_ESCALATION)
     if risk == "HIGH" and priority == "P1_blocker":
-        items.append("High-risk blocker: escalate to General Counsel immediately.")
+        items.append(BLOCKER_ESCALATION)
     if rules.reaches(band, rules.board_awareness_from.value_band):
         items.append(rules.board_awareness_from.text)
         board_attention = True
-    if req.get("type") == "dispute":
-        items.append("Active dispute: notify General Counsel.")
+    if req.get("type") == DISPUTE:
+        items.append(DISPUTE_ESCALATION)
         if rules.reaches(band, rules.dispute_board_attention_from):
             board_attention = True
     return items, board_attention
+
+
+# --- Decision digest ---------------------------------------------------------
+
+def decision_digest(req: dict, policy: Policy | None = None) -> str:
+    """SHA-256 over what the decision rests on: the request fields the rules read, the
+    policy and the version of these rules (docs/adr/0016-digests-and-share-approvals.md).
+
+    Each field is taken as the rules read it, so a flag that is left out, null or false
+    gives the same digest, as does a type that is left out, null or empty, and a
+    spreadsheet gives the one of the same log in JSON.
+    """
+    rules = _policy(policy)
+    return canonical_digest(
+        {
+            "policy_digest": policy_digest(rules),
+            "request": {
+                "id": req.get("id", "REQ-?"),
+                "title": req.get("title", "Untitled request"),
+                "type": req.get("type") or "",
+                "value_band": rules.value_bands[rules.band_index(req.get("value_band"))],
+                "personal_data": bool(req.get("personal_data")),
+                "non_eea_transfer": bool(req.get("non_eea_transfer")),
+                "uncapped_liability": bool(req.get("uncapped_liability")),
+                "urgency": (req.get("urgency") or "standard").lower(),
+                "sla_breached": bool(req.get("sla_breached")),
+            },
+            "rules_version": RULES_VERSION,
+        }
+    )
 
 
 # --- Top-level decision ------------------------------------------------------
 
 def decide(req: dict, policy: Policy | None = None) -> Decision:
     rules = _policy(policy)
-    risk, risk_reasons = assess_risk(req, rules)
+    # A null type is no type, as in the digest. assess_risk reads only a missing one as "",
+    # which a policy can list among its elevated types.
+    typed = {**req, "type": ""} if req.get("type") is None else req
+    risk, risk_reasons = assess_risk(typed, rules)
     priority = assess_priority(req, risk)
     queue = route(req, rules)
     sla = rules.sla[priority]
@@ -219,7 +304,7 @@ def decide(req: dict, policy: Policy | None = None) -> Decision:
         rationale.append("No request type given: needs manual triage.")
     elif rtype not in rules.routing:
         rationale.append(f"Request type '{rtype}' is not in the routing table: needs manual triage.")
-    if counsel != "in-house":
+    if counsel != IN_HOUSE:
         rationale.append(counsel + " indicated.")
 
     return Decision(
@@ -236,4 +321,5 @@ def decide(req: dict, policy: Policy | None = None) -> Decision:
         escalations=esc,
         board_attention=board,
         rationale=rationale,
+        decision_digest=decision_digest(req, rules),
     )

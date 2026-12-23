@@ -17,6 +17,7 @@ from legal_function_os.board_pack import build_board_pack
 from legal_function_os.cli import COMMANDS
 from legal_function_os.cli import main as cli_main
 from legal_function_os.rules import decide
+from legal_function_os.shared_space import share_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "src" / "legal_function_os" / "data"
@@ -371,8 +372,14 @@ class LegacyFlags(unittest.TestCase):
                 self.assertFalse(out_dir.exists() or space.exists())
             # An empty entry still means no approval.
             approvals = Path(tmp) / "approvals-ok.json"
+            [approved] = [r for r in json.loads(SAMPLE.read_text(encoding="utf-8")) if r["id"] == "REQ-1001"]
+            approval = {
+                "approved_by": "Legal Ops",
+                "note": "Checked against the policy today.",
+                "share_digest": share_digest(approved),
+            }
             approvals.write_text(
-                json.dumps({"REQ-1001": {"approved_by": "Legal Ops", "note": "Checked against the policy today."}, "REQ-1002": None, "REQ-1003": ""}),
+                json.dumps({"REQ-1001": approval, "REQ-1002": None, "REQ-1003": ""}),
                 encoding="utf-8",
             )
             code, _, stderr = run_cli(["--quiet", "--shared-space-output", str(space), "--approvals", str(approvals)])

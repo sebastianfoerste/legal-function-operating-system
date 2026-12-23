@@ -33,7 +33,7 @@ From the output of the command above:
 - **3** external-counsel referrals · **1** SLA breach
 ```
 
-Full pack: [`examples/board-pack.md`](examples/board-pack.md).
+Full pack: [`examples/board-pack.md`](examples/board-pack.md). `legal-function-os policy show` prints the thresholds and rules behind it as [one table](examples/decision-table.md), and both carry the same policy digest.
 
 ## MCP server and Claude Code plugin
 

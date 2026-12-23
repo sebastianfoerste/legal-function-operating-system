@@ -18,11 +18,12 @@ from legal_function_os.policy import (
     default_policy,
     load_policy,
     parse_policy,
+    policy_digest,
     policy_schema,
     render_policy_json,
 )
 from legal_function_os.policy_init import InterviewError, run_interview
-from legal_function_os.rules import ROUTING, SLA, VALUE_BANDS, decide
+from legal_function_os.rules import ROUTING, SLA, VALUE_BANDS, decide, decision_digest
 from legal_function_os.validation import validate_requests
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -374,6 +375,19 @@ class InitInterview(unittest.TestCase):
         self.assertEqual(parse_policy(policy.to_dict()), policy)
         self.assertEqual(next(answers, "done"), "done")
 
+    def test_the_interview_takes_no_answer_the_policy_check_refuses(self):
+        # A request type or a number without a portable digest (ADR 0016) is asked again.
+        for question, refused, words in (
+            (7, "\U0001f600=Commercial", "contains a character above U+FFFF"),
+            (10, f"{2**53}, 1", "Give numbers up to 9007199254740991."),
+        ):
+            answers = iter([refused if number == question else "" for number in range(1, question + 1)])
+            said: list[str] = []
+            policy = run_interview(lambda _prompt, answers=answers: next(answers, ""), said.append)
+            with self.subTest(question):
+                self.assertTrue(any(words in line for line in said), said)
+                self.assertEqual(parse_policy(policy.to_dict()), policy)
+
     def test_repeated_bad_answers_end_the_interview(self):
         answers = iter(["Team", "one-band", "still-one", "one-more"])
         with self.assertRaisesRegex(InterviewError, "Value bands"):
@@ -394,8 +408,17 @@ class InitInterview(unittest.TestCase):
             self.assertEqual(code, 0)
             code, stdout, _ = run_cli(["board-pack", "--policy", str(target), "--format", "json", "--period", PERIOD])
             self.assertEqual(code, 0)
+            applied = json.loads(stdout)
             committed = json.loads((EXAMPLES / "board-pack.json").read_text(encoding="utf-8"))
-            self.assertEqual(json.loads(stdout), committed)
+            # The team's name is part of the policy, so each digest differs. Nothing else does.
+            requests = {request["id"]: request for request in REQUESTS}
+            for pack, policy in ((applied, load_policy(str(target))), (committed, default_policy())):
+                self.assertEqual(pack.pop("policy"), policy.name)
+                self.assertEqual(pack.pop("policy_digest"), policy_digest(policy))
+                for decision in pack["decisions"]:
+                    request = requests[decision["request_id"]]
+                    self.assertEqual(decision.pop("decision_digest"), decision_digest(request, policy))
+            self.assertEqual(applied, committed)
 
     def test_answers_that_are_not_utf8_stop_before_anything_is_written(self):
         answers = "Richtlinie f\u00fcr Vertr\u00e4ge\n".encode("latin-1") + b"\n" * 12

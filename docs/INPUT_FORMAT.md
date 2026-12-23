@@ -126,6 +126,9 @@ They are checked like the request fields, because a wrong type would be misread
 there: the string `"no"` would count as true, and a single string of facts would be
 split into characters.
 
+The shared space releases `deadline` and `awaiting_business_input` to the requester, so a
+[share approval](CLI.md#share-approvals) covers both: changing one ends the approval.
+
 A field whose name is close to a request field, such as `valueBand` or
 `uncapped_liabilty`, is rejected, because its value would otherwise be ignored
 without a word. Prefix your own fields with `x_` (for example `x_matter_number`) to
@@ -267,5 +270,6 @@ warning: request 2 (REQ-2): type: 'regulatory' is not a request type in the rout
 | Valid input | Normal output |
 
 Errors are: a missing `id` or `title`, a duplicate `id`, an unknown `value_band` or
-`urgency`, a value of the wrong type, and a misspelled field name. Warnings are a
+`urgency`, a value of the wrong type, a misspelled field name, and text with an unpaired
+surrogate (half of a character, which cannot be written to a file). Warnings are a
 missing or unknown `type` and an empty input.

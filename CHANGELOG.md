@@ -6,6 +6,25 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Decision table with a policy digest ([ADR 0016](docs/adr/0016-digests-and-share-approvals.md)). `legal-function-os policy show --policy policy.json` prints everything a policy decides as one table to sign off: the approval matrix, what sets risk and priority, the service levels, the routing table, the referrals and escalations, and the rules that stay in code with their version. It carries the SHA-256 digest of the policy. `triage`, `board-pack`, and the MCP tools `triage_requests` and `board_pack` give the same digest, and the board pack and both tools now name the policy they applied. The digest covers every value of the policy and leaves out `$schema` and your own `x_` and `_` keys, so a sign-off noted in the file does not change it. `make demo` writes the table of the default policy to `examples/decision-table.md` and `.json`. `contracts/digest-test-vector.v1.json` holds expected values for another implementation; `scripts/build_digest_test_vector.js` computes them without the Python package, and a test compares the two.
+- `legal-function-os validate --policy policy.json --coverage` lists each queue, approval tier, external-counsel referral and escalation that no request can reach under the policy, with the reason. It decides every combination of request type, value band, urgency and the four yes/no fields. An outcome that needs a request type the routing table lacks is listed as not reached, and the report says that the rules still give it to a request that names the type. Outcomes that are not reached do not fail the run. Without `--input` only the policy is checked.
+- Every decision carries a `decision_digest`: the SHA-256 of the nine request fields the rules read, the policy digest and the version of the rules (`RULES_VERSION`, now 1). A test holds the decisions of each version for more than 5,000 requests, so a change of the rules fails until the version is raised. `triage` and `triage_requests` also give the share digest of each request.
+- `legal-function-os board-pack --approvals PATH` counts the share approvals of the log: released, covering an earlier version, and without a digest.
+
+### Changed
+
+- Requester shared space: an approval releases an entry only for the request it was given for ([ADR 0016](docs/adr/0016-digests-and-share-approvals.md), which amends [ADR 0011](docs/adr/0011-requester-vocabulary.md)). An approval in the `--approvals` file now records the `share_digest` that `triage` prints. It covers the decision, the deadline and the open question to the business. Before, an approval given for a request below EUR 50,000 still released its entry after the request had moved above EUR 1 million with uncapped liability. **Approvals written before this change release nothing until they are given again**: an entry whose approval has no digest is withheld with "approval predates digest binding; approve again against the current digest", and one whose request, policy or rules changed with "approval covers an earlier version". Entries gain `approval_binding` and `approval_note`, the summary gains `approval_stale` and `approval_unverifiable`, and the output gains `approval_binding_rule`; every older field and value of `legal-function-os.shared-space.v1` stays.
+- The JSON of `triage` and `board-pack` gains `policy_digest` and `rules_version`, `triage` also `share_digests`, and `board-pack` also `policy` and `share_approvals`. The Markdown of both prints the policy and its digest.
+- A policy is refused where another program could compute another digest for it: a text with an unpaired surrogate, a request type with a character above U+FFFF, or a service level above 9007199254740991.
+
+### Fixed
+
+- A request whose title or type held an unpaired surrogate (half of a character) passed `validate`, and `triage` then stopped with a traceback. Such text is now an error that names the request and the field, in every text field.
+- Requester shared space: an approval whose `approved_by` was `null` or `false` counted as documented, because the value was read as the text "None" or "False", and it released the entry with nobody named. A name and a note that are not text no longer count.
+- A request with `"type": null` is decided like one without a type, also under a policy that lists a missing type (`""`) in `risk.elevated_types`. It was LOW risk there and the other one MEDIUM.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added

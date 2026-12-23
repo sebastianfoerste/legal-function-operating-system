@@ -2,6 +2,10 @@
 
 _Period: Q2 2026 (synthetic)_
 
+_Policy: Default illustrative policy_
+
+_Policy digest: `f4a1617d0d02c71d6a046d82af5673c1f581e7136a54cc9e11b04e8428842fc5`_
+
 ## Executive summary
 
 - **8** legal requests handled · **5** high-risk

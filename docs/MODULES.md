@@ -39,10 +39,12 @@ three external-counsel referrals across eight synthetic requests.
 | Capacity simulation | Queue demand, binding constraints, minimum uplift, approval overflow, and scenario delta | `capacity_simulator.py` |
 | Outcome control tower | Business-time SLAs, wait-state reconciliation, effort calibration, stalled-work queue, and value proxies | `outcome_control_tower.py` |
 | Approval matrix view | The approval chain for every value band and risk level, unreachable combinations marked, each request in its cell | `approval_matrix.py` |
+| Decision table | The rules a policy applies as one table to sign off, with the policy digest and the rules that stay in code (ADR 0016) | `decision_table.py`, `canonical.py` |
+| Policy coverage | Queues, approval tiers, referrals and escalations that no request can reach under a policy | `policy_coverage.py` |
 | Request intake page | A static page that asks the request fields and per-type questions, checks the answers and saves a `legal-request.v1` file on the requester's device; it sends and decides nothing. With `--guidance`, it shows a team's own guidance for the chosen type, each text with a review record (ADR 0012) | `intake_page.py`, `data/intake_questions.json` |
 | Message drafts | Request drafts from a synthetic message export, values copied only from labelled lines, every unstated decision field left blank for legal; it reads a file, sends nothing and decides nothing (ADR 0009) | `message_drafts.py`, `data/sample_messages.jsonl` |
 | Supervised agent runs | Step-by-step matter runs with evidence and a binding approval step | `agent_run.py` |
-| Requester shared space | Status sharing behind a documented approval gate | `shared_space.py` |
+| Requester shared space | Status sharing behind a documented approval gate; an approval releases a request only as it was when the approval was given (ADR 0016) | `shared_space.py` |
 | DPA clause review | Art. 28 Abs. 3 lit. a–h DSGVO (and UAbs. 2) coverage per document, element by element | `contract_intelligence.py` |
 
 The workspace outputs add a deterministic request vault, guided workflows, a GC
@@ -214,6 +216,7 @@ Python 3.10 or later, standard library only. Execution is offline and determinis
 - [`examples/legal-outcome-control-tower.md`](../examples/legal-outcome-control-tower.md) / [`.json`](../examples/legal-outcome-control-tower.json) / [`.html`](../examples/legal-outcome-control-tower.html)
 - [`examples/service-event-ledger-v2/legal-outcome-control-tower.md`](../examples/service-event-ledger-v2/legal-outcome-control-tower.md) / [`.json`](../examples/service-event-ledger-v2/legal-outcome-control-tower.json) / [`.html`](../examples/service-event-ledger-v2/legal-outcome-control-tower.html)
 - [`examples/approval-matrix.md`](../examples/approval-matrix.md) / [`.json`](../examples/approval-matrix.json) / [`.html`](../examples/approval-matrix.html)
+- [`examples/decision-table.md`](../examples/decision-table.md) / [`.json`](../examples/decision-table.json)
 - [`examples/intake-page.html`](../examples/intake-page.html)
 - [`examples/message-drafts.md`](../examples/message-drafts.md) / [`.json`](../examples/message-drafts.json)
 - [`examples/raas-deal-pack.md`](../examples/raas-deal-pack.md) / [`.json`](../examples/raas-deal-pack.json)
@@ -241,6 +244,9 @@ src/legal_function_os/
   board_pack.py            board operations pack
   outcome_control_tower.py observed service outcomes and value proxies
   approval_matrix.py       approval chain by value band and risk, from the rules
+  decision_table.py        everything a policy decides, as a table to sign off
+  policy_coverage.py       outcomes of the rules a policy cannot reach
+  canonical.py             canonical JSON and its SHA-256, for every new digest
   intake_page.py           intake page: question files, the saved request, the page
   message_drafts.py        request drafts from a synthetic message export (JSON lines)
   workspace.py             request vault and GC command center

@@ -50,7 +50,14 @@ user-facing changes under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
 
 1. Edit the relevant function in `src/legal_function_os/rules.py` (or aggregation in `board_pack.py`).
 2. Add a test in `tests/test_rules.py` covering the new behaviour.
-3. Run `make test` and `make demo`; commit the regenerated `examples/`.
+3. If the change alters what `decide()` returns, raise `RULES_VERSION` in the same file and in
+   `scripts/build_digest_test_vector.js`, write the test vector again
+   ([contracts/README.md](contracts/README.md#digest-test-vector)), record the value the
+   failing test in `tests/test_digests.py` names, and put the new share digest of `REQ-1001`
+   into the example in [docs/CLI.md](docs/CLI.md#share-approvals). Share approvals given
+   under the earlier version stop counting
+   ([ADR 0016](docs/adr/0016-digests-and-share-approvals.md)).
+4. Run `make test` and `make demo`; commit the regenerated `examples/`.
 
 For the industrial robotics deal desk, keep the public facade stable in
 `src/legal_function_os/raas_deal_desk.py`. Add domain logic to the relevant RaaS

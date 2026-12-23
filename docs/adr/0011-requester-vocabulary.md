@@ -2,6 +2,9 @@
 
 - Status: Accepted
 - Date: 2026-11-19
+- Amended: 2026-12-23: fields are added to `legal-function-os.shared-space.v1`, and an approval
+  releases an entry only for the request it was given for; see Decision 2 and
+  [ADR 0016](0016-digests-and-share-approvals.md).
 - Answers the ADR-needed item in `docs/research/adaptation-plan.md` on a requester-stage
   vocabulary shared between the pilot and the core `shared_space.py`, including German
   labels (F3, from H2). It settles what
@@ -73,7 +76,12 @@ aligning the two, German labels included. Read side by side, they do not line up
 2. **The core keeps its v1 words.** `legal-function-os.shared-space.v1` is unchanged: no
    field is added, renamed or removed, and no value changes. Its `in_review` is the same
    stage as the pilot's `in_review`. Its `blocked` stays a core flag; it is not a
-   requester stage and is not added to the vocabulary.
+   requester stage and is not added to the vocabulary. Amended on 2026-12-23 by
+   ADR 0016: five fields are added, `approval_binding` and `approval_note` on an entry,
+   `approval_stale` and `approval_unverifiable` in the summary, and
+   `approval_binding_rule`. An entry whose approval does not record the current share
+   digest of the request is withheld, as one without an approval is. No field is renamed
+   or removed, and no value of the older fields is reworded.
 3. **The two German sentences are v1 values.** "Bitte offene Informationen nachreichen."
    and "Keine Aktion erforderlich." stay exactly as they are, because a v1 consumer may
    match them. No German stage label is added, in the pilot or in the core.

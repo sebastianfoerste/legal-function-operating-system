@@ -1,7 +1,21 @@
+import copy
 import json
+import re
+import tempfile
 import unittest
+from pathlib import Path
 
-from legal_function_os.shared_space import build_shared_space
+from legal_function_os.board_pack import build_board_pack, render_markdown
+from legal_function_os.canonical import canonical_digest
+from legal_function_os.mcp_server import triage_requests
+from legal_function_os.policy import default_policy, parse_policy
+from legal_function_os.shared_space import SHARE_FIELDS, build_shared_space, share_digest
+from tests.test_policy import run_cli
+
+ROOT = Path(__file__).resolve().parents[1]
+VECTOR = json.loads(
+    (ROOT / "contracts" / "digest-test-vector.v1.json").read_text(encoding="utf-8")
+)
 
 
 def request(request_id="REQ-1", **overrides):
@@ -10,7 +24,8 @@ def request(request_id="REQ-1", **overrides):
     return base
 
 
-APPROVAL = {"approved_by": "GC", "note": "Statusfreigabe geprüft, keine vertraulichen Details enthalten."}
+UNBOUND = {"approved_by": "GC", "note": "Statusfreigabe geprüft, keine vertraulichen Details enthalten."}
+APPROVAL = {**UNBOUND, "share_digest": share_digest(request())}
 
 
 class SharedSpaceTests(unittest.TestCase):
@@ -39,6 +54,272 @@ class SharedSpaceTests(unittest.TestCase):
         space = build_shared_space([request()], approvals={"REQ-1": APPROVAL})
         self.assertFalse(space["external_action_allowed"])
         self.assertEqual(space["schema"], "legal-function-os.shared-space.v1")
+
+
+def entry_for(approval, item=None, policy=None):
+    item = request() if item is None else item
+    return build_shared_space([item], {"REQ-1": approval}, policy=policy)["entries"][0]
+
+
+class ApprovalBindingTests(unittest.TestCase):
+    """An approval releases the request as it was when the approval was given (ADR 0016)."""
+
+    STALE = "approval covers an earlier version"
+    UNVERIFIABLE = "approval predates digest binding; approve again against the current digest"
+    RELEASED = ("status", "owner_queue", "sla_response_hours", "next_update_due", "requester_action")
+
+    def assert_withheld(self, entry, binding, note):
+        self.assertFalse(entry["shared"])
+        self.assertEqual([entry[field] for field in self.RELEASED], [None] * 5)
+        self.assertEqual((entry["approval_binding"], entry["approval_note"]), (binding, note))
+
+    def test_the_vector_is_met(self):
+        policy = parse_policy(VECTOR["policy"])
+        for sample in VECTOR["requests"]:
+            with self.subTest(sample["request"]["id"]):
+                self.assertEqual(
+                    canonical_digest(sample["share_digest_input"]), sample["share_digest"]
+                )
+                self.assertEqual(share_digest(sample["request"], policy), sample["share_digest"])
+
+    def test_a_matching_digest_releases_the_entry(self):
+        entry = entry_for(APPROVAL)
+        self.assertTrue(entry["shared"])
+        self.assertEqual((entry["approval_binding"], entry["approval_note"]), ("matches", None))
+
+    def test_an_approval_does_not_cover_a_request_that_grew(self):
+        # An approval of a request below EUR 50,000 used to release it above EUR 1 million.
+        small = request(value_band="<50k")
+        approval = {**UNBOUND, "share_digest": share_digest(small)}
+        self.assertTrue(entry_for(approval, small)["shared"])
+        grown = request(value_band=">1m", uncapped_liability=True)
+        self.assert_withheld(entry_for(approval, grown), "stale", self.STALE)
+
+    def test_everything_an_entry_releases_is_covered(self):
+        for change in (
+            {"title": "Another title"},
+            {"type": "dispute"},
+            {"urgency": "blocker"},
+            {"sla_breached": True},
+            {"deadline": "2026-08-02"},
+            {"deadline": None},
+            {"awaiting_business_input": True},
+        ):
+            with self.subTest(change):
+                self.assert_withheld(entry_for(APPROVAL, request(**change)), "stale", self.STALE)
+        moved = copy.deepcopy(default_policy().to_dict())
+        moved["routing"]["by_type"]["dpa"] = "Another queue"
+        self.assert_withheld(entry_for(APPROVAL, policy=parse_policy(moved)), "stale", self.STALE)
+
+    def test_the_request_fields_an_entry_reads_are_the_ones_the_digest_covers(self):
+        # Beside the fields decide() reads. A field released later has to join SHARE_FIELDS.
+        self.assertEqual(SHARE_FIELDS, ("awaiting_business_input", "deadline"))
+        sample = VECTOR["requests"][0]
+        self.assertEqual(set(sample["share_digest_input"]["released"]), set(SHARE_FIELDS))
+
+        class Recorder(dict):
+            read = set()
+
+            def get(self, key, default=None):
+                self.read.add(key)
+                return super().get(key, default)
+
+            def __getitem__(self, key):
+                self.read.add(key)
+                return super().__getitem__(key)
+
+        item = Recorder(request())
+        self.assertTrue(entry_for(APPROVAL, item)["shared"])
+        covered = {*SHARE_FIELDS, *sample["decision_digest_input"]["request"]}
+        self.assertEqual(Recorder.read - covered, set())
+
+    def test_what_an_entry_does_not_release_leaves_the_approval_alone(self):
+        for change in ({"description": "Reworded."}, {"facts": []}, {"x_note": "internal"}):
+            self.assertTrue(entry_for(APPROVAL, request(**change))["shared"], change)
+        # Left out and false are the same fact.
+        self.assertTrue(entry_for(APPROVAL, request(awaiting_business_input=False))["shared"])
+
+    def test_an_approval_without_a_digest_is_withheld(self):
+        for approval in (UNBOUND, {**UNBOUND, "share_digest": None}, {**UNBOUND, "share_digest": ""}):
+            self.assert_withheld(entry_for(approval), "unverifiable", self.UNVERIFIABLE)
+
+    def test_an_approval_that_is_not_documented_is_no_approval(self):
+        for approval in (None, {}, {**APPROVAL, "note": "ok"}, {**APPROVAL, "approved_by": " "}):
+            self.assert_withheld(entry_for(approval), None, None)
+        # A null name used to count as the text "None" and released the entry.
+        for approved_by in (None, False, [], 7):
+            self.assert_withheld(entry_for({**APPROVAL, "approved_by": approved_by}), None, None)
+        for note in (None, [APPROVAL["note"]], {"text": APPROVAL["note"]}):
+            self.assert_withheld(entry_for({**APPROVAL, "note": note}), None, None)
+
+    def test_the_summary_counts_what_is_withheld_and_why(self):
+        requests = [request(f"REQ-{n}") for n in range(1, 6)]
+        approvals = {
+            "REQ-1": {**UNBOUND, "share_digest": share_digest(requests[0])},
+            "REQ-2": {**UNBOUND, "share_digest": share_digest(requests[0])},
+            "REQ-3": UNBOUND,
+            "REQ-4": {"approved_by": "GC", "note": "ok"},
+        }
+        space = build_shared_space(requests, approvals)
+        summary = {
+            "total": 5,
+            "shared": 1,
+            "withheld": 4,
+            "approval_stale": 1,
+            "approval_unverifiable": 1,
+        }
+        self.assertEqual(space["summary"], summary)
+        pack = build_board_pack(requests, approvals=approvals)
+        self.assertEqual(pack.to_dict()["share_approvals"], summary)
+        markdown = render_markdown(pack)
+        self.assertIn("## Share approvals\n", markdown)
+        self.assertIn("**1** of 5 requests released", markdown)
+        self.assertIn("**1** approval covers an earlier version", markdown)
+        self.assertIn("**1** approval predates digest binding", markdown)
+        withheld = "- Such a request is withheld until it is approved again against its current digest\n"
+        self.assertIn(withheld, markdown)
+        released = build_board_pack(requests[:1], approvals={"REQ-1": approvals["REQ-1"]})
+        self.assertNotIn(withheld, render_markdown(released))
+
+    def test_the_board_pack_counts_share_approvals_only_when_it_is_given_some(self):
+        pack = build_board_pack([request()])
+        self.assertIsNone(pack.to_dict()["share_approvals"])
+        self.assertNotIn("Share approvals", render_markdown(pack))
+
+    def test_the_output_shows_neither_a_digest_nor_who_approved(self):
+        # A requester could guess internal values and compare digests.
+        old = {**UNBOUND, "share_digest": "0" * 64}
+        for approval in (APPROVAL, UNBOUND, old):
+            text = json.dumps(build_shared_space([request()], {"REQ-1": approval}), ensure_ascii=False)
+            self.assertIsNone(re.search(r"[0-9a-f]{64}", text))
+            self.assertNotIn("GC", text)
+            self.assertNotIn("Statusfreigabe", text)
+
+    def test_the_values_of_v1_are_unchanged(self):
+        # ADR 0011, amended by ADR 0016: fields are added, and none is renamed or removed.
+        space = build_shared_space([request()], {"REQ-1": APPROVAL})
+        self.assertEqual(
+            {key: space["entries"][0][key] for key in list(space["entries"][0])[:8]},
+            {
+                "request_id": "REQ-1",
+                "title": "DPA für neuen Subprozessor",
+                "shared": True,
+                "status": "in_review",
+                "owner_queue": "Privacy",
+                "sla_response_hours": 16,
+                "next_update_due": "2026-08-01",
+                "requester_action": "Keine Aktion erforderlich.",
+            },
+        )
+        self.assertEqual(
+            space["share_gate"], "Documented approval (name + note >= 20 chars) required per request."
+        )
+        self.assertEqual(
+            set(space),
+            {"schema", "period", "entries", "summary", "share_gate", "external_action_allowed"}
+            | {"approval_binding_rule"},
+        )
+        self.assertIn("share digest", space["approval_binding_rule"])
+
+
+class ShareApprovalCommands(unittest.TestCase):
+    def write(self, folder, name, value):
+        path = Path(folder) / name
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return str(path)
+
+    def test_the_digest_triage_prints_is_the_one_an_approval_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.write(tmp, "requests.json", [request()])
+            code, stdout, _ = run_cli(["triage", "--input", log, "--format", "json"])
+            self.assertEqual(code, 0)
+            printed = json.loads(stdout)["share_digests"]
+            self.assertEqual(printed, {"REQ-1": APPROVAL["share_digest"]})
+            code, stdout, _ = run_cli(["triage", "--input", log])
+            self.assertEqual(stdout.count(printed["REQ-1"]), 1)
+            self.assertIn("records the share digest as `share_digest`", stdout)
+            both = self.write(tmp, "both.json", [request(), request("REQ-2")])
+            code, stdout, _ = run_cli(["triage", "--input", both, "--id", "REQ-1", "--format", "json"])
+            self.assertEqual((code, json.loads(stdout)["share_digests"]), (0, printed))
+            self.assertEqual(triage_requests([request()])["share_digests"], printed)
+
+            approvals = self.write(tmp, "approvals.json", {"REQ-1": {**UNBOUND, "share_digest": printed["REQ-1"]}})
+            space = Path(tmp) / "space.json"
+            flags = ["--quiet", "--shared-space-output", str(space), "--approvals", approvals]
+            code, _, stderr = run_cli(["--input", log, *flags, "--out", tmp])
+            self.assertEqual((code, stderr), (0, ""))
+            self.assertTrue(json.loads(space.read_text(encoding="utf-8"))["entries"][0]["shared"])
+            pack = json.loads((Path(tmp) / "board-pack.json").read_text(encoding="utf-8"))
+            self.assertEqual(pack["share_approvals"]["shared"], 1)
+
+            # The request changes, the approval file does not.
+            changed = self.write(tmp, "requests.json", [request(value_band=">1m")])
+            code, _, stderr = run_cli(["--input", changed, *flags])
+            self.assertEqual(code, 0)
+            self.assertIn("note: REQ-1 is withheld: approval covers an earlier version", stderr)
+            entry = json.loads(space.read_text(encoding="utf-8"))["entries"][0]
+            self.assertEqual((entry["shared"], entry["approval_binding"]), (False, "stale"))
+
+    def test_under_a_policy_of_its_own_an_approval_records_the_digest_of_that_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            [sample] = [s for s in VECTOR["requests"] if s["request"]["id"] == "REQ-2001"]
+            log = self.write(tmp, "requests.json", [sample["request"]])
+            applied = ["--input", log, "--policy", self.write(tmp, "policy.json", VECTOR["policy"])]
+            expected = {"REQ-2001": sample["share_digest"]}
+            code, stdout, _ = run_cli(["triage", *applied, "--format", "json"])
+            self.assertEqual((code, json.loads(stdout)["share_digests"]), (0, expected))
+            result = triage_requests([sample["request"]], policy=VECTOR["policy"])
+            self.assertEqual(result["share_digests"], expected)
+
+            approval = {**UNBOUND, "share_digest": sample["share_digest"]}
+            approvals = ["--approvals", self.write(tmp, "approvals.json", {"REQ-2001": approval})]
+            code, stdout, _ = run_cli(["board-pack", *applied, *approvals, "--format", "json"])
+            self.assertEqual((code, json.loads(stdout)["share_approvals"]["shared"]), (0, 1))
+            space = Path(tmp) / "space.json"
+            code, _, _ = run_cli(["--quiet", *applied, *approvals, "--shared-space-output", str(space)])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(space.read_text(encoding="utf-8"))["entries"][0]["shared"])
+
+    def test_the_approvals_file_in_the_docs_releases_the_bundled_request(self):
+        docs = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        [example] = re.findall(r"```json\n(.*?)```", docs.split("### Share approvals", 1)[1], re.S)
+        with tempfile.TemporaryDirectory() as tmp:
+            approvals = self.write(tmp, "approvals.json", json.loads(example))
+            code, stdout, stderr = run_cli(["board-pack", "--approvals", approvals, "--format", "json"])
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(json.loads(stdout)["share_approvals"]["shared"], 1)
+
+    def test_the_board_pack_command_counts_the_approvals_it_is_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.write(tmp, "requests.json", [request(), request("REQ-2")])
+            approvals = self.write(tmp, "approvals.json", {"REQ-1": APPROVAL, "REQ-2": UNBOUND})
+            code, stdout, stderr = run_cli(
+                ["board-pack", "--input", log, "--approvals", approvals, "--format", "json"]
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("note: REQ-2 is withheld: approval predates digest binding", stderr)
+            counts = json.loads(stdout)["share_approvals"]
+            self.assertEqual((counts["shared"], counts["approval_unverifiable"]), (1, 1))
+
+    def test_an_empty_path_is_not_taken_for_no_approvals(self):
+        # As from a shell variable that is not set. The pack used to leave the section out.
+        code, stdout, stderr = run_cli(["board-pack", "--approvals", ""])
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn("cannot read approvals", stderr)
+
+    def test_a_digest_that_cannot_be_one_is_refused_before_anything_is_written(self):
+        # A shortened digest, for example, would read as an approval of an earlier version.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            for value in ("abc", 5, APPROVAL["share_digest"].upper(), APPROVAL["share_digest"][:12], []):
+                approvals = self.write(tmp, "approvals.json", {"REQ-1": {**UNBOUND, "share_digest": value}})
+                with self.subTest(value):
+                    code, _, stderr = run_cli(
+                        ["board-pack", "--approvals", approvals, "--out", str(out)]
+                    )
+                    self.assertEqual(code, 2)
+                    self.assertIn("REQ-1: share_digest: expected 64 lower-case hex digits", stderr)
+                    self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":

@@ -1,21 +1,69 @@
-"""Requester-safe status sharing behind a documented approval gate."""
+"""Requester-safe status sharing behind a documented approval gate.
+
+An approval covers the request as it was when the approval was given. It records the share
+digest of the request, which ``legal-function-os triage`` prints. The digest covers every
+request field the entry releases or that a decision reads, the policy and the version of
+the rules, so an approval of an earlier version releases nothing
+(docs/adr/0016-digests-and-share-approvals.md).
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
+from legal_function_os.canonical import canonical_digest
 from legal_function_os.policy import Policy
-from legal_function_os.rules import decide
+from legal_function_os.rules import decide, decision_digest
 
 _MIN_NOTE_LENGTH = 20
+
+# The request fields an entry releases, or words its action by, that no decision reads. A
+# field released later has to join them, or an approval would not cover it.
+SHARE_FIELDS = ("awaiting_business_input", "deadline")
+
+# What stands between a documented approval and its release, with the note the entry shows.
+BINDING_NOTES = {
+    "matches": None,
+    "stale": "approval covers an earlier version",
+    "unverifiable": (
+        "approval predates digest binding; approve again against the current digest"
+    ),
+}
 
 
 def _documented(approval: dict[str, Any] | None) -> bool:
     if not approval:
         return False
-    approved_by = str(approval.get("approved_by", "")).strip()
-    note = " ".join(str(approval.get("note", "")).split())
-    return bool(approved_by) and len(note) >= _MIN_NOTE_LENGTH
+    approved_by, note = approval.get("approved_by"), approval.get("note")
+    # A null or false names nobody. It must not count as the text "None" or "False".
+    if not isinstance(approved_by, str) or not isinstance(note, str):
+        return False
+    return bool(approved_by.strip()) and len(" ".join(note.split())) >= _MIN_NOTE_LENGTH
+
+
+def share_digest(request: dict[str, Any], policy: Policy | None = None) -> str:
+    """SHA-256 over what an approval to share this request covers."""
+
+    return canonical_digest(
+        {
+            "decision_digest": decision_digest(request, policy),
+            "released": {
+                "awaiting_business_input": bool(request.get("awaiting_business_input")),
+                "deadline": request.get("deadline"),
+            },
+        }
+    )
+
+
+def _binding(approval: dict[str, Any] | None, current: str) -> str | None:
+    """How an approval relates to the current share digest; None without a documented one."""
+
+    if approval is None or not _documented(approval):
+        return None
+    recorded = approval.get("share_digest")
+    if not recorded:
+        return "unverifiable"
+    return "matches" if recorded == current else "stale"
 
 
 def build_shared_space(
@@ -29,7 +77,8 @@ def build_shared_space(
     for request in requests:
         request_id = str(request.get("id", "REQ-?"))
         decision = decide(request, policy)
-        shared = _documented(approvals.get(request_id))
+        binding = _binding(approvals.get(request_id), share_digest(request, policy))
+        shared = binding == "matches"
         blocked = decision.priority == "P1_blocker" or bool(request.get("sla_breached"))
         entries.append({
             "request_id": request_id,
@@ -44,6 +93,8 @@ def build_shared_space(
                 if shared and request.get("awaiting_business_input")
                 else ("Keine Aktion erforderlich." if shared else None)
             ),
+            "approval_binding": binding,
+            "approval_note": BINDING_NOTES[binding] if binding else None,
         })
     return {
         "schema": "legal-function-os.shared-space.v1",
@@ -53,7 +104,15 @@ def build_shared_space(
             "total": len(entries),
             "shared": sum(entry["shared"] for entry in entries),
             "withheld": sum(not entry["shared"] for entry in entries),
+            "approval_stale": sum(entry["approval_binding"] == "stale" for entry in entries),
+            "approval_unverifiable": sum(
+                entry["approval_binding"] == "unverifiable" for entry in entries
+            ),
         },
         "share_gate": "Documented approval (name + note >= 20 chars) required per request.",
+        "approval_binding_rule": (
+            "An approval releases an entry only while the share digest it records is the "
+            "current one of the request."
+        ),
         "external_action_allowed": False,
     }

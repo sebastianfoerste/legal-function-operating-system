@@ -2899,7 +2899,7 @@ class ApprovalRecordTest(unittest.TestCase):
                 title = (adr / name).read_text(encoding="utf-8").splitlines()[0]
                 self.assertTrue(title.startswith(f"# {number}. "), title)
         self.assertEqual(
-            rows[-3:],
+            rows[-4:],
             [
                 (
                     "0013",
@@ -2918,6 +2918,13 @@ class ApprovalRecordTest(unittest.TestCase):
                     "0015",
                     LEDGER_RECORD,
                     "A second ledger format closes a request without completion",
+                    "Accepted",
+                ),
+                (
+                    "0016",
+                    DIGEST_RECORD,
+                    "One canonical form for digests, and a share approval counts only for the "
+                    "request it was given for",
                     "Accepted",
                 ),
             ],
@@ -3975,6 +3982,7 @@ class ReopenReviewRecordTest(unittest.TestCase):
 
 
 LEDGER_RECORD = "0015-ledger-closed-without-completion.md"
+DIGEST_RECORD = "0016-digests-and-share-approvals.md"
 LEDGER_HEADER = (
     "Status: Accepted Date: 2026-12-10 Records the owner's decision of 2026-12-01: parent "
     "tower rows for matters closed without delivery close.",
@@ -5206,6 +5214,7 @@ class LedgerRecordTest(unittest.TestCase):
             sorted(path.name for path in (ROOT / "contracts").iterdir()),
             [
                 "README.md",
+                "digest-test-vector.v1.json",
                 "legal-function-policy.v1.schema.json",
                 "legal-request.v1.schema.json",
                 "legal-workflow-controls.v1.schema.json",

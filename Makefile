@@ -38,6 +38,7 @@ board-demo:
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli dpa-review --out examples
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli intake-page --out examples
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli message-drafts --out examples
+	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli policy show --out examples
 
 raas-demo:
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.raas_cli --input src/legal_function_os/data/raas_deal.json --out examples --quiet

@@ -20,6 +20,8 @@ EXPECTED = (
     "approval-matrix.md",
     "approval-matrix.json",
     "approval-matrix.html",
+    "decision-table.md",
+    "decision-table.json",
     "dpa-review.md",
     "dpa-review.json",
     "intake-page.html",
@@ -85,6 +87,7 @@ def main() -> int:
         )
         intake_status = board_cli(["intake-page", "--out", str(output)])
         drafts_status = board_cli(["message-drafts", "--out", str(output)])
+        table_status = board_cli(["policy", "show", "--out", str(output)])
         statuses = (
             board_status,
             tower_v2_status,
@@ -92,6 +95,7 @@ def main() -> int:
             raas_status,
             intake_status,
             drafts_status,
+            table_status,
         )
         if any(status != 0 for status in statuses):
             print("generated-artifact check could not regenerate the demo")

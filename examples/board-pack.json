@@ -1,6 +1,9 @@
 {
   "title": "Legal Function: Board Operations Pack",
   "period": "Q2 2026 (synthetic)",
+  "policy": "Default illustrative policy",
+  "policy_digest": "f4a1617d0d02c71d6a046d82af5673c1f581e7136a54cc9e11b04e8428842fc5",
+  "rules_version": 1,
   "disclaimer": "Board pack generated from deterministic legal-operations rules over synthetic requests. It is a management and triage artifact, not legal advice, and does not establish a lawyer-client relationship.",
   "totals": {
     "requests": 8,
@@ -86,6 +89,7 @@
       "title": "Vendor security questionnaire: analytics tool (synthetic)"
     }
   ],
+  "share_approvals": null,
   "decisions": [
     {
       "request_id": "REQ-1001",
@@ -112,7 +116,8 @@
         "Uncapped liability exposure.",
         "Priority P2_high from urgency 'high' and risk HIGH.",
         "Routed to Commercial; approval chain: Reviewer -> Legal Ops Lead -> General Counsel -> Board note."
-      ]
+      ],
+      "decision_digest": "708d7f4536df2a3f0130c14d699823b27020b6009b1fd389d69c10abce549406"
     },
     {
       "request_id": "REQ-1002",
@@ -135,7 +140,8 @@
         "Personal data transferred outside the EEA.",
         "Priority P2_high from urgency 'standard' and risk HIGH.",
         "Routed to Privacy; approval chain: Reviewer -> Legal Ops Lead -> General Counsel."
-      ]
+      ],
+      "decision_digest": "7891cccbe3a8fe8da2aaf8efb529917e1a41d539cd04b6f45e86022cdcb0bea2"
     },
     {
       "request_id": "REQ-1003",
@@ -156,7 +162,8 @@
         "No elevated-risk signals detected.",
         "Priority P4_low from urgency 'low' and risk LOW.",
         "Routed to Commercial; approval chain: Reviewer."
-      ]
+      ],
+      "decision_digest": "6f9d37fe0478f4a4519e4a6b50998b499007b7a07452724e375ab7f0e0158c6f"
     },
     {
       "request_id": "REQ-1004",
@@ -179,7 +186,8 @@
         "Priority P2_high from urgency 'high' and risk HIGH.",
         "Routed to Privacy; approval chain: Reviewer -> General Counsel.",
         "External: cross-border AI/privacy specialist indicated."
-      ]
+      ],
+      "decision_digest": "3b8050372d4e8e9b7754c4c2838399ded1c140f84ad30c0f986a1d081beaeff7"
     },
     {
       "request_id": "REQ-1005",
@@ -206,7 +214,8 @@
         "Priority P2_high from urgency 'standard' and risk HIGH.",
         "Routed to Corporate / GC; approval chain: Reviewer -> Legal Ops Lead -> General Counsel -> Board note.",
         "External: corporate counsel indicated."
-      ]
+      ],
+      "decision_digest": "4c69517167c5b50f3ee7ffbcaf5107233825299fe08168a89829bfda7472a523"
     },
     {
       "request_id": "REQ-1006",
@@ -230,7 +239,8 @@
         "Personal data processed.",
         "Priority P3_standard from urgency 'standard' and risk MEDIUM.",
         "Routed to Commercial; approval chain: Reviewer -> Legal Ops Lead."
-      ]
+      ],
+      "decision_digest": "6c5d26bc3fb9fc88328fb2c5717e55a816b58fc887b53f8189ec15c2f1b8bc94"
     },
     {
       "request_id": "REQ-1007",
@@ -257,7 +267,8 @@
         "Priority P1_blocker from urgency 'blocker' and risk HIGH.",
         "Routed to Litigation; approval chain: Reviewer -> Legal Ops Lead -> General Counsel.",
         "External: litigation counsel indicated."
-      ]
+      ],
+      "decision_digest": "7f769ad8378d9bb61d3bcf9240ed0663cf6b872f2d2c80d1f7dff63ade0b3e32"
     },
     {
       "request_id": "REQ-1008",
@@ -278,7 +289,8 @@
         "Personal data processed.",
         "Priority P3_standard from urgency 'standard' and risk MEDIUM.",
         "Routed to Employment; approval chain: Reviewer."
-      ]
+      ],
+      "decision_digest": "000f9220e8355111f4eae0ac291cd289da76e1393750be929ec46e889e715348"
     }
   ]
 }
