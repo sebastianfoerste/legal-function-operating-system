@@ -5369,6 +5369,20 @@ SHARE_APPROVALS_IN_THE_CLI = (
     'one line each: "no such request in the log" for an id that is not in the log, and "it '
     'needs a name and a note of at least 20 visible characters" for one that is not documented.',
 )
+DIGEST_SURROGATES = (
+    "A request with an unpaired surrogate in a text of a field the format names is now an error "
+    "in `validate`, in `dependencies` at any depth, with the place.",
+)
+# The entries of the same day on files a command cannot read and outputs it cannot write.
+FILE_ENTRIES = (
+    "Each of them is now refused with exit status 2 and a message that names the file, before "
+    "anything is written, for example `error: requests.json: nested too deeply to read` or "
+    "`error: policy.json: has a whole number with too many digits to read`.",
+    "How deep Python can read depends on its version, so the limit is fixed at 500 levels; a "
+    "file nested deeper was read under some versions.",
+    "The all-in-one command also creates the folder of `--agent-runs-output`, "
+    "`--shared-space-output` and `--dpa-output`, as it did for `--workspace-output`.",
+)
 DIGEST_NOTE_OPENING = (
     "Note (2026-12-24): what the review of pull request #77 corrected.",
     "An independent review of that day led to these corrections, and the owner's delegate "
@@ -5396,6 +5410,7 @@ class DigestRecordTest(unittest.TestCase):
             ("4", DIGEST_DECISION_4),
             ("6", DIGEST_DECISION_6),
             ("consequences", DIGEST_BINDING_SHOWS),
+            ("consequences", DIGEST_SURROGATES),
         ):
             for sentence in sentences:
                 with self.subTest(sentence):
@@ -5434,6 +5449,21 @@ class DigestRecordTest(unittest.TestCase):
         for sentence in SHARE_APPROVALS_IN_THE_CLI:
             with self.subTest(sentence):
                 self.assertEqual(said.count(sentence), 1)
+
+    def test_the_records_name_the_limits_the_readers_have(self) -> None:
+        # tests/test_files.py pins the messages and the exit status.
+        changelog = _flat((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        for sentence in FILE_ENTRIES:
+            with self.subTest(sentence):
+                self.assertEqual(changelog.count(sentence), 1)
+        source = (ROOT / "src" / "legal_function_os" / "bundled.py").read_text(encoding="utf-8")
+        self.assertIn("\nMAX_DIGITS = 4300\nMAX_NESTING = 500\n", source)
+        input_format = _flat((ROOT / "docs" / "INPUT_FORMAT.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "A JSON file nested more than 500 levels deep, or with a whole number of more than "
+            "4,300 digits, is not read at all",
+            input_format,
+        )
 
     def test_the_one_note_ends_the_record(self) -> None:
         self.assertEqual(re.findall(r"^Note \((.+?)\):", self.text, re.M), ["2026-12-24"])

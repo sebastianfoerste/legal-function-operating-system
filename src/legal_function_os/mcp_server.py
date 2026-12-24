@@ -26,6 +26,7 @@ import sys
 from typing import Any
 
 from legal_function_os.board_pack import build_board_pack
+from legal_function_os.bundled import JsonLimitError, check_limits
 from legal_function_os.contract_intelligence import build_dpa_review, check_dpa_documents
 from legal_function_os.policy import (
     Policy,
@@ -67,6 +68,12 @@ def _resolve_policy(policy: dict[str, Any] | None) -> Policy:
 
 
 def _issues(requests: Any, policy: dict[str, Any] | None) -> Any:
+    # What the readers of the commands refuse in a file is refused here too.
+    for name, value in (("policy", policy), ("requests", requests)):
+        try:
+            check_limits(value)
+        except JsonLimitError as exc:
+            raise InputRejected(f"{name}: {exc}") from None
     applied = _resolve_policy(policy)
     report = validate_requests(requests, applied)
     if not report.ok:

@@ -274,5 +274,7 @@ warning: request 2 (REQ-2): type: 'regulatory' is not a request type in the rout
 
 Errors are: a missing `id` or `title`, a duplicate `id`, an unknown `value_band` or
 `urgency`, a value of the wrong type, a misspelled field name, and text with an unpaired
-surrogate (half of a character, which cannot be written to a file). Warnings are a
-missing or unknown `type` and an empty input.
+surrogate (half of a character, which cannot be written to a file), in `dependencies` at any
+depth. Warnings are a missing or unknown `type` and an empty input. A JSON file nested more
+than 500 levels deep, or with a whole number of more than 4,300 digits, is not read at all:
+the message names the file, with exit status 2.

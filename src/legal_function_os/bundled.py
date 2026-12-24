@@ -1,5 +1,5 @@
-"""Locate the synthetic data shipped inside the package, and read the text files a
-command is given.
+"""Locate the synthetic data shipped inside the package, read the text files a command is
+given, and say beforehand which of its outputs cannot be written.
 
 The demo data lives under the package rather than at the repository root so an
 installed wheel carries it. That lets a reviewer run the demo without cloning:
@@ -11,10 +11,26 @@ installed wheel carries it. That lets a reviewer run the demo without cloning:
 from __future__ import annotations
 
 import codecs
+import json
+import os
+from collections.abc import Iterable
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 DATA_PACKAGE = "legal_function_os.data"
+# Python's JSON reader gives up on a text that breaks no rule of the syntax when a whole
+# number has more than 4,300 digits or the values are nested too deeply. How deep is too deep
+# depends on the version and the machine, so a fixed limit that each of them can read is used.
+MAX_DIGITS = 4300
+MAX_NESTING = 500
+_FIRST_TOO_LONG = 10**MAX_DIGITS
+_TOO_LONG = "has a whole number with too many digits to read"
+_TOO_DEEP = "nested too deeply to read"
+
+
+class JsonLimitError(ValueError):
+    """JSON that is not read although its syntax is right. The message says why."""
 
 
 def decode_utf8(data: bytes) -> str:
@@ -39,6 +55,63 @@ def not_utf8(exc: UnicodeDecodeError) -> str:
     """Why a file could not be read as text, said the same way by every command."""
 
     return f"it is not UTF-8 text (byte {exc.object[exc.start]:#04x} at position {exc.start}); save it as UTF-8"
+
+
+def check_limits(value: Any) -> None:
+    """Raise JsonLimitError for a decoded value beyond MAX_DIGITS or MAX_NESTING."""
+
+    level = [value]
+    for _ in range(MAX_NESTING + 1):
+        if any(isinstance(item, int) and abs(item) >= _FIRST_TOO_LONG for item in level):
+            raise JsonLimitError(_TOO_LONG)
+        inside = [item for item in level if isinstance(item, (dict, list))]
+        if not inside:
+            return
+        level = [
+            inner for item in inside for inner in (item.values() if isinstance(item, dict) else item)
+        ]
+    raise JsonLimitError(_TOO_DEEP)
+
+
+def parse_json(text: str) -> Any:
+    """The value of a JSON text. Raises json.JSONDecodeError when the syntax is wrong and
+    JsonLimitError when it is right and the text is not read all the same."""
+
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        raise
+    except RecursionError:
+        raise JsonLimitError(_TOO_DEEP) from None
+    except ValueError:
+        raise JsonLimitError(_TOO_LONG) from None
+    check_limits(value)
+    return value
+
+
+def unwritable(folders: Iterable[str | None], files: Iterable[str | None] = ()) -> str | None:
+    """Why one of these outputs cannot be written, as far as that shows before writing.
+
+    A folder that does not exist yet is created later, and so is the folder of a file.
+    """
+
+    new_folders = [(path, Path(path)) for path in folders if path]
+    for path in filter(None, files):
+        if os.path.isdir(path):
+            return f"cannot write {path}: it is a folder"
+        if not os.path.exists(path):
+            new_folders.append((path, Path(path).parent))
+        elif not os.access(path, os.W_OK):
+            return f"cannot write {path}: no permission"
+    for path, folder in new_folders:
+        nearest = folder
+        while not os.path.lexists(nearest):
+            nearest = nearest.parent
+        if not os.path.isdir(nearest):
+            return f"cannot write to {path}: {nearest} is not a folder"
+        if nearest != Path(path) and not os.access(nearest, os.W_OK | os.X_OK):
+            return f"cannot write to {path}: no permission to write in {nearest}"
+    return None
 
 
 def bundled_path(name: str) -> Path:

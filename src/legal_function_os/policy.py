@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
-from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
+from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
 from legal_function_os.canonical import canonical_digest, canonical_problems
 from legal_function_os.visible_text import quoted, reads_as_itself
 
@@ -438,9 +438,11 @@ def load_policy(path: str | None = None) -> Policy:
     except UnicodeDecodeError as exc:
         raise PolicyError(path, [f"cannot read the file: {not_utf8(exc)}"]) from None
     try:
-        data = json.loads(text)
+        data = parse_json(text)
     except json.JSONDecodeError as exc:
         raise PolicyError(path, [f"not valid JSON: {exc}"]) from None
+    except JsonLimitError as exc:
+        raise PolicyError(path, [str(exc)]) from None
     return parse_policy(data, path)
 
 

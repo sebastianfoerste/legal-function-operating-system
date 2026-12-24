@@ -247,7 +247,8 @@ src/legal_function_os/
   decision_table.py        everything a policy decides, as a table to sign off
   policy_coverage.py       outcomes of the rules a policy cannot reach
   canonical.py             canonical JSON and its SHA-256, for every new digest
-  visible_text.py          white space and invisible characters of a policy text spelled out
+  visible_text.py          white space and invisible characters of a policy text spelled out,
+                           its Markdown escapes, and the characters a reader sees counted
   intake_page.py           intake page: question files, the saved request, the page
   message_drafts.py        request drafts from a synthetic message export (JSON lines)
   workspace.py             request vault and GC command center
@@ -259,8 +260,8 @@ src/legal_function_os/
   raas_sources.py          dated primary-source registry
   raas_renderers.py        Markdown, HTML, SVG, and JSON outputs
   raas_cli.py              artifact generation and blocker gate
-  bundled.py               locates the synthetic data shipped in the wheel; words a
-                           file that is not UTF-8
+  bundled.py               locates the synthetic data shipped in the wheel; reads the JSON a
+                           command is given and words a file it cannot read or write
   data/                    synthetic data, packaged so the demo runs uninstalled
     sample_requests.json   synthetic general legal requests
     sample_messages.jsonl  synthetic message export for message-drafts

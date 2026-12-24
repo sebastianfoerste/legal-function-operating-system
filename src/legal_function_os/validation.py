@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from legal_function_os.canonical import UNPAIRED_SURROGATE, has_unpaired_surrogate, printable
+from legal_function_os.canonical import UNPAIRED_SURROGATE, canonical_problems, printable
 from legal_function_os.policy import Policy, default_policy
 from legal_function_os.rules import ROUTING, URGENCIES, VALUE_BANDS
 
@@ -221,12 +221,12 @@ def validate_request(
         if value is not None and not isinstance(value, str):
             add("error", field, f"expected a string, got {_kind(value)}")
 
-    # Such text cannot be written to a file or hashed, so it stops here with its place.
+    # Such text cannot be written to a file or hashed, so it stops here with its place. The
+    # format says nothing about the items of dependencies, so they are read at any depth.
     for field in (*TEXT_FIELDS, *AUXILIARY_TEXT_FIELDS, "facts", "dependencies"):
-        value = request.get(field)
-        texts = value if isinstance(value, list) else [value]
-        if any(isinstance(text, str) and has_unpaired_surrogate(text) for text in texts):
-            add("error", field, UNPAIRED_SURROGATE)
+        for place, reason in canonical_problems(request.get(field), field):
+            if reason == UNPAIRED_SURROGATE:
+                add("error", field, reason if place == field else f"{place} {reason}")
 
     request_type = request.get("type")
     if request_type is None or (isinstance(request_type, str) and not request_type.strip()):

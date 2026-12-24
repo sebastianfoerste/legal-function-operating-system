@@ -39,7 +39,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
+from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
 from legal_function_os.design_tokens import TOKENS_CSS
 from legal_function_os.policy import Policy, PolicyError, default_policy
 from legal_function_os.rules import URGENCIES
@@ -153,9 +153,11 @@ def load_intake_questions(path: str | None = None) -> tuple[Any, str]:
     except UnicodeDecodeError as exc:
         raise IntakeQuestionsError(source, [f"cannot read the file: {not_utf8(exc)}"]) from None
     try:
-        return json.loads(text), source
+        return parse_json(text), source
     except json.JSONDecodeError as exc:
         raise IntakeQuestionsError(source, [f"not valid JSON: {exc}"]) from None
+    except JsonLimitError as exc:
+        raise IntakeQuestionsError(source, [str(exc)]) from None
 
 
 def _join(where: str, key: str) -> str:
@@ -718,9 +720,11 @@ def load_intake_guidance(path: str) -> tuple[Any, str]:
     except UnicodeDecodeError as exc:
         raise IntakeGuidanceError(path, [f"cannot read the file: {not_utf8(exc)}"]) from None
     try:
-        return json.loads(text), path
+        return parse_json(text), path
     except json.JSONDecodeError as exc:
         raise IntakeGuidanceError(path, [f"not valid JSON: {exc}"]) from None
+    except JsonLimitError as exc:
+        raise IntakeGuidanceError(path, [str(exc)]) from None
 
 
 def guidance_digest(resource: dict[str, Any]) -> str:

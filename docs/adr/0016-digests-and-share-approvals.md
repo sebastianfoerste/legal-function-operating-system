@@ -142,8 +142,9 @@ needs one form.
   changed or who recorded the approval.
 - The digests are not a fingerprint that hides the request: someone who has a digest and most
   of the fields can find the rest by trying values.
-- A request with an unpaired surrogate in one of its texts is now an error in `validate`. It
-  passed the check before, and `triage` then stopped with a traceback.
+- A request with an unpaired surrogate in a text of a field the format names is now an error in
+  `validate`, in `dependencies` at any depth, with the place. It passed the check before, and
+  `triage`, or the command that writes the field to a file, then stopped with a traceback.
 - Besides the tests, only the command line and the board pack read the shared space. The
   command line names on standard error each request that is withheld although an approval for it
   is documented, and the board pack counts the approvals when it is given them (Decision 7).
@@ -223,6 +224,9 @@ this record's change yet, so the sentences above are corrected in place.
   nowhere.
 - **Decision 6, no digest.** The sentence on the refused digest did not say that `null` and
   `""` count as no digest recorded.
+- **Consequences, unpaired surrogates.** The sentence said "in one of its texts". The check read
+  the items of `dependencies` but nothing inside them, and it reads no field of your own,
+  which no output repeats.
 - **Consequences, what the binding shows.** The sentence said that the binding shows that a
   request changed after its approval was recorded. It shows a difference, and not that
   something changed or when.
