@@ -12,7 +12,7 @@ still give it to a request that names the type (``validate`` warns about such a 
 and triage flags it). Deterministic; it reads no requests and decides nothing.
 
 As in the decision table, the JSON holds each text of the policy exactly, and the Markdown
-spells out what a reader cannot see in one (``visible_text.py``).
+spells out what a reader cannot see in one and escapes markup (``visible_text.py``).
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from legal_function_os.rules import (
     URGENCIES,
     decide,
 )
-from legal_function_os.visible_text import escaped, quoted
+from legal_function_os.visible_text import escaped, in_markdown, quoted
 
 SCHEMA = "legal-function-os.policy-coverage.v1"
 FLAGS = ("personal_data", "non_eea_transfer", "uncapped_liability", "sla_breached")
@@ -130,7 +130,8 @@ def _shown_reason(reason: str) -> str:
     start, before, rest = reason.partition(_BEFORE_THE_QUEUE)
     if not before:
         return reason
-    return start + before + escaped(rest.removesuffix(_AFTER_THE_QUEUE)) + _AFTER_THE_QUEUE
+    queue = rest.removesuffix(_AFTER_THE_QUEUE)
+    return start + before + in_markdown(escaped(queue)) + _AFTER_THE_QUEUE
 
 
 def build_policy_coverage(policy: Policy) -> dict[str, Any]:
@@ -164,7 +165,7 @@ def render_coverage_markdown(coverage: dict[str, Any]) -> str:
     lines = [
         "# Policy coverage",
         "",
-        f"_Policy: {_md_line(quoted(coverage['policy']))}_",
+        f"_Policy: {_md_line(in_markdown(quoted(coverage['policy'])))}_",
         "",
         f"_Policy digest: `{coverage['policy_digest']}`_",
         "",
@@ -178,7 +179,7 @@ def render_coverage_markdown(coverage: dict[str, Any]) -> str:
     ]
     if missing:
         lines += [
-            f"- {GROUPS[item['group']]} \"{_md_line(escaped(item['outcome']))}\": "
+            f"- {GROUPS[item['group']]} \"{_md_line(in_markdown(escaped(item['outcome'])))}\": "
             f"{_md_line(_shown_reason(item['reason']))}"
             for item in missing
         ]
@@ -186,7 +187,7 @@ def render_coverage_markdown(coverage: dict[str, Any]) -> str:
         lines.append("Every queue, approval tier, referral and escalation is reached.")
     lines += ["", "## All outcomes", "", "| Kind | Outcome | Reached |", "| --- | --- | --- |"]
     lines += [
-        f"| {GROUPS[item['group']]} | {_md_cell(quoted(item['outcome']))} | {'yes' if item['reached'] else 'no'} |"
+        f"| {GROUPS[item['group']]} | {_md_cell(in_markdown(quoted(item['outcome'])))} | {'yes' if item['reached'] else 'no'} |"
         for item in coverage["outcomes"]
     ]
     return "\n".join(lines) + "\n"

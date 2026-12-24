@@ -7,6 +7,9 @@ space, a tab, a line break or any other white space than a plain space, a contro
 and an invisible one. The escapes are the ones of JSON, so the quoted form is the text as it
 can stand in a policy file. A text without any of these is returned as it is.
 
+``in_markdown`` escapes what a renderer would take for markup, so a text of the policy reads
+as itself on a rendered page too.
+
 ``visible_length`` counts the characters a reader sees, for a text that has to say
 something. The characters that are not seen are fixed lists, so neither the count nor the
 spelling depends on the Unicode tables of the Python version.
@@ -85,6 +88,46 @@ def quoted(text: str) -> str:
     """``text`` as it is, or in quotation marks where something in it is spelled out."""
 
     return text if reads_as_itself(text) else f'"{escaped(text)}"'
+
+
+# What Markdown can read as markup in running text. A character is left alone where it means
+# itself, so "<50k", "ai_governance" and an escape such as \u0020 print as they are.
+_MARKUP = re.compile(
+    r"\\(?=[!-/:-@\[-`{-~]|\Z)"  # a backslash that would escape what follows
+    r"|[`*\[\]]"
+    r"|<(?=[A-Za-z/!?])"  # a tag, a comment or a link
+    r"|&(?=(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);)"
+    r"|_+|~+"
+)
+# A bare address, which GitHub shows as a link with its backslashes. With one behind the
+# "www" or the "https" it is text, and its other escapes work.
+_ADDRESS = re.compile(r"(?<![A-Za-z])(www(?=\.\S*\\)|(?i:https?|ftp)(?=://\S*\\))")
+# What opens a heading, a list, a quote or a rule at the start of a line. A fence is a run of
+# backticks or tildes, which are escaped wherever they stand.
+_BLOCK = re.compile(r"\A(?=(?:#{1,6}|[-+])(?: |\Z)|>|(?:- ?){3,}\Z)")
+_NUMBERED = re.compile(r"\A([0-9]{1,9})(?=[.)](?: |\Z))")
+
+
+def _escape_markup(match: re.Match[str]) -> str:
+    found, text = match.group(), match.string
+    before, after = text[: match.start()][-1:], text[match.end() :][:1]
+    if found[0] == "_" and before.isalnum() and after.isalnum():
+        return found  # inside a word it is no emphasis
+    if found == "~" and not before.strip() and after.isalnum():
+        return found  # it could only open a run that nothing closes
+    return "".join("\\" + character for character in found)
+
+
+def in_markdown(text: str) -> str:
+    """``text`` as Markdown source that a renderer shows as ``text``, for the inside of a line."""
+
+    return _ADDRESS.sub(r"\1\\", _MARKUP.sub(_escape_markup, text))
+
+
+def markdown_paragraph(text: str) -> str:
+    """``text`` as ``in_markdown`` writes it, for a line that starts with it."""
+
+    return _NUMBERED.sub(r"\1\\", _BLOCK.sub(r"\\", in_markdown(text)))
 
 
 def visible_length(text: str) -> int:

@@ -104,14 +104,18 @@ The table prints each name of the policy as the rules match it. A text that woul
 itself is put in quotation marks with the character spelled out as an escape: white space at
 either end, a run of white space, a tab, a line break or any other white space than a plain
 space, a control character or an invisible one. The type `dispute` with a space behind it is
-another type than `dispute`, and the table shows it as `"dispute\u0020"`. The report of
-`validate --coverage` does the same. The JSON of both holds every text exactly.
+another type than `dispute`, and the table shows it as `"dispute\u0020"`. What a Markdown
+renderer would take for markup gets a backslash: a queue named `<open>` prints as `\<open>` and
+shows as `<open>` on the rendered page. The report of `validate --coverage` does the same.
+The JSON of both holds every text exactly.
 
 The table carries the policy digest, a SHA-256 over every value the policy sets. The same
 digest is printed by `triage`, `board-pack` and `validate --coverage`, so an output can be
 traced to the thresholds that were approved. Any change to a value, a queue name or a
 sentence gives another digest. The order of the keys, the layout of the file, `$schema` and
-your own `x_` and `_` keys do not. So the person who signs off can record it in the file:
+your own `x_` and `_` keys do not. The exception is `routing.by_type`: every key there is a
+request type, also one that starts with `x_` or `_`, so a note there would become a route and
+change the digest. The person who signs off can record it at the top level of the file:
 
 ```json
 "x_approved_by": "Kim Example, 2026-12-01, policy digest f4a1617d0d02…"

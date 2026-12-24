@@ -8,11 +8,12 @@ from ``rules.py``; tests compare every row with ``rules.decide``.
 The JSON holds each text of the policy exactly. The Markdown prints one that a reader could
 take for another, such as a request type with a space behind it, in quotation marks and with
 that character spelled out (``visible_text.py``), so nobody signs off a name the rules do
-not match.
+not match. What a renderer would take for markup is escaped there.
 
 A sign-off is recorded by the person who gives it, in a key of their own in the policy
 file. Such a key is not part of the digest, so the note leaves the digest it names
-unchanged. The table records no sign-off.
+unchanged. ``routing.by_type`` is the exception: every key there is a request type. The
+table records no sign-off.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from legal_function_os.rules import (
     assess_priority,
     elevated_reason,
 )
-from legal_function_os.visible_text import escaped, quoted
+from legal_function_os.visible_text import escaped, in_markdown, markdown_paragraph, quoted
 
 SCHEMA = "legal-function-os.decision-table.v1"
 RISKS = ("LOW", "MEDIUM", "HIGH")
@@ -62,7 +63,8 @@ SIGN_OFF_NOTE = (
     "This table records no sign-off and approves nothing. Whoever signs it off can record that in "
     'the policy file under a key of their own, for example `"x_approved_by"`, together with the '
     "digest. Keys that start with `x_` or `_` are not part of the digest, so the note does not "
-    "change it. A change to any value that the policy sets does."
+    "change it. The exception is `routing.by_type`: every key there is a request type and part of "
+    "the digest. A change to any value that the policy sets gives another digest."
 )
 
 
@@ -112,7 +114,7 @@ def _policy_rows(policy: Policy, alone: Written, inside: Written) -> dict[str, A
     return {
         "policy": alone(policy.name),
         "description": alone(policy.description),
-        "value_bands": [alone(band) for band in policy.value_bands],
+        "value_bands": [inside(band) for band in policy.value_bands],
         "approval": _approval(
             replace(
                 policy,
@@ -216,8 +218,12 @@ def _rows(headings: tuple[str, ...], rows: list[tuple[Any, ...]]) -> list[str]:
 
 def render_decision_table_markdown(table: dict[str, Any]) -> str:
     # The rows are written once more from the policy, with what a reader cannot see spelled
-    # out: in the finished sentence of a row its texts can no longer be told from the rest.
-    table = table | _policy_rows(parse_policy(table["policy_document"]), quoted, escaped)
+    # out and markup escaped: in the finished sentence of a row its texts can no longer be
+    # told from the rest.
+    policy = parse_policy(table["policy_document"])
+    table = table | _policy_rows(
+        policy, lambda text: in_markdown(quoted(text)), lambda text: in_markdown(escaped(text))
+    )
     lines = [
         "# Decision table",
         "",
@@ -227,9 +233,9 @@ def render_decision_table_markdown(table: dict[str, Any]) -> str:
         "",
     ]
     if table["description"]:
-        lines += [_md_line(table["description"]), ""]
+        lines += [markdown_paragraph(quoted(policy.description)), ""]
     lines += [
-        "Value bands, lowest first: " + ", ".join(_md_line(band) for band in table["value_bands"]) + ".",
+        "Value bands, lowest first: " + ", ".join(f'"{band}"' for band in table["value_bands"]) + ".",
         "",
         "## Approval matrix",
         "",

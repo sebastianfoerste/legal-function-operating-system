@@ -5,7 +5,14 @@ from __future__ import annotations
 import json
 import unittest
 
-from legal_function_os.visible_text import escaped, quoted, reads_as_itself, visible_length
+from legal_function_os.visible_text import (
+    escaped,
+    in_markdown,
+    markdown_paragraph,
+    quoted,
+    reads_as_itself,
+    visible_length,
+)
 
 # Texts that look like "dispute" or "vendor contract", or like nothing, and how they print.
 SPELLED_OUT = {
@@ -50,6 +57,63 @@ AS_THEY_ARE = (
 )
 
 
+# Texts a Markdown renderer would change, and the source that it shows as the text. Rendered
+# with cmark-gfm and markdown-it on 2026-12-24, each of them and random mixtures of their
+# parts gave the text again; neither renderer is part of this repository.
+ESCAPED_MARKUP = {
+    "__init__": r"\_\_init\_\_",
+    "_note": r"\_note",
+    "note_": r"note\_",
+    "a_ b": r"a\_ b",
+    "*star*": r"\*star\*",
+    "`code`": r"\`code\`",
+    "a`b": r"a\`b",
+    "<noch offen>": r"\<noch offen>",
+    "</b>": r"\</b>",
+    "<!-- draft": r"\<!-- draft",
+    "<?x": r"\<?x",
+    "&copy; &#35; &#x41;": r"\&copy; \&#35; \&#x41;",
+    "[a](b)": r"\[a\](b)",
+    "Legal [DE]": r"Legal \[DE\]",
+    "~~gone~~": r"\~\~gone\~\~",
+    "~gone~": r"~gone\~",
+    "a\\|b": r"a\\|b",
+    "a\\": "a\\\\",
+    "\\*": r"\\\*",
+    "https://x.example/_a_": r"https\://x.example/\_a\_",
+    "see www.x.example/*": r"see www\.x.example/\*",
+}
+# Texts that a renderer shows as they are.
+NO_MARKUP = (
+    *("", "ai_governance", "a__b", "50k-250k", "<50k", ">1m", "a > b < c", "R & D", "A&B"),
+    *("~50k", "C:\\Team", "\"dispute\\u0020\"", "# one", "- one", "1. one", "a|b"),
+    *("https://x.example/legal_ops", "www.x.example", "Prüfung – Straße", "$5", "x!", "(a)"),
+)
+# The same at the start of a line, where some open a block.
+AT_THE_START = {
+    "# one": r"\# one",
+    "###### one": r"\###### one",
+    "#": r"\#",
+    "- one": r"\- one",
+    "+ one": r"\+ one",
+    "* one": r"\* one",
+    "-": r"\-",
+    "---": r"\---",
+    "- - -": r"\- - -",
+    "1. one": r"1\. one",
+    "12) one": r"12\) one",
+    "> one": r"\> one",
+    ">1m": r"\>1m",
+    "```": r"\`\`\`",
+    "~~~": r"\~\~\~",
+    "___": r"\_\_\_",
+    "<b>": r"\<b>",
+}
+AT_THE_START_AS_THEY_ARE = (
+    *("One policy", "#one", "####### one", "-5 %", "--", "+1", "1.5 days", "2026", "1234567890. one", "<50k"),
+)
+
+
 class VisibleTextTests(unittest.TestCase):
     def test_what_a_reader_cannot_see_is_spelled_out(self) -> None:
         for text, printed in SPELLED_OUT.items():
@@ -66,6 +130,22 @@ class VisibleTextTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertTrue(reads_as_itself(text))
                 self.assertEqual((quoted(text), escaped(text)), (text, text))
+
+    def test_what_a_renderer_takes_for_markup_gets_a_backslash(self) -> None:
+        for text, source in ESCAPED_MARKUP.items():
+            with self.subTest(text):
+                self.assertEqual(in_markdown(text), source)
+        for text in NO_MARKUP:
+            with self.subTest(text):
+                self.assertEqual(in_markdown(text), text)
+
+    def test_the_start_of_a_line_opens_no_block(self) -> None:
+        for text, source in AT_THE_START.items():
+            with self.subTest(text):
+                self.assertEqual(markdown_paragraph(text), source)
+        for text in AT_THE_START_AS_THEY_ARE:
+            with self.subTest(text):
+                self.assertEqual(markdown_paragraph(text), text)
 
     def test_the_length_is_what_a_reader_sees(self) -> None:
         for text, length in {

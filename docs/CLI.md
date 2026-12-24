@@ -37,7 +37,7 @@ Without `--input`, the bundled synthetic requests are used.
 | `capacity` | Compare capacity scenarios and name the binding constraint | `--scenarios PATH` (required with `--input`), `--out DIR` |
 | `control-tower` | Business-time SLAs, waiting time and value from a service-event ledger, in either of its two formats ([ADR 0015](adr/0015-ledger-closed-without-completion.md)) | `--events PATH` and `--config PATH` (both required with `--input`), `--out DIR` |
 | `approval-matrix` | Who must sign off for each value band and risk level, from the rules and the policy, with each request placed in its cell. With `--policy` and no `--input`, no request is placed | `--out DIR` (writes `approval-matrix.md`, `.json` and `.html`) |
-| `policy` | `policy show` prints the rules a policy applies as a table to sign off: approval matrix, risk, priority, service levels, routing, referrals, escalations and the rules that stay in code, with the policy digest. A name that would not read as itself, such as one with a space behind it, is printed in quotation marks with an escape ([how](CUSTOMIZE.md#sign-off-and-the-policy-digest)) | `--out DIR` (writes `decision-table.md` and `.json`); no `--input` |
+| `policy` | `policy show` prints the rules a policy applies as a table to sign off: approval matrix, risk, priority, service levels, routing, referrals, escalations and the rules that stay in code, with the policy digest. A name that would not read as itself, such as one with a space behind it, is printed in quotation marks with an escape, and what a Markdown renderer would take for markup is escaped with a backslash ([how](CUSTOMIZE.md#sign-off-and-the-policy-digest)) | `--out DIR` (writes `decision-table.md` and `.json`); no `--input` |
 | `init` | Write a policy file from a short interview | `--out PATH` (default `policy.json`), `--defaults`, `--force`; no `--input` |
 
 Examples:
@@ -64,7 +64,7 @@ layout of the file they came from, and another one once a value it covers change
 
 | Digest | Covers | Printed by |
 | --- | --- | --- |
-| `policy_digest` | Every value of the policy, without your own `x_` and `_` keys and `$schema` | `policy show`, `triage`, `board-pack`, `validate --coverage` and the MCP tools `triage_requests` and `board_pack` |
+| `policy_digest` | Every value of the policy, without `$schema` and your own `x_` and `_` keys; in `routing.by_type` every key is a request type and is covered | `policy show`, `triage`, `board-pack`, `validate --coverage` and the MCP tools `triage_requests` and `board_pack` |
 | `decision_digest` | The policy digest, the version of the rules (`rules_version`) and the nine request fields the rules read | `triage` and `triage_requests`, per request; the JSON of `board-pack` |
 | `share_digests` | The decision digest, `deadline` and `awaiting_business_input` | `triage` and `triage_requests`, by request id |
 

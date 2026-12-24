@@ -5311,6 +5311,10 @@ DIGEST_DECISION_2 = (
     "The Markdown of `policy show` and `validate --coverage` prints a text of the policy that "
     "would not read as itself, because of white space or an invisible character, in quotation "
     "marks with that character as an escape, so nobody signs off a name the rules do not match.",
+    "What a Markdown renderer would take for markup in a text of the policy is escaped with a "
+    "backslash, so the text reads as itself on the rendered page too.",
+    "The one exception is `routing.by_type`: every key there is a request type, also one that "
+    "starts with `x_` or `_`, and part of the digest.",
     "A request type with such a character stays valid, and a note on standard error names it.",
 )
 DIGEST_DECISION_3 = (
@@ -5396,6 +5400,33 @@ class DigestRecordTest(unittest.TestCase):
             for sentence in sentences:
                 with self.subTest(sentence):
                     self.assertEqual(items[place].count(sentence), 1)
+
+    def test_every_sentence_on_your_own_keys_names_the_exception(self) -> None:
+        # In routing.by_type a key that starts with x_ or _ is a request type.
+        for name, sentence in (
+            (
+                "CHANGELOG.md",
+                "The exception is `routing.by_type`: every key there is a request type and part of "
+                "the digest.",
+            ),
+            ("docs/CLI.md", "in `routing.by_type` every key is a request type and is covered"),
+            (
+                "docs/CUSTOMIZE.md",
+                "The exception is `routing.by_type`: every key there is a request type, also one "
+                "that starts with `x_` or `_`, so a note there would become a route and change the "
+                "digest.",
+            ),
+            (
+                "src/legal_function_os/policy.py",
+                "The one exception is ``routing.by_type``, where every key is a request type.",
+            ),
+            (
+                "src/legal_function_os/decision_table.py",
+                "``routing.by_type`` is the exception: every key there is a request type.",
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(_flat((ROOT / name).read_text(encoding="utf-8")).count(sentence), 1)
 
     def test_the_reference_says_what_counts_as_a_share_approval(self) -> None:
         reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")

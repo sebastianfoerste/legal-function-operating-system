@@ -135,16 +135,35 @@ class PolicyCoverageTests(unittest.TestCase):
         markdown = render_coverage_markdown(coverage)
         self.assertIn('| Queue | "Privacy\\u0020" | yes |', markdown)
         self.assertIn("| Queue | Privacy | yes |", markdown)
-        self.assertIn('| Queue | "The \\"new\\" queue\\u200b" | yes |', markdown)
+        self.assertIn('| Queue | "The \\\\"new\\\\" queue\\u200b" | yes |', markdown)
         self.assertIn('| Escalation | "Tell\\u0020\\u0020the board." | yes |', markdown)
         self.assertEqual(
-            markdown.count('goes to the queue "The \\"new\\" queue\\u200b" for unknown types, unless'), 2
+            markdown.count(
+                'goes to the queue "The \\\\"new\\\\" queue\\u200b" for unknown types, unless'
+            ),
+            2,
         )
         self.assertNotIn("\u200b", markdown)
         # The JSON keeps the texts exactly.
         self.assertIn("Privacy ", [item["outcome"] for item in coverage["outcomes"]])
         [litigation] = [o for o in coverage["outcomes"] if o["outcome"].endswith("litigation counsel")]
         self.assertIn('the queue "The "new" queue\u200b" for unknown types', litigation["reason"])
+
+    def test_what_a_renderer_takes_for_markup_is_escaped(self) -> None:
+        raw = _without("dispute")
+        raw["name"] = "*Draft*"
+        raw["routing"]["by_type"]["dpa"] = "__init__"
+        raw["routing"]["unknown_type"] = "<noch offen>|`x`"
+        coverage = build_policy_coverage(parse_policy(raw))
+        markdown = render_coverage_markdown(coverage)
+        self.assertIn("\n_Policy: \\*Draft\\*_\n", markdown)
+        self.assertIn("\n| Queue | \\_\\_init\\_\\_ | yes |\n", markdown)
+        self.assertIn("\n| Queue | \\<noch offen>\\|\\`x\\` | yes |\n", markdown)
+        self.assertEqual(markdown.count('to the queue "\\<noch offen>|\\`x\\`" for unknown types'), 2)
+        self.assertIn("<noch offen>|`x`", [item["outcome"] for item in coverage["outcomes"]])
+        coverage["outcomes"][0].update(outcome="[a](b)", reached=False, reason="No combination.")
+        self.assertIn('\n- Queue "\\[a\\](b)": No combination.\n', render_coverage_markdown(coverage))
+        self.assertNotIn("\\", render_coverage_markdown(build_policy_coverage(default_policy())))
 
     def test_an_outcome_that_is_not_reached_is_spelled_out(self) -> None:
         # Today a request reaches every outcome the policy names itself, so the report is

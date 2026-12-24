@@ -6,7 +6,7 @@ _Policy digest: `f4a1617d0d02c71d6a046d82af5673c1f581e7136a54cc9e11b04e8428842fc
 
 The value bands, queues, service levels and thresholds the rules shipped with. Illustrative internal guardrails for synthetic requests, not a recommendation: run legal-function-os init to write your own.
 
-Value bands, lowest first: none, <50k, 50k-250k, 250k-1m, >1m.
+Value bands, lowest first: "none", "<50k", "50k-250k", "250k-1m", ">1m".
 
 ## Approval matrix
 
@@ -104,4 +104,4 @@ No policy sets these; they are rules version 1. The policy digest does not cover
 
 ## Sign-off
 
-This table records no sign-off and approves nothing. Whoever signs it off can record that in the policy file under a key of their own, for example `"x_approved_by"`, together with the digest. Keys that start with `x_` or `_` are not part of the digest, so the note does not change it. A change to any value that the policy sets does.
+This table records no sign-off and approves nothing. Whoever signs it off can record that in the policy file under a key of their own, for example `"x_approved_by"`, together with the digest. Keys that start with `x_` or `_` are not part of the digest, so the note does not change it. The exception is `routing.by_type`: every key there is a request type and part of the digest. A change to any value that the policy sets gives another digest.

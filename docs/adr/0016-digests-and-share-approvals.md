@@ -42,13 +42,17 @@ needs one form.
 2. **The policy digest** is the digest of the policy as the rules apply it
    (`Policy.to_dict()`): every value of the file, without `$schema` and without the keys that
    start with `x_` or `_`. A sign-off noted in such a key therefore does not change the digest
-   it names. A policy without a canonical form is refused when it is read, with the place of
-   the problem. `triage`, `board-pack`, `policy show`, `validate --coverage` and the MCP tools
-   `triage_requests` and `board_pack` give the name of the policy and this digest. The
-   Markdown of `policy show` and `validate --coverage` prints a text of the policy that would
-   not read as itself, because of white space or an invisible character, in quotation marks
-   with that character as an escape, so nobody signs off a name the rules do not match. A
-   request type with such a character stays valid, and a note on standard error names it.
+   it names. The one exception is `routing.by_type`: every key there is a request type, also
+   one that starts with `x_` or `_`, and part of the digest. A policy without a canonical form
+   is refused when it is read, with the place of the problem. `triage`, `board-pack`,
+   `policy show`, `validate --coverage` and the MCP tools `triage_requests` and `board_pack`
+   give the name of the policy and this digest. The Markdown of `policy show` and `validate --coverage`
+   prints a text of the policy that would not read as itself, because of white space or an
+   invisible character, in quotation marks with that character as an escape, so nobody signs
+   off a name the rules do not match. A request type with such a character stays valid, and a
+   note on standard error names it. What a Markdown renderer would take for markup in a text of
+   the policy is escaped with a backslash, so the text reads as itself on the rendered page
+   too.
 3. **The rules carry a version.** `RULES_VERSION` in `src/legal_function_os/rules.py` is a
    whole number that goes up with every change of what `decide()` returns for some request and
    policy, a wording included. A test compares the decisions for more than 20,000 requests
@@ -180,11 +184,18 @@ this record's change yet, so the sentences above are corrected in place.
 - **Rules version 1 is what the first release with it will hold.** No release carries
   `RULES_VERSION`, so the wordings below changed under version 1 and the decisions were
   recorded for it again.
-- **Decision 2, names as the rules match them.** The last two sentences are new. The table
+- **Decision 2, the keys of `routing.by_type`.** The sentence on the exception is new. The
+  record, the table and the documents said without it that a key that starts with `x_` or `_`
+  is not part of the digest. The rules read every key of that object as a request type, as
+  they did before this record, so a note there changed the digest and became a route.
+- **Decision 2, names as the rules match them.** The last three sentences are new. The table
   dropped white space at the ends of a name and joined a run of it, so it printed the type
   `dispute` for one with a space behind it, while a request of type `dispute` went to the
-  queue for unknown types. The JSON was exact and is unchanged. Letters that look alike, such
-  as a Latin and a Cyrillic one, are still printed as they are.
+  queue for unknown types. On a rendered page a queue named `<open>` left an empty cell, and a
+  description that began like a code fence or a comment hid the tables. The line that lists
+  the value bands now puts each name in quotation marks, because a name can hold a comma. The
+  JSON was exact and is unchanged. Letters that look alike, such as a Latin and a Cyrillic
+  one, are still printed as they are.
 - **Decision 3, what the test holds.** It said that the test compares the decisions for more
   than 5,000 requests. Those were made under the policy of the test vector alone, and nearly
   all of them gave a value band and an urgency. A dispute rule, a rule for a type that policy

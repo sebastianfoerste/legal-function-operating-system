@@ -150,7 +150,8 @@ def policy_digest(policy: Policy) -> str:
     """SHA-256 of the policy's canonical JSON: the values it applies, whatever file they came from.
 
     Your own ``x_`` and ``_`` keys, ``$schema``, the order of the keys and the layout of the
-    file are not part of it, so a sign-off noted in the file does not change it.
+    file are not part of it, so a sign-off noted in the file does not change it. The one
+    exception is ``routing.by_type``, where every key is a request type.
     """
 
     return canonical_digest(policy.to_dict())
