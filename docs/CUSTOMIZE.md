@@ -162,9 +162,9 @@ The policy cannot be applied. Nothing was written.
 - Every value must have a digest that another program computes the same way: no unpaired
   surrogate in a text, no request type with a character above U+FFFF (an emoji, for
   example) and no whole number beyond 9007199254740991.
-- A request type in `routing.by_type` or `risk.elevated_types` with such white space or an
-  invisible character is accepted and matched exactly. Because it is seldom meant, a note on
-  standard error names it: `note: policy.json: routing.by_type: "dispute\u0020" has white
+- A request type in `routing.by_type` or `risk.elevated_types` that would not read as itself
+  ([which ones](#sign-off-and-the-policy-digest)) is accepted and matched exactly. Because it
+  is seldom meant, a note on standard error names it: `note: policy.json: routing.by_type: "dispute\u0020" has white
   space or an invisible character, shown here as an escape; the rules match a request type
   exactly, so a request needs the same characters in its type`.
 - Keys starting with `x_` or `_` are yours (for example `"x_approved_by": "GC, 2026-10-01"`),
