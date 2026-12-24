@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from legal_function_os.visible_text import escaped, quoted, reads_as_itself
+from legal_function_os.visible_text import escaped, quoted, reads_as_itself, visible_length
 
 # Texts that look like "dispute" or "vendor contract", or like nothing, and how they print.
 SPELLED_OUT = {
@@ -66,6 +66,34 @@ class VisibleTextTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertTrue(reads_as_itself(text))
                 self.assertEqual((quoted(text), escaped(text)), (text, text))
+
+    def test_the_length_is_what_a_reader_sees(self) -> None:
+        for text, length in {
+            "": 0,
+            "K": 1,
+            "Straße 5": 8,
+            "合同審査": 4,
+            " \t\n\u00a0\u3000": 0,
+            "  a \n\t b  ": 3,
+            "a\u200bb": 2,
+            "a \u200b b": 3,
+            "a\x0bb": 2,
+            "\u2800" * 20: 0,
+            "\ufffc\ue000\uf8ff\U000f0000\U0010fffd": 0,
+            # Beside the lists: a noncharacter, a combining mark, the first Braille dot.
+            "\U0010ffff\u0301\u2801": 3,
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(visible_length(text), length)
+
+    def test_the_unicode_tables_of_the_python_version_do_not_count(self) -> None:
+        # Format characters that joined Unicode after the tables of Python 3.10.
+        for added in ("\u0890", "\u0891", "\U00013439", "\U0001343f"):
+            with self.subTest(f"U+{ord(added):04X}"):
+                self.assertEqual(visible_length(added), 0)
+                self.assertFalse(reads_as_itself(added))
+        # A code point that no version of the tables has assigned is seen.
+        self.assertEqual((visible_length("\u0378"), reads_as_itself("\u0378")), (1, True))
 
 
 if __name__ == "__main__":

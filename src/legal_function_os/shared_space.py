@@ -16,8 +16,10 @@ from typing import Any
 from legal_function_os.canonical import canonical_digest
 from legal_function_os.policy import Policy
 from legal_function_os.rules import decide, decision_digest
+from legal_function_os.visible_text import visible_length
 
-_MIN_NOTE_LENGTH = 20
+# The characters a reader has to see in the note of an approval; its name needs one.
+MIN_NOTE_LENGTH = 20
 
 # The request fields an entry releases, or words its action by, that no decision reads. A
 # field released later has to join them, or an approval would not cover it.
@@ -41,7 +43,7 @@ def _documented(approval: dict[str, Any] | None) -> bool:
     # A null or false names nobody. It must not count as the text "None" or "False".
     if not isinstance(approved_by, str) or not isinstance(note, str):
         return False
-    return bool(approved_by.strip()) and len(" ".join(note.split())) >= _MIN_NOTE_LENGTH
+    return visible_length(approved_by) > 0 and visible_length(note) >= MIN_NOTE_LENGTH
 
 
 def share_digest(request: dict[str, Any], policy: Policy | None = None) -> str:

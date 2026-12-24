@@ -87,17 +87,26 @@ needs one form.
 
    | `approval_binding` | When | `approval_note` | Entry |
    | --- | --- | --- | --- |
-   | `null` | No approval, or one without a name or a note of 20 characters | `null` | withheld |
+   | `null` | No approval, or one without a name or a note of 20 visible characters | `null` | withheld |
    | `matches` | The recorded digest is the current one | `null` | released |
    | `stale` | Another digest is recorded | approval does not match the current digest: the request, the policy or the rules differ from what was approved | withheld |
    | `unverifiable` | No digest is recorded | approval records no digest; approve again against the current digest | withheld |
+
+   An approval is documented when its name has at least one visible character and its note at
+   least 20 visible characters, a run of white space counted as one. Not visible are the format
+   characters, the control characters and the other characters nobody reads, a fixed list in
+   `src/legal_function_os/visible_text.py` that holds the characters by which the pilot counts
+   its reasons ([ADR 0010](0010-triage-verbs.md)); a test compares the two. An approval that is
+   not documented, or whose request is not in the log, is used for nothing, and the command that
+   reads the file names it on standard error.
 
    The digest covers the policy, so `triage` and the command that reads the approvals need the
    same `--policy`. A digest taken under another policy or for another request is `stale` as
    well, although nothing changed: the code sees that two digests differ, not why.
 
-   A `share_digest` that is not 64 lower-case hex digits is refused before anything is
-   written, with exit status 2.
+   A `share_digest` that is left out, `null` or `""` counts as no digest recorded. Anything
+   else that is not 64 lower-case hex digits is refused before anything is written, with exit
+   status 2.
 7. **The counts.** The summary of the shared space counts `approval_stale` and
    `approval_unverifiable`. The board pack shows the same summary under "Share approvals" when
    it is given the approvals (`board-pack --approvals`), and `share_approvals` is `null` when
@@ -196,6 +205,13 @@ this record's change yet, so the sentences above are corrected in place.
   predates digest binding; approve again against the current digest", which is not true of an
   approval written later without a digest. The binding values, the field names and the two
   counts stay. The paragraph below the table is new.
+- **Decision 6, what counts as documented.** The paragraph on it is new, and the table says
+  "visible characters". A name and a note were judged without their white space only, so a
+  name of zero-width spaces released an entry with nobody named. Which characters are left out
+  was decided for the pilot's reasons on 2026-12-08. An approval used for nothing was named
+  nowhere.
+- **Decision 6, no digest.** The sentence on the refused digest did not say that `null` and
+  `""` count as no digest recorded.
 - **Consequences, what the binding shows.** The sentence said that the binding shows that a
   request changed after its approval was recorded. It shows a difference, and not that
   something changed or when.

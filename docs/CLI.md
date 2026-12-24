@@ -90,9 +90,15 @@ request id to that approval, here for the first bundled request:
 }
 ```
 
-- `approved_by` names the person who approved, and `note` has at least 20 characters.
+- `approved_by` names the person who approved, with at least one visible character, and
+  `note` has at least 20 visible characters. A run of white space counts as one character.
+  A character nobody sees, such as a zero-width space, a control character or a private-use
+  code point, is not counted. An approval that lacks one of the two is not documented and
+  counts as no approval.
 - `share_digest` is the digest `legal-function-os triage` prints for the request, all 64
-  digits of it. Anything else is refused with exit status 2 before a file is written.
+  digits of it. One that is left out, `null` or `""` counts as no digest recorded; anything
+  else that is not 64 lower-case hex digits is refused with exit status 2 before a file is
+  written.
 - Run `triage` with the same `--policy` as the command that reads the approvals, because the
   digest covers the policy. Under another policy, or without the option, `triage` prints
   another digest. An approval that records it does not match, and the entry is withheld with
@@ -105,11 +111,15 @@ request id to that approval, here for the first bundled request:
   digest". A line on standard error names each of these requests. The way out is the same for
   all of them: run `triage` with the `--policy` of the command that reads the approvals, and
   have the request approved again with the digest it prints.
-- An empty entry (`null` or `""`) means no approval.
+- An empty entry (`null`, `""` or `{}`) means no approval.
 
-`board-pack --approvals PATH` counts them in the pack: released, not matching the current
-digest and without a digest. In all-in-one mode the pack counts them when `--shared-space-output`
-is given too.
+`board-pack --approvals PATH` counts the documented approvals of requests in the log:
+released, not matching the current digest and without a digest. In all-in-one mode the pack
+counts them when `--shared-space-output` is given too. An approval that is used for nothing is
+in none of the counts, and both commands name it on standard error, one line each: "no such
+request in the log" for an id that is not in the log, and "it needs a name and a note of at
+least 20 visible characters" for one that is not documented. An empty path (`--approvals ""`,
+as from a shell variable that is not set) is refused by both with exit status 2.
 
 ### All-in-one mode
 

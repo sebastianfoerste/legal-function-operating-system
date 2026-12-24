@@ -180,6 +180,34 @@ class ApprovalBindingTests(unittest.TestCase):
         for note in (None, [APPROVAL["note"]], {"text": APPROVAL["note"]}):
             self.assert_withheld(entry_for({**APPROVAL, "note": note}), None, None)
 
+    def test_a_name_and_a_note_are_documented_by_what_a_reader_sees(self):
+        def released(**fields):
+            return entry_for({**APPROVAL, **fields})["shared"]
+
+        # Twenty characters are enough and nineteen are not, and white space cannot fill up.
+        twenty = "abcdefghij klmnopqrs"
+        self.assertEqual(len(twenty), 20)
+        for note, enough in (
+            (twenty, True),
+            (twenty[:-1], False),
+            (f"  {twenty[:-1]}\n", False),
+            ("abcdefghij" + " " * 10, False),
+            ("abcdefghij  \t\n klmnopqr", False),
+            ("abcdefghij  \t\n klmnopqrs", True),
+        ):
+            with self.subTest(note):
+                self.assertEqual(released(note=note), enough)
+        # A name or a note of characters nobody sees released the entry with nobody named.
+        unseen = "\u200b\ufeff\u2060\u3164\u00ad\x00\x1f\x85\u0891\u2800\ufffc\ue000\U0010fffd\U000e0020"
+        for hidden in unseen:
+            with self.subTest(f"U+{ord(hidden):04X}"):
+                for name in (hidden, f" {hidden * 3} "):
+                    self.assert_withheld(entry_for({**APPROVAL, "approved_by": name}), None, None)
+                for note in (hidden * 20, "ok" + hidden * 18, twenty[:-1] + hidden):
+                    self.assert_withheld(entry_for({**APPROVAL, "note": note}), None, None)
+                self.assertTrue(released(approved_by=f"K{hidden}", note=twenty + hidden))
+        self.assertTrue(released(approved_by="K"))
+
     def test_the_summary_counts_what_is_withheld_and_why(self):
         requests = [request(f"REQ-{n}") for n in range(1, 6)]
         approvals = {
@@ -212,6 +240,10 @@ class ApprovalBindingTests(unittest.TestCase):
             "the one `legal-function-os triage` prints under the policy of this pack\n"
         )
         self.assertIn(withheld, markdown)
+        # Each of the two alone is followed by what to do.
+        for request_id in ("REQ-2", "REQ-3"):
+            alone = build_board_pack(requests, approvals={request_id: approvals[request_id]})
+            self.assertIn(withheld, render_markdown(alone))
         released = render_markdown(
             build_board_pack(requests[:1], approvals={"REQ-1": approvals["REQ-1"]})
         )
@@ -375,7 +407,10 @@ class ShareApprovalCommands(unittest.TestCase):
         board_pack = approvals_help(commands.choices["board-pack"])
         for text in (board_pack, approvals_help(legacy_parser())):
             self.assertIn("prints for the request with the same --policy", text)
+            self.assertIn("a note of at least 20 visible characters", text)
         self.assertIn("released, not matching the current digest, or without a digest", board_pack)
+        self.assertIn("the documented share approvals of requests in the log", board_pack)
+        self.assertIn("not counted is named on standard error", board_pack)
 
     def test_the_approvals_file_in_the_docs_releases_the_bundled_request(self):
         docs = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
@@ -398,17 +433,63 @@ class ShareApprovalCommands(unittest.TestCase):
             counts = json.loads(stdout)["share_approvals"]
             self.assertEqual((counts["shared"], counts["approval_unverifiable"]), (1, 1))
 
+    def test_an_approval_that_is_used_for_nothing_is_named(self):
+        full = {**UNBOUND, "share_digest": "0" * 64}
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.write(tmp, "requests.json", [request(), request("REQ-2"), request("REQ-3")])
+            approvals = self.write(tmp, "approvals.json", {
+                "REQ-1": {**APPROVAL, "note": "Status is fine."},
+                "REQ-2": {**APPROVAL, "approved_by": "\u200b"},
+                "REQ-9": full,
+                "REQ-3 ": full,
+                "REQ-8\nnote: \ud800": {},
+                "REQ-7\nnote: \ud800": {"note": "ok"},
+                "REQ-3": None,
+                "REQ-6": None,
+                "REQ-5": "",
+            })
+            short = "it needs a name and a note of at least 20 visible characters"
+            unknown = "no such request in the log"
+            expected = [
+                f"note: approval for REQ-1 is not used: {short}",
+                f"note: approval for REQ-2 is not used: {short}",
+                f"note: approval for REQ-9 is not used: {unknown}",
+                f'note: approval for "REQ-3\\u0020" is not used: {unknown}',
+                f'note: approval for "REQ-7\\nnote: \\\\ud800" is not used: {unknown}',
+            ]
+            space = str(Path(tmp) / "space.json")
+            read = ["--input", log, "--approvals", approvals]
+            for command in (["board-pack", *read], ["--quiet", *read, "--shared-space-output", space]):
+                with self.subTest(command[0]):
+                    code, _, stderr = run_cli(command)
+                    self.assertEqual((code, stderr.splitlines()), (0, expected))
+            counts = json.loads(Path(space).read_text(encoding="utf-8"))["summary"]
+        self.assertEqual(
+            counts,
+            {"total": 3, "shared": 0, "withheld": 3, "approval_stale": 0, "approval_unverifiable": 0},
+        )
+
     def test_an_empty_path_is_not_taken_for_no_approvals(self):
-        # As from a shell variable that is not set. The pack used to leave the section out.
-        code, stdout, stderr = run_cli(["board-pack", "--approvals", ""])
+        # As from a shell variable that is not set. The pack used to leave the section out, and
+        # the all-in-one command withheld every entry without a word.
+        code, stdout, said = run_cli(["board-pack", "--approvals", ""])
         self.assertEqual((code, stdout), (2, ""))
-        self.assertIn("cannot read approvals", stderr)
+        self.assertIn("cannot read approvals", said)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            for more in ([], ["--shared-space-output", str(Path(tmp) / "space.json")]):
+                with self.subTest(more):
+                    code, stdout, stderr = run_cli(["--out", str(out), "--approvals", "", *more])
+                    self.assertEqual((code, stdout, stderr), (2, "", said))
+                    self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_a_digest_that_cannot_be_one_is_refused_before_anything_is_written(self):
         # A shortened digest, for example, would read as an approval of something else.
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
-            for value in ("abc", 5, APPROVAL["share_digest"].upper(), APPROVAL["share_digest"][:12], []):
+            digest = APPROVAL["share_digest"]
+            shortened, longer = digest[:12], digest + "0"
+            for value in ("abc", " ", 5, 0, False, [], digest.upper(), shortened, longer, digest + "\n"):
                 approvals = self.write(tmp, "approvals.json", {"REQ-1": {**UNBOUND, "share_digest": value}})
                 with self.subTest(value):
                     code, _, stderr = run_cli(

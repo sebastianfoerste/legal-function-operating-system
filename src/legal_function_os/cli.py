@@ -41,6 +41,7 @@ from legal_function_os.approval_matrix import (
 )
 from legal_function_os.board_pack import build_board_pack, render_markdown, render_triage_markdown
 from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
+from legal_function_os.canonical import printable
 from legal_function_os.capacity_simulator import (
     build_capacity_simulation,
     render_capacity_markdown,
@@ -89,8 +90,9 @@ from legal_function_os.policy import (
 from legal_function_os.policy_coverage import build_policy_coverage, render_coverage_markdown
 from legal_function_os.policy_init import InterviewError, run_interview
 from legal_function_os.rules import RULES_VERSION, decide
-from legal_function_os.shared_space import build_shared_space, share_digest
+from legal_function_os.shared_space import MIN_NOTE_LENGTH, build_shared_space, share_digest
 from legal_function_os.validation import ValidationReport, validate_requests
+from legal_function_os.visible_text import quoted
 from legal_function_os.workspace import build_legal_function_workspace
 
 PROG = "legal-function-os"
@@ -193,9 +195,9 @@ def _load_valid_requests(
 
 
 APPROVALS_HELP = (
-    "JSON file mapping a request id to a documented share approval: approved_by, note and the "
-    f"share_digest that '{PROG} triage' prints for the request with the same --policy (see "
-    "docs/CLI.md)."
+    "JSON file mapping a request id to a documented share approval: approved_by, a note of at "
+    f"least {MIN_NOTE_LENGTH} visible characters and the share_digest that '{PROG} triage' prints "
+    "for the request with the same --policy (see docs/CLI.md)."
 )
 
 
@@ -217,9 +219,21 @@ def _load_approvals(path: str) -> dict[str, dict[str, Any]]:
     return approvals
 
 
-def _note_withheld(space: dict[str, Any]) -> None:
-    """Name each request that is withheld although an approval for it is documented."""
+def _note_approvals(space: dict[str, Any], approvals: dict[str, dict[str, Any]]) -> None:
+    """Name each approval of the file that is used for nothing, and each request that is
+    withheld although an approval for it is documented."""
 
+    bindings = {entry["request_id"]: entry["approval_binding"] for entry in space["entries"]}
+    for request_id, approval in approvals.items():
+        if not approval:
+            continue  # an empty entry is no approval
+        if request_id not in bindings:
+            reason = "no such request in the log"
+        elif bindings[request_id] is None:
+            reason = f"it needs a name and a note of at least {MIN_NOTE_LENGTH} visible characters"
+        else:
+            continue
+        print(f"note: approval for {quoted(printable(request_id))} is not used: {reason}", file=sys.stderr)
     for entry in space["entries"]:
         if entry["approval_note"]:
             print(f"note: {entry['request_id']} is withheld: {entry['approval_note']}", file=sys.stderr)
@@ -279,7 +293,7 @@ def _board_pack(args: argparse.Namespace) -> int:
     requests, _ = _load_valid_requests(args.input, policy)
     approvals = _load_approvals(args.approvals) if args.approvals is not None else None
     if approvals is not None:
-        _note_withheld(build_shared_space(requests, approvals, policy=policy))
+        _note_approvals(build_shared_space(requests, approvals, policy=policy), approvals)
     pack = build_board_pack(requests, period=args.period, policy=policy, approvals=approvals)
     markdown, payload = render_markdown(pack), _json(pack.to_dict())
     if args.out:
@@ -649,8 +663,9 @@ def command_parser() -> argparse.ArgumentParser:
         "--approvals",
         metavar="PATH",
         help=(
-            "Count the share approvals in this file: released, not matching the current digest, "
-            "or without a digest. " + APPROVALS_HELP
+            "Count the documented share approvals of requests in the log: released, not matching "
+            "the current digest, or without a digest. An approval in the file that is not counted "
+            "is named on standard error. " + APPROVALS_HELP
         ),
     )
     _add_format(board, out="board-pack.md and board-pack.json")
@@ -880,7 +895,8 @@ def _legacy_main(argv: list[str]) -> int:
     try:
         if args.dpa_input:
             dpa_documents = _load_dpa_documents(args.dpa_input)
-        if args.approvals and args.shared_space_output:
+        # An empty path, as from a shell variable that is not set, is not "no approvals".
+        if args.approvals == "" or (args.approvals and args.shared_space_output):
             approvals = _load_approvals(args.approvals)
     except _Failure as failure:
         return failure.status
@@ -988,7 +1004,7 @@ def _legacy_main(argv: list[str]) -> int:
 
     if args.shared_space_output:
         space = build_shared_space(requests, approvals or {}, period=args.period, policy=policy)
-        _note_withheld(space)
+        _note_approvals(space, approvals or {})
         Path(args.shared_space_output).write_text(_json(space), encoding="utf-8")
 
     if args.dpa_input and args.dpa_output:

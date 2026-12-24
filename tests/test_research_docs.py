@@ -5327,6 +5327,19 @@ DIGEST_DECISION_4 = (
     "one cannot be read without joining the digest.",
 )
 DIGEST_DECISION_6 = (
+    "| `null` | No approval, or one without a name or a note of 20 visible characters | `null` | "
+    "withheld |",
+    "An approval is documented when its name has at least one visible character and its note at "
+    "least 20 visible characters, a run of white space counted as one.",
+    "Not visible are the format characters, the control characters and the other characters "
+    "nobody reads, a fixed list in `src/legal_function_os/visible_text.py` that holds the "
+    "characters by which the pilot counts its reasons ([ADR 0010](0010-triage-verbs.md)); a test "
+    "compares the two.",
+    "An approval that is not documented, or whose request is not in the log, is used for "
+    "nothing, and the command that reads the file names it on standard error.",
+    'A `share_digest` that is left out, `null` or `""` counts as no digest recorded.',
+    "Anything else that is not 64 lower-case hex digits is refused before anything is written, "
+    "with exit status 2.",
     "| `stale` | Another digest is recorded | approval does not match the current digest: the "
     "request, the policy or the rules differ from what was approved | withheld |",
     "| `unverifiable` | No digest is recorded | approval records no digest; approve again "
@@ -5340,6 +5353,17 @@ DIGEST_BINDING_SHOWS = (
     "The binding shows that the request, the policy or the rules differ from what the approval "
     "recorded.",
     "It does not show which of them differs, when it changed or who recorded the approval.",
+)
+# docs/CLI.md on the same decision.
+SHARE_APPROVALS_IN_THE_CLI = (
+    "`approved_by` names the person who approved, with at least one visible character, and "
+    "`note` has at least 20 visible characters.",
+    'One that is left out, `null` or `""` counts as no digest recorded; anything else that is '
+    "not 64 lower-case hex digits is refused with exit status 2 before a file is written.",
+    "`board-pack --approvals PATH` counts the documented approvals of requests in the log: "
+    "released, not matching the current digest and without a digest.",
+    'one line each: "no such request in the log" for an id that is not in the log, and "it '
+    'needs a name and a note of at least 20 visible characters" for one that is not documented.',
 )
 DIGEST_NOTE_OPENING = (
     "Note (2026-12-24): what the review of pull request #77 corrected.",
@@ -5372,6 +5396,13 @@ class DigestRecordTest(unittest.TestCase):
             for sentence in sentences:
                 with self.subTest(sentence):
                     self.assertEqual(items[place].count(sentence), 1)
+
+    def test_the_reference_says_what_counts_as_a_share_approval(self) -> None:
+        reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        said = _flat(reference.split("### Share approvals", 1)[1].split("\n### ", 1)[0])
+        for sentence in SHARE_APPROVALS_IN_THE_CLI:
+            with self.subTest(sentence):
+                self.assertEqual(said.count(sentence), 1)
 
     def test_the_one_note_ends_the_record(self) -> None:
         self.assertEqual(re.findall(r"^Note \((.+?)\):", self.text, re.M), ["2026-12-24"])
