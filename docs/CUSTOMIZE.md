@@ -110,8 +110,8 @@ your own `x_` and `_` keys do not. So the person who signs off can record it in 
 "x_approved_by": "Kim Example, 2026-12-01, policy digest f4a1617d0d02…"
 ```
 
-Nothing checks such a note. A digest shows that the values are the ones the note was
-written for, and anyone who can edit the file can write a note.
+Nothing checks such a note. The same digest shows that the values are the ones the note was
+written for, and another one that they differ. Anyone who can edit the file can write a note.
 [ADR 0016](adr/0016-digests-and-share-approvals.md) defines the digest.
 
 ## Which outcomes a policy can reach
@@ -170,7 +170,10 @@ they will not pass a policy with different ones.
 (`legal-function-os --policy policy.json --input requests.json --out reports`), where
 it applies to every output they write. `legal-function-os approval-matrix --policy
 policy.json --out reports` shows who must sign off under your thresholds; without
-`--input` it places no request. Run `legal-function-os --help` for every command.
+`--input` it places no request. A [share approval](CLI.md#share-approvals) covers the policy
+too, so `triage`, which prints the digest it records, and the command that reads the approvals
+need the same `--policy`; otherwise the approval does not match. Run `legal-function-os --help`
+for every command.
 
 Treat the file like code. Keep it under version control, review a change before it
 is applied, and record who approved the thresholds in an `x_` field. A CI job can

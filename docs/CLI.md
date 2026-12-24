@@ -68,8 +68,9 @@ layout of the file they came from, and another one once a value it covers change
 
 [ADR 0016](adr/0016-digests-and-share-approvals.md) defines the form, and
 [`contracts/digest-test-vector.v1.json`](../contracts/digest-test-vector.v1.json) holds expected
-values for another implementation. A digest shows that something changed. It does not show
-who approved it, and it does not hide what it covers.
+values for another implementation. Two digests that differ show that a value they cover
+differs. They do not show which value it is, when it changed or who approved it, and a digest
+does not hide what it covers.
 
 ### Share approvals
 
@@ -90,14 +91,22 @@ request id to that approval, here for the first bundled request:
 - `approved_by` names the person who approved, and `note` has at least 20 characters.
 - `share_digest` is the digest `legal-function-os triage` prints for the request, all 64
   digits of it. Anything else is refused with exit status 2 before a file is written.
-- When a value the digest covers changes after the approval, the entry is withheld with the
-  note "approval covers an earlier version". An approval without a digest is
-  withheld with "approval predates digest binding; approve again against the current
-  digest". A line on standard error names each of these requests.
+- Run `triage` with the same `--policy` as the command that reads the approvals, because the
+  digest covers the policy. Under another policy, or without the option, `triage` prints
+  another digest. An approval that records it does not match, and the entry is withheld with
+  the first note below, although neither the request nor a policy changed.
+- An entry whose approval records another digest than the current one is withheld with the
+  note "approval does not match the current digest: the request, the policy or the rules
+  differ from what was approved". Either a value the digest covers changed after the approval,
+  or the digest was taken under another policy or for another request. An approval without a
+  digest is withheld with "approval records no digest; approve again against the current
+  digest". A line on standard error names each of these requests. The way out is the same for
+  all of them: run `triage` with the `--policy` of the command that reads the approvals, and
+  have the request approved again with the digest it prints.
 - An empty entry (`null` or `""`) means no approval.
 
-`board-pack --approvals PATH` counts them in the pack: released, covering an earlier version
-and without a digest. In all-in-one mode the pack counts them when `--shared-space-output`
+`board-pack --approvals PATH` counts them in the pack: released, not matching the current
+digest and without a digest. In all-in-one mode the pack counts them when `--shared-space-output`
 is given too.
 
 ### All-in-one mode

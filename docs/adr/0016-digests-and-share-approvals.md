@@ -85,8 +85,12 @@ needs one form.
    | --- | --- | --- | --- |
    | `null` | No approval, or one without a name or a note of 20 characters | `null` | withheld |
    | `matches` | The recorded digest is the current one | `null` | released |
-   | `stale` | Another digest is recorded | approval covers an earlier version | withheld |
-   | `unverifiable` | No digest is recorded | approval predates digest binding; approve again against the current digest | withheld |
+   | `stale` | Another digest is recorded | approval does not match the current digest: the request, the policy or the rules differ from what was approved | withheld |
+   | `unverifiable` | No digest is recorded | approval records no digest; approve again against the current digest | withheld |
+
+   The digest covers the policy, so `triage` and the command that reads the approvals need the
+   same `--policy`. A digest taken under another policy or for another request is `stale` as
+   well, although nothing changed: the code sees that two digests differ, not why.
 
    A `share_digest` that is not 64 lower-case hex digits is refused before anything is
    written, with exit status 2.
@@ -116,8 +120,9 @@ needs one form.
   does a new `RULES_VERSION`. The binding is deliberately broad: which change matters for an
   approval is for the approver to say.
 - A digest is not a signature. Anyone who can edit the approvals file can write a name and copy
-  the digest `triage` prints. The binding shows that a request changed after its approval was
-  recorded. It does not show who recorded it.
+  the digest `triage` prints. The binding shows that the request, the policy or the rules
+  differ from what the approval recorded. It does not show which of them differs, when it
+  changed or who recorded the approval.
 - The digests are not a fingerprint that hides the request: someone who has a digest and most
   of the fields can find the rest by trying values.
 - A request with an unpaired surrogate in one of its texts is now an error in `validate`. It
@@ -176,3 +181,12 @@ this record's change yet, so the sentences above are corrected in place.
 - **Decision 4, the fields.** The test on the fields `decide()` reads did not see what the
   risk rules read of a request without a type, because they were given a copy of it. They now
   read the request itself, and the test covers such requests.
+- **Decision 6, why an approval is withheld.** The note for `stale` was "approval covers an
+  earlier version". That is not true of a digest that `triage` printed without the `--policy`
+  used later, or that belongs to another request. The note for `unverifiable` was "approval
+  predates digest binding; approve again against the current digest", which is not true of an
+  approval written later without a digest. The binding values, the field names and the two
+  counts stay. The paragraph below the table is new.
+- **Consequences, what the binding shows.** The sentence said that the binding shows that a
+  request changed after its approval was recorded. It shows a difference, and not that
+  something changed or when.

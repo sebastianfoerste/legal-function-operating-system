@@ -3,8 +3,10 @@
 An approval covers the request as it was when the approval was given. It records the share
 digest of the request, which ``legal-function-os triage`` prints. The digest covers every
 request field the entry releases or that a decision reads, the policy and the version of
-the rules, so an approval of an earlier version releases nothing
-(docs/adr/0016-digests-and-share-approvals.md).
+the rules, so an approval that records another digest than the current one releases nothing
+(docs/adr/0016-digests-and-share-approvals.md). The code sees that two digests differ, not
+why: a value changed after the approval, or the digest was taken under another policy or
+for another request.
 """
 
 from __future__ import annotations
@@ -24,10 +26,11 @@ SHARE_FIELDS = ("awaiting_business_input", "deadline")
 # What stands between a documented approval and its release, with the note the entry shows.
 BINDING_NOTES = {
     "matches": None,
-    "stale": "approval covers an earlier version",
-    "unverifiable": (
-        "approval predates digest binding; approve again against the current digest"
+    "stale": (
+        "approval does not match the current digest: the request, the policy or the rules "
+        "differ from what was approved"
     ),
+    "unverifiable": "approval records no digest; approve again against the current digest",
 }
 
 

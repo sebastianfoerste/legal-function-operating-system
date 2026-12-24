@@ -188,7 +188,8 @@ def _load_valid_requests(
 
 APPROVALS_HELP = (
     "JSON file mapping a request id to a documented share approval: approved_by, note and the "
-    f"share_digest that '{PROG} triage' prints (see docs/CLI.md)."
+    f"share_digest that '{PROG} triage' prints for the request with the same --policy (see "
+    "docs/CLI.md)."
 )
 
 
@@ -642,8 +643,8 @@ def command_parser() -> argparse.ArgumentParser:
         "--approvals",
         metavar="PATH",
         help=(
-            "Count the share approvals in this file: released, covering an earlier version, or "
-            "without a digest. " + APPROVALS_HELP
+            "Count the share approvals in this file: released, not matching the current digest, "
+            "or without a digest. " + APPROVALS_HELP
         ),
     )
     _add_format(board, out="board-pack.md and board-pack.json")

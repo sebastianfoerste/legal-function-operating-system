@@ -129,7 +129,8 @@ there: the string `"no"` would count as true, and a single string of facts would
 split into characters.
 
 The shared space releases `deadline` and `awaiting_business_input` to the requester, so a
-[share approval](CLI.md#share-approvals) covers both: changing one ends the approval.
+[share approval](CLI.md#share-approvals) covers both: once one of them changes, the approval
+no longer matches the request and releases nothing.
 
 A field whose name is close to a request field, such as `valueBand` or
 `uncapped_liabilty`, is rejected, because its value would otherwise be ignored

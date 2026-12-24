@@ -5320,6 +5320,21 @@ DIGEST_DECISION_4 = (
     "A test records which fields `decide()` reads, for requests without a type too, so a tenth "
     "one cannot be read without joining the digest.",
 )
+DIGEST_DECISION_6 = (
+    "| `stale` | Another digest is recorded | approval does not match the current digest: the "
+    "request, the policy or the rules differ from what was approved | withheld |",
+    "| `unverifiable` | No digest is recorded | approval records no digest; approve again "
+    "against the current digest | withheld |",
+    "The digest covers the policy, so `triage` and the command that reads the approvals need "
+    "the same `--policy`.",
+    "A digest taken under another policy or for another request is `stale` as well, although "
+    "nothing changed: the code sees that two digests differ, not why.",
+)
+DIGEST_BINDING_SHOWS = (
+    "The binding shows that the request, the policy or the rules differ from what the approval "
+    "recorded.",
+    "It does not show which of them differs, when it changed or who recorded the approval.",
+)
 DIGEST_NOTE_OPENING = (
     "Note (2026-12-24): what the review of pull request #77 corrected.",
     "An independent review of that day led to these corrections, and the owner's delegate "
@@ -5340,10 +5355,16 @@ class DigestRecordTest(unittest.TestCase):
 
     def test_the_corrected_decisions_are_held(self) -> None:
         items = _numbered_items(_section(self.text, "Decision"))
-        for number, sentences in (("3", DIGEST_DECISION_3), ("4", DIGEST_DECISION_4)):
+        items["consequences"] = _flat(_section(self.text, "Consequences"))
+        for place, sentences in (
+            ("3", DIGEST_DECISION_3),
+            ("4", DIGEST_DECISION_4),
+            ("6", DIGEST_DECISION_6),
+            ("consequences", DIGEST_BINDING_SHOWS),
+        ):
             for sentence in sentences:
                 with self.subTest(sentence):
-                    self.assertEqual(items[number].count(sentence), 1)
+                    self.assertEqual(items[place].count(sentence), 1)
 
     def test_the_one_note_ends_the_record(self) -> None:
         self.assertEqual(re.findall(r"^Note \((.+?)\):", self.text, re.M), ["2026-12-24"])
@@ -5351,6 +5372,27 @@ class DigestRecordTest(unittest.TestCase):
         self.assertNotIn("\n## ", note)
         self.assertTrue(_prose(note).startswith(" ".join(DIGEST_NOTE_OPENING)))
         self.assertEqual(re.findall("[\u2013\u2014]", self.text), [])
+
+    def test_no_record_says_that_a_mismatch_is_a_change(self) -> None:
+        # The code sees that two digests differ. Only the note of the review quotes the words
+        # it replaced.
+        overview = _flat((ROOT / "docs" / "OVERVIEW.md").read_text(encoding="utf-8"))
+        self.assertEqual(
+            overview.count(
+                "The digests show that a policy, a request or the rules differ from what was "
+                "approved, not which value differs or when it changed."
+            ),
+            1,
+        )
+        names = ["CHANGELOG.md", "CONTRIBUTING.md", "contracts/README.md"]
+        names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "docs").glob("*.md"))]
+        names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "src").rglob("*.py"))]
+        texts = {name: (ROOT / name).read_text(encoding="utf-8") for name in names}
+        texts[DIGEST_RECORD] = self.text.split("\nNote (2026-12-24):", 1)[0]
+        for name, text in texts.items():
+            for words in ("covers an earlier version", "covering an earlier version", "predates digest"):
+                with self.subTest(name, words=words):
+                    self.assertNotIn(words, _flat(text))
 
     def test_the_rule_steps_name_the_status_rule(self) -> None:
         contributing = _flat((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"))
