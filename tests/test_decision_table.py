@@ -228,14 +228,119 @@ class DecisionTableTests(unittest.TestCase):
         raw["routing"]["by_type"]["a|b"] = "Queue | one\nmore"
         raw["risk"]["elevated_types"] = []
         markdown = render_decision_table_markdown(build_decision_table(parse_policy(raw)))
-        self.assertIn("_Policy: Line # one_", markdown)
-        self.assertIn("\nTwo ## lines\n", markdown)
-        self.assertIn("| a\\|b | Queue \\| one more |", markdown)
+        self.assertIn('_Policy: "Line\\n# one"_', markdown)
+        self.assertIn('\n"Two\\n\\n## lines"\n', markdown)
+        self.assertIn('| a\\|b | "Queue \\| one\\nmore" |', markdown)
         self.assertNotIn("Request type ", _section(markdown, "Risk"))
         for block in markdown.split("\n\n"):
             if block.startswith("|"):
                 cells = {len(re.findall(r"(?<!\\)\|", line)) for line in block.splitlines()}
                 self.assertEqual(len(cells), 1, block)
+
+
+def _places(value: Any, place: tuple[Any, ...] = ()) -> Iterator[tuple[Any, ...]]:
+    """The place of every text in a policy document, and of every request type it routes."""
+
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if place == ("routing", "by_type"):
+                yield (*place, key, "the type")
+            yield from _places(inner, (*place, key))
+    elif isinstance(value, list):
+        for index, inner in enumerate(value):
+            yield from _places(inner, (*place, index))
+    elif isinstance(value, str) and place != ("schema",):
+        yield place
+
+
+def _with_text(document: dict[str, Any], place: tuple[Any, ...], hidden: str) -> tuple[str, dict[str, Any]]:
+    """The policy with ``hidden`` behind the text at ``place``, and that text.
+
+    A value band is a name that the thresholds repeat, so it changes everywhere.
+    """
+
+    if place[-1] == "the type":
+        changed = copy.deepcopy(document)
+        types = changed["routing"]["by_type"]
+        changed["routing"]["by_type"] = {
+            name + hidden if name == place[-2] else name: queue for name, queue in types.items()
+        }
+        return place[-2], changed
+    text: Any = document
+    for key in place:
+        text = text[key]
+
+    def write(value: Any, here: tuple[Any, ...] = ()) -> Any:
+        if isinstance(value, dict):
+            return {key: write(inner, (*here, key)) for key, inner in value.items()}
+        if isinstance(value, list):
+            return [write(inner, (*here, index)) for index, inner in enumerate(value)]
+        same_band = text in document["value_bands"] and value == text
+        return value + hidden if here == place or same_band else value
+
+    return text, write(document)
+
+
+class NamesAsTheRulesMatchThem(unittest.TestCase):
+    """The Markdown never prints a name that the rules do not match (note of 2026-12-24)."""
+
+    def show(self, raw: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        table = build_decision_table(parse_policy(raw))
+        return render_decision_table_markdown(table), table
+
+    def test_a_type_with_a_space_behind_it_is_not_printed_as_the_type(self) -> None:
+        raw = copy.deepcopy(default_policy().to_dict())
+        types = raw["routing"]["by_type"]
+        types["dispute "] = types.pop("dispute")
+        types["vendor  contract"], types["vendor\ncontract"] = "Q1", "Q2"
+        raw["risk"]["elevated_types"][0] = "corporate "
+        markdown, table = self.show(raw)
+        for row in (
+            '| "dispute\\u0020" | Litigation |',
+            '| "vendor\\u0020\\u0020contract" | Q1 |',
+            '| "vendor\\ncontract" | Q2 |',
+            "| MEDIUM | Request type \"corporate\\u0020\" | Type 'corporate\\u0020' carries "
+            "elevated baseline risk. |",
+        ):
+            self.assertEqual(markdown.count(f"\n{row}\n"), 1, row)
+        self.assertNotIn("| dispute |", markdown)
+        # The rules give a request of type "dispute" and "corporate" what the table says.
+        policy = parse_policy(raw)
+        self.assertEqual(decide({"type": "dispute"}, policy).queue, "General")
+        self.assertEqual(decide({"type": "dispute "}, policy).queue, "Litigation")
+        self.assertEqual(decide({"type": "corporate"}, policy).risk, "LOW")
+        # The JSON keeps the names exactly.
+        self.assertIn({"request": "dispute ", "queue": "Litigation"}, table["routing"])
+        self.assertIn("Request type corporate ", [row["when"] for row in table["risk"]])
+
+    def test_every_text_of_the_policy_is_spelled_out_where_it_is_printed(self) -> None:
+        document = POLICY.to_dict()
+        plain, _ = self.show(document)
+        places = list(_places(document))
+        self.assertGreater(len(places), 40)
+        for place in places:
+            for hidden, escape in ((" ", "\\u0020"), ("\u200b", "\\u200b"), ("\n", "\\n")):
+                text, raw = _with_text(document, place, hidden)
+                markdown, table = self.show(raw)
+                with self.subTest(place, hidden=escape):
+                    self.assertIn(f"{text}{escape}", markdown)
+                    self.assertNotIn("\u200b", markdown)
+                    # Each line that changed shows why; the table keeps its shape.
+                    lines, before = markdown.splitlines(), plain.splitlines()
+                    self.assertEqual(len(lines), len(before))
+                    changed = [new for new, old in zip(lines, before, strict=True) if new != old]
+                    changed = [line for line in changed if not line.startswith("_Policy digest: ")]
+                    self.assertTrue(changed)
+                    for line in changed:
+                        self.assertIn(f"{text}{escape}", line)
+                    self.assertEqual(table["policy_document"], raw)
+
+    def test_a_blank_elevated_type_and_a_missing_one_are_told_apart(self) -> None:
+        raw = copy.deepcopy(default_policy().to_dict())
+        raw["risk"]["elevated_types"] = ["", " ", "  "]
+        section = _section(self.show(raw)[0], "Risk")
+        for label in ("(no type)", '"\\u0020"', '"\\u0020\\u0020"'):
+            self.assertEqual(section.count(f"| Request type {label} |"), 1, label)
 
 
 class PolicyShowCommand(unittest.TestCase):

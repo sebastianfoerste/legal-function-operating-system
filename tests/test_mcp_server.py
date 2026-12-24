@@ -111,6 +111,21 @@ class ToolFunctionTests(unittest.TestCase):
             self.assertIn("not valid JSON", stderr.getvalue())
             self.assertIn("The server was not started.", stderr.getvalue())
 
+    def test_a_type_that_does_not_read_as_itself_is_named_at_start(self):
+        policy = _custom_policy()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            for name, notes in (("dispute", 0), ("dispute ", 1)):
+                policy["routing"]["by_type"][name] = "Litigation"
+                path.write_text(json.dumps(policy), encoding="utf-8")
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    mcp_server.configure(["--policy", str(path)])
+                self.assertEqual(
+                    stderr.getvalue().count(f'note: {path}: routing.by_type: "dispute\\u0020" has'), notes
+                )
+                self.assertEqual(len(stderr.getvalue().splitlines()), notes)
+
     def test_without_options_the_bundled_policy_applies(self):
         self.assertIsNone(mcp_server.configure([]).policy)
         self.assertEqual(_queue(mcp_server.triage_requests(_data("sample_requests.json"))), "Commercial")

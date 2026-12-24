@@ -44,7 +44,11 @@ needs one form.
    start with `x_` or `_`. A sign-off noted in such a key therefore does not change the digest
    it names. A policy without a canonical form is refused when it is read, with the place of
    the problem. `triage`, `board-pack`, `policy show`, `validate --coverage` and the MCP tools
-   `triage_requests` and `board_pack` give the name of the policy and this digest.
+   `triage_requests` and `board_pack` give the name of the policy and this digest. The
+   Markdown of `policy show` and `validate --coverage` prints a text of the policy that would
+   not read as itself, because of white space or an invisible character, in quotation marks
+   with that character as an escape, so nobody signs off a name the rules do not match. A
+   request type with such a character stays valid, and a note on standard error names it.
 3. **The rules carry a version.** `RULES_VERSION` in `src/legal_function_os/rules.py` is a
    whole number that goes up with every change of what `decide()` returns for some request and
    policy, a wording included. A test compares the decisions for more than 20,000 requests
@@ -167,6 +171,11 @@ this record's change yet, so the sentences above are corrected in place.
 - **Rules version 1 is what the first release with it will hold.** No release carries
   `RULES_VERSION`, so the wordings below changed under version 1 and the decisions were
   recorded for it again.
+- **Decision 2, names as the rules match them.** The last two sentences are new. The table
+  dropped white space at the ends of a name and joined a run of it, so it printed the type
+  `dispute` for one with a space behind it, while a request of type `dispute` went to the
+  queue for unknown types. The JSON was exact and is unchanged. Letters that look alike, such
+  as a Latin and a Cyrillic one, are still printed as they are.
 - **Decision 3, what the test holds.** It said that the test compares the decisions for more
   than 5,000 requests. Those were made under the policy of the test vector alone, and nearly
   all of them gave a value band and an urgency. A dispute rule, a rule for a type that policy

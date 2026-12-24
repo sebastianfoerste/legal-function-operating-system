@@ -5,6 +5,11 @@ the routing table, the service levels, the referrals and escalations, and the ru
 policy sets, with the policy digest. The values are read from the policy and the texts
 from ``rules.py``; tests compare every row with ``rules.decide``.
 
+The JSON holds each text of the policy exactly. The Markdown prints one that a reader could
+take for another, such as a request type with a space behind it, in quotation marks and with
+that character spelled out (``visible_text.py``), so nobody signs off a name the rules do
+not match.
+
 A sign-off is recorded by the person who gives it, in a key of their own in the policy
 file. Such a key is not part of the digest, so the note leaves the digest it names
 unchanged. The table records no sign-off.
@@ -12,10 +17,12 @@ unchanged. The table records no sign-off.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from legal_function_os.approval_matrix import _md_cell, _md_line, _type_label, approval_ladder
-from legal_function_os.policy import Policy, policy_digest
+from legal_function_os.policy import Policy, parse_policy, policy_digest
 from legal_function_os.rules import (
     AI_GOVERNANCE,
     AI_PRIVACY_SPECIALIST,
@@ -36,6 +43,7 @@ from legal_function_os.rules import (
     assess_priority,
     elevated_reason,
 )
+from legal_function_os.visible_text import escaped, quoted
 
 SCHEMA = "legal-function-os.decision-table.v1"
 RISKS = ("LOW", "MEDIUM", "HIGH")
@@ -66,6 +74,10 @@ def _dispute_from(band: str) -> str:
     return f'A dispute at value band "{band}" or above'
 
 
+# How a text of the policy is written into the table.
+Written = Callable[[str], str]
+
+
 def _approval(policy: Policy) -> list[dict[str, Any]]:
     ladder = approval_ladder(policy)
     following = [step["adds"] for step in ladder[1:]] + [None]
@@ -75,62 +87,60 @@ def _approval(policy: Policy) -> list[dict[str, Any]]:
     ]
 
 
-def _risk(policy: Policy) -> list[dict[str, str]]:
-    rows = [
+def _policy_rows(policy: Policy, alone: Written, inside: Written) -> dict[str, Any]:
+    """Every part of the table that holds a text of the policy.
+
+    ``alone`` writes a text that stands for itself, such as the name of a queue, and
+    ``inside`` one that a sentence of the table puts between quotation marks.
+    """
+
+    high, medium = policy.high_risk_from, policy.medium_risk_from
+    dispute_high, awareness = policy.dispute_high_risk_from, policy.board_awareness_from
+    risk = [
         ("HIGH", "Personal data transferred outside the EEA", TRANSFER_REASON),
-        ("HIGH", _from(policy.high_risk_from.value_band), policy.high_risk_from.text),
+        ("HIGH", _from(inside(high.value_band)), alone(high.text)),
         ("HIGH", "Uncapped liability", UNCAPPED_REASON),
-        (
-            "HIGH",
-            _dispute_from(policy.dispute_high_risk_from.value_band),
-            policy.dispute_high_risk_from.text,
-        ),
-        ("MEDIUM", _from(policy.medium_risk_from.value_band), policy.medium_risk_from.text),
+        ("HIGH", _dispute_from(inside(dispute_high.value_band)), alone(dispute_high.text)),
+        ("MEDIUM", _from(inside(medium.value_band)), alone(medium.text)),
         ("MEDIUM", "Personal data processed", PERSONAL_DATA_REASON),
         *(
-            ("MEDIUM", f"Request type {_type_label(name)}", elevated_reason(name))
+            ("MEDIUM", f"Request type {_type_label(alone(name))}", elevated_reason(inside(name)))
             for name in policy.elevated_types
         ),
         ("LOW", "Otherwise", LOW_RISK_REASON),
     ]
-    return [{"risk": risk, "when": when, "reason": reason} for risk, when, reason in rows]
-
-
-def build_decision_table(policy: Policy) -> dict[str, Any]:
-    """Everything ``policy`` and the rules decide, with the digest of the policy."""
-
     return {
-        "schema": SCHEMA,
-        "policy": policy.name,
-        "description": policy.description,
-        "policy_digest": policy_digest(policy),
-        "rules_version": RULES_VERSION,
-        "value_bands": list(policy.value_bands),
-        "approval": _approval(policy),
-        "risk": _risk(policy),
-        "priority": [
-            {"urgency": urgency}
-            | {risk: assess_priority({"urgency": urgency}, risk) for risk in RISKS}
-            for urgency in URGENCIES
-        ],
+        "policy": alone(policy.name),
+        "description": alone(policy.description),
+        "value_bands": [alone(band) for band in policy.value_bands],
+        "approval": _approval(
+            replace(
+                policy,
+                legal_ops_lead_from=inside(policy.legal_ops_lead_from),
+                general_counsel_from=inside(policy.general_counsel_from),
+                board_note_from=inside(policy.board_note_from),
+            )
+        ),
+        "risk": [{"risk": level, "when": when, "reason": reason} for level, when, reason in risk],
         "routing": [
-            *({"request": name, "queue": queue} for name, queue in policy.routing.items()),
-            {"request": "A type that is not listed, or none", "queue": policy.unknown_type_queue},
+            *(
+                {"request": alone(name), "queue": alone(queue)}
+                for name, queue in policy.routing.items()
+            ),
+            {
+                "request": "A type that is not listed, or none",
+                "queue": alone(policy.unknown_type_queue),
+            },
             {
                 "request": "Any request with a non-EEA transfer",
-                "queue": policy.non_eea_transfer_queue,
+                "queue": alone(policy.non_eea_transfer_queue),
             },
         ],
-        "sla": [
-            {
-                "priority": priority,
-                "response_hours": target.response_hours,
-                "resolution_days": target.resolution_days,
-            }
-            for priority, target in policy.sla.items()
-        ],
         "external_counsel": [
-            {"when": _dispute_from(policy.dispute_counsel_from), "referral": LITIGATION_COUNSEL},
+            {
+                "when": _dispute_from(inside(policy.dispute_counsel_from)),
+                "referral": LITIGATION_COUNSEL,
+            },
             {"when": f"Request type {' or '.join(CORPORATE_TYPES)}", "referral": CORPORATE_COUNSEL},
             {
                 "when": f"Request type {AI_GOVERNANCE} with a non-EEA transfer",
@@ -146,16 +156,48 @@ def build_decision_table(policy: Policy) -> dict[str, Any]:
                 "board_attention": "no",
             },
             {
-                "when": _from(policy.board_awareness_from.value_band),
-                "escalation": policy.board_awareness_from.text,
+                "when": _from(inside(awareness.value_band)),
+                "escalation": alone(awareness.text),
                 "board_attention": "yes",
             },
             {
                 "when": "Every dispute",
                 "escalation": DISPUTE_ESCALATION,
-                "board_attention": f'from value band "{policy.dispute_board_attention_from}"',
+                "board_attention": f'from value band "{inside(policy.dispute_board_attention_from)}"',
             },
         ],
+    }
+
+
+def build_decision_table(policy: Policy) -> dict[str, Any]:
+    """Everything ``policy`` and the rules decide, with the digest of the policy."""
+
+    rows = _policy_rows(policy, str, str)
+    return {
+        "schema": SCHEMA,
+        "policy": rows["policy"],
+        "description": rows["description"],
+        "policy_digest": policy_digest(policy),
+        "rules_version": RULES_VERSION,
+        "value_bands": rows["value_bands"],
+        "approval": rows["approval"],
+        "risk": rows["risk"],
+        "priority": [
+            {"urgency": urgency}
+            | {risk: assess_priority({"urgency": urgency}, risk) for risk in RISKS}
+            for urgency in URGENCIES
+        ],
+        "routing": rows["routing"],
+        "sla": [
+            {
+                "priority": priority,
+                "response_hours": target.response_hours,
+                "resolution_days": target.resolution_days,
+            }
+            for priority, target in policy.sla.items()
+        ],
+        "external_counsel": rows["external_counsel"],
+        "escalations": rows["escalations"],
         "rules_in_code": list(RULES_IN_CODE),
         "sign_off": SIGN_OFF_NOTE,
         # What the digest is computed from (docs/adr/0016-digests-and-share-approvals.md).
@@ -173,6 +215,9 @@ def _rows(headings: tuple[str, ...], rows: list[tuple[Any, ...]]) -> list[str]:
 
 
 def render_decision_table_markdown(table: dict[str, Any]) -> str:
+    # The rows are written once more from the policy, with what a reader cannot see spelled
+    # out: in the finished sentence of a row its texts can no longer be told from the rest.
+    table = table | _policy_rows(parse_policy(table["policy_document"]), quoted, escaped)
     lines = [
         "# Decision table",
         "",
@@ -181,7 +226,7 @@ def render_decision_table_markdown(table: dict[str, Any]) -> str:
         f"_Policy digest: `{table['policy_digest']}`_",
         "",
     ]
-    if table["description"].strip():
+    if table["description"]:
         lines += [_md_line(table["description"]), ""]
     lines += [
         "Value bands, lowest first: " + ", ".join(_md_line(band) for band in table["value_bands"]) + ".",

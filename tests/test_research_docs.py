@@ -5307,6 +5307,12 @@ RELEASE_0_4_0_NOTE = (
 
 
 # What the review of 2026-12-24 corrected in ADR 0016, by the decision it stands in.
+DIGEST_DECISION_2 = (
+    "The Markdown of `policy show` and `validate --coverage` prints a text of the policy that "
+    "would not read as itself, because of white space or an invisible character, in quotation "
+    "marks with that character as an escape, so nobody signs off a name the rules do not match.",
+    "A request type with such a character stays valid, and a note on standard error names it.",
+)
 DIGEST_DECISION_3 = (
     "A test compares the decisions for more than 20,000 requests under three policies with a "
     "recorded digest and fails when they change under the same number.",
@@ -5357,6 +5363,7 @@ class DigestRecordTest(unittest.TestCase):
         items = _numbered_items(_section(self.text, "Decision"))
         items["consequences"] = _flat(_section(self.text, "Consequences"))
         for place, sentences in (
+            ("2", DIGEST_DECISION_2),
             ("3", DIGEST_DECISION_3),
             ("4", DIGEST_DECISION_4),
             ("6", DIGEST_DECISION_6),

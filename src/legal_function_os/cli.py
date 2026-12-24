@@ -84,6 +84,7 @@ from legal_function_os.policy import (
     load_policy,
     policy_digest,
     render_policy_json,
+    type_notes,
 )
 from legal_function_os.policy_coverage import build_policy_coverage, render_coverage_markdown
 from legal_function_os.policy_init import InterviewError, run_interview
@@ -146,7 +147,10 @@ def _read_json(path: str, what: str) -> Any:
 
 
 def _load_policy(path: str | None) -> Policy:
-    """Read and check a policy file, printing every problem; None is the bundled default."""
+    """Read and check a policy file, printing every problem; None is the bundled default.
+
+    A request type that would not read as itself is no problem, and it is named in a note.
+    """
 
     try:
         policy = load_policy(path)
@@ -160,6 +164,8 @@ def _load_policy(path: str | None) -> Policy:
         raise _Failure(2) from None
     if path is not None:
         print(f"note: applying policy {policy.name!r} from {path}", file=sys.stderr)
+        for note in type_notes(policy):
+            print(f"note: {note}", file=sys.stderr)
     return policy
 
 

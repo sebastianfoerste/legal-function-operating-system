@@ -10,6 +10,9 @@ The request types are the ones of the routing table and one that is not in it. A
 that needs a type the table lacks is therefore listed as not reached, although the rules
 still give it to a request that names the type (``validate`` warns about such a request
 and triage flags it). Deterministic; it reads no requests and decides nothing.
+
+As in the decision table, the JSON holds each text of the policy exactly, and the Markdown
+spells out what a reader cannot see in one (``visible_text.py``).
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from legal_function_os.rules import (
     URGENCIES,
     decide,
 )
+from legal_function_os.visible_text import escaped, quoted
 
 SCHEMA = "legal-function-os.policy-coverage.v1"
 FLAGS = ("personal_data", "non_eea_transfer", "uncapped_liability", "sla_breached")
@@ -94,6 +98,13 @@ def _outcomes(policy: Policy) -> list[tuple[str, str]]:
     return [(group, name) for group in GROUPS for name in names[group]]
 
 
+# What stands before and after the one text of the policy in the reason of ``_why_not``.
+_BEFORE_THE_QUEUE = 'That request goes to the queue "'
+_AFTER_THE_QUEUE = (
+    '" for unknown types, unless it has a non-EEA transfer, and is flagged for manual triage.'
+)
+
+
 def _why_not(policy: Policy, outcome: tuple[str, str]) -> str:
     """Why no combination reaches ``outcome``: the types it needs, where a type is the reason."""
 
@@ -108,10 +119,18 @@ def _why_not(policy: Policy, outcome: tuple[str, str]) -> str:
     types = " or ".join(f'"{name}"' for name in needed)
     return (
         f"It needs a request of type {types}, which the routing table does not have. The "
-        "rules still give it to a request that names the type. That request goes to the "
-        f'queue "{policy.unknown_type_queue}" for unknown types, unless it has a non-EEA '
-        "transfer, and is flagged for manual triage."
+        "rules still give it to a request that names the type. "
+        f"{_BEFORE_THE_QUEUE}{policy.unknown_type_queue}{_AFTER_THE_QUEUE}"
     )
+
+
+def _shown_reason(reason: str) -> str:
+    """A reason of ``_why_not`` as the Markdown prints it."""
+
+    start, before, rest = reason.partition(_BEFORE_THE_QUEUE)
+    if not before:
+        return reason
+    return start + before + escaped(rest.removesuffix(_AFTER_THE_QUEUE)) + _AFTER_THE_QUEUE
 
 
 def build_policy_coverage(policy: Policy) -> dict[str, Any]:
@@ -145,7 +164,7 @@ def render_coverage_markdown(coverage: dict[str, Any]) -> str:
     lines = [
         "# Policy coverage",
         "",
-        f"_Policy: {_md_line(coverage['policy'])}_",
+        f"_Policy: {_md_line(quoted(coverage['policy']))}_",
         "",
         f"_Policy digest: `{coverage['policy_digest']}`_",
         "",
@@ -159,14 +178,15 @@ def render_coverage_markdown(coverage: dict[str, Any]) -> str:
     ]
     if missing:
         lines += [
-            f"- {GROUPS[item['group']]} \"{_md_line(item['outcome'])}\": {_md_line(item['reason'])}"
+            f"- {GROUPS[item['group']]} \"{_md_line(escaped(item['outcome']))}\": "
+            f"{_md_line(_shown_reason(item['reason']))}"
             for item in missing
         ]
     else:
         lines.append("Every queue, approval tier, referral and escalation is reached.")
     lines += ["", "## All outcomes", "", "| Kind | Outcome | Reached |", "| --- | --- | --- |"]
     lines += [
-        f"| {GROUPS[item['group']]} | {_md_cell(item['outcome'])} | {'yes' if item['reached'] else 'no'} |"
+        f"| {GROUPS[item['group']]} | {_md_cell(quoted(item['outcome']))} | {'yes' if item['reached'] else 'no'} |"
         for item in coverage["outcomes"]
     ]
     return "\n".join(lines) + "\n"

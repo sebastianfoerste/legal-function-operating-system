@@ -34,6 +34,7 @@ from legal_function_os.policy import (
     load_policy,
     parse_policy,
     policy_digest,
+    type_notes,
 )
 from legal_function_os.rules import RULES_VERSION, decide
 from legal_function_os.shared_space import share_digest
@@ -171,12 +172,15 @@ def configure(argv: list[str] | None = None) -> argparse.Namespace:
     args = parse_args(argv)
     if args.policy:
         try:
-            set_server_policy(load_policy(args.policy))
+            policy = load_policy(args.policy)
         except PolicyError as exc:
             for problem in exc.problems:
                 print(f"error: {exc.source}: {problem}", file=sys.stderr)
             print("The policy cannot be applied. The server was not started.", file=sys.stderr)
             raise SystemExit(2) from None
+        for note in type_notes(policy):
+            print(f"note: {note}", file=sys.stderr)
+        set_server_policy(policy)
     return args
 
 

@@ -44,6 +44,7 @@ from legal_function_os.design_tokens import TOKENS_CSS
 from legal_function_os.policy import Policy, PolicyError, default_policy
 from legal_function_os.rules import URGENCIES
 from legal_function_os.validation import EXTENSION_PREFIXES, request_schema
+from legal_function_os.visible_text import IGNORABLE
 
 SCHEMA = "legal-function-os.intake-page.v1"
 QUESTIONS_SCHEMA = "legal-function-os.intake-questions.v1"
@@ -86,14 +87,6 @@ WHITESPACE = (
 )
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _SPACES = re.compile("[" + re.escape(WHITESPACE) + "]+")
-# Default-ignorable code points outside general category Cf: a combining grapheme joiner,
-# Hangul fillers, Khmer and Mongolian inherent vowels and selectors, variation selectors
-# and the reserved ones. None is drawn, or each draws a blank. A fixed list, so what reads
-# the same does not depend on the Unicode tables of the Python version.
-_IGNORABLE = re.compile(
-    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0"
-    "\ufff0-\ufff8\U000e0000-\U000e0fff]"
-)
 _SLUG = re.compile("[^A-Za-z0-9]+")
 
 GUIDANCE_SCHEMA = "legal-function-os.intake-guidance.v1"
@@ -134,9 +127,9 @@ class IntakeQuestionsError(ValueError):
 def _looks(text: str) -> str:
     """Text as it reads on the page: runs of whitespace are one space, and invisible
     characters are gone: format characters (a zero-width space, a byte order mark) and
-    the other default-ignorable ones (``_IGNORABLE``)."""
+    the other default-ignorable ones (``visible_text.IGNORABLE``)."""
 
-    visible = _IGNORABLE.sub("", "".join(c for c in text if unicodedata.category(c) != "Cf"))
+    visible = IGNORABLE.sub("", "".join(c for c in text if unicodedata.category(c) != "Cf"))
     return _SPACES.sub(" ", visible).strip(" ")
 
 

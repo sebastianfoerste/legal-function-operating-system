@@ -24,6 +24,7 @@ from typing import Any
 
 from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
 from legal_function_os.canonical import canonical_digest, canonical_problems
+from legal_function_os.visible_text import quoted, reads_as_itself
 
 SCHEMA_ID = "legal-function-os.policy.v1"
 SCHEMA_URL = (
@@ -153,6 +154,24 @@ def policy_digest(policy: Policy) -> str:
     """
 
     return canonical_digest(policy.to_dict())
+
+
+def type_notes(policy: Policy) -> list[str]:
+    """A note for each request type of the policy that would not read as itself.
+
+    Such a type is valid and is matched exactly, and it is seldom meant: a request of type
+    "corporate" is not one of type "corporate" with a space behind it.
+    """
+
+    places = {"routing.by_type": policy.routing, "risk.elevated_types": policy.elevated_types}
+    return [
+        f"{policy.source}: {place}: {quoted(name)} has white space or an invisible character, "
+        "shown here as an escape; the rules match a request type exactly, so a request needs "
+        "the same characters in its type"
+        for place, names in places.items()
+        for name in dict.fromkeys(names)
+        if not reads_as_itself(name)
+    ]
 
 
 # --- Checking ----------------------------------------------------------------

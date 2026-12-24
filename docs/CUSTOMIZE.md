@@ -100,6 +100,13 @@ levels, the routing table, the referrals, the escalations, and the rules that st
 [`examples/decision-table.md`](../examples/decision-table.md) shows the default policy. Give
 it to the person who approves your thresholds.
 
+The table prints each name of the policy as the rules match it. A text that would not read as
+itself is put in quotation marks with the character spelled out as an escape: white space at
+either end, a run of white space, a tab, a line break or any other white space than a plain
+space, a control character or an invisible one. The type `dispute` with a space behind it is
+another type than `dispute`, and the table shows it as `"dispute\u0020"`. The report of
+`validate --coverage` does the same. The JSON of both holds every text exactly.
+
 The table carries the policy digest, a SHA-256 over every value the policy sets. The same
 digest is printed by `triage`, `board-pack` and `validate --coverage`, so an output can be
 traced to the thresholds that were approved. Any change to a value, a queue name or a
@@ -155,6 +162,11 @@ The policy cannot be applied. Nothing was written.
 - Every value must have a digest that another program computes the same way: no unpaired
   surrogate in a text, no request type with a character above U+FFFF (an emoji, for
   example) and no whole number beyond 9007199254740991.
+- A request type in `routing.by_type` or `risk.elevated_types` with such white space or an
+  invisible character is accepted and matched exactly. Because it is seldom meant, a note on
+  standard error names it: `note: policy.json: routing.by_type: "dispute\u0020" has white
+  space or an invisible character, shown here as an escape; the rules match a request type
+  exactly, so a request needs the same characters in its type`.
 - Keys starting with `x_` or `_` are yours (for example `"x_approved_by": "GC, 2026-10-01"`),
   and `"$schema"` may point an editor at the published schema.
 

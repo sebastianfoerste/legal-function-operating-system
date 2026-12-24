@@ -20,7 +20,9 @@ legal-function-os [--version] COMMAND [options]
 Each command prints Markdown, or JSON with `--format json`. With `--out DIR` it writes the
 same artifacts as files instead. `--policy PATH` applies your own value bands, queues,
 service levels and thresholds instead of the bundled illustrative policy
-([docs/CUSTOMIZE.md](CUSTOMIZE.md)). `--input PATH` takes a JSON array, a `.csv` file with
+([docs/CUSTOMIZE.md](CUSTOMIZE.md)); a note on standard error names the policy, and each
+request type in it with white space or an invisible character that is easy to miss
+([what is noted](CUSTOMIZE.md#how-a-policy-is-checked)). `--input PATH` takes a JSON array, a `.csv` file with
 one request per row, or `-` for JSON on standard input ([docs/INPUT_FORMAT.md](INPUT_FORMAT.md)).
 Without `--input`, the bundled synthetic requests are used.
 
@@ -35,7 +37,7 @@ Without `--input`, the bundled synthetic requests are used.
 | `capacity` | Compare capacity scenarios and name the binding constraint | `--scenarios PATH` (required with `--input`), `--out DIR` |
 | `control-tower` | Business-time SLAs, waiting time and value from a service-event ledger, in either of its two formats ([ADR 0015](adr/0015-ledger-closed-without-completion.md)) | `--events PATH` and `--config PATH` (both required with `--input`), `--out DIR` |
 | `approval-matrix` | Who must sign off for each value band and risk level, from the rules and the policy, with each request placed in its cell. With `--policy` and no `--input`, no request is placed | `--out DIR` (writes `approval-matrix.md`, `.json` and `.html`) |
-| `policy` | `policy show` prints the rules a policy applies as a table to sign off: approval matrix, risk, priority, service levels, routing, referrals, escalations and the rules that stay in code, with the policy digest | `--out DIR` (writes `decision-table.md` and `.json`); no `--input` |
+| `policy` | `policy show` prints the rules a policy applies as a table to sign off: approval matrix, risk, priority, service levels, routing, referrals, escalations and the rules that stay in code, with the policy digest. A name that would not read as itself, such as one with a space behind it, is printed in quotation marks with an escape ([how](CUSTOMIZE.md#sign-off-and-the-policy-digest)) | `--out DIR` (writes `decision-table.md` and `.json`); no `--input` |
 | `init` | Write a policy file from a short interview | `--out PATH` (default `policy.json`), `--defaults`, `--force`; no `--input` |
 
 Examples:
@@ -158,7 +160,8 @@ Input that breaks the request contract is rejected
 rather than decided. `triage_requests` and `board_pack` name the policy they applied and
 its digest. The tools take data, never file paths: the model calling the server
 does not choose what the process reads. Your own policy applies either to every call, with
-`--policy PATH` read once at start, or per call as an inline `policy` object in the format
+`--policy PATH` read once at start (a request type that is easy to misread is named on
+standard error then), or per call as an inline `policy` object in the format
 `legal-function-os init` writes; an inline policy wins, and one that cannot be applied is
 rejected like any other bad input. It needs the optional extra, which is pinned to
 `mcp>=1.30,<2`; [ADR 0002](adr/0002-mcp-2x-path.md) records why. The package is not on
