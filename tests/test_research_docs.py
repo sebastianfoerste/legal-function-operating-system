@@ -5375,6 +5375,8 @@ DIGEST_SURROGATES = (
 )
 # The entries of the same day on files a command cannot read and outputs it cannot write.
 FILE_ENTRIES = (
+    "One that could not be opened, was not UTF-8 text or was not valid JSON stopped it with exit "
+    "status 2 after the board pack had been written; those messages are the same.",
     "Each of them is now refused with exit status 2 and a message that names the file, before "
     "anything is written, for example `error: requests.json: nested too deeply to read` or "
     "`error: policy.json: has a whole number with too many digits to read`.",
@@ -5449,6 +5451,12 @@ class DigestRecordTest(unittest.TestCase):
         for sentence in SHARE_APPROVALS_IN_THE_CLI:
             with self.subTest(sentence):
                 self.assertEqual(said.count(sentence), 1)
+        # The table of the commands says the same in short.
+        self.assertIn(
+            "`--approvals PATH` (counts the documented [share approvals](#share-approvals) of "
+            "requests in the log)",
+            reference,
+        )
 
     def test_the_records_name_the_limits_the_readers_have(self) -> None:
         # tests/test_files.py pins the messages and the exit status.

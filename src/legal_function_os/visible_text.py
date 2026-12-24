@@ -95,7 +95,7 @@ def quoted(text: str) -> str:
 _MARKUP = re.compile(
     r"\\(?=[!-/:-@\[-`{-~]|\Z)"  # a backslash that would escape what follows
     r"|[`*\[\]]"
-    r"|<(?=[A-Za-z/!?])"  # a tag, a comment or a link
+    r"|<(?=[A-Za-z/!?]|[^\s<>@]+@[^\s<>@]+>)"  # a tag, a comment, a link or a mail address
     r"|&(?=(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);)"
     r"|_+|~+"
 )

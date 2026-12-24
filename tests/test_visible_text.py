@@ -72,6 +72,9 @@ ESCAPED_MARKUP = {
     "</b>": r"\</b>",
     "<!-- draft": r"\<!-- draft",
     "<?x": r"\<?x",
+    "Legal <1st-line@x.example>": r"Legal \<1st-line@x.example>",
+    "<.a@b>": r"\<.a@b>",
+    "<#a@x.example>": r"\<#a@x.example>",
     "&copy; &#35; &#x41;": r"\&copy; \&#35; \&#x41;",
     "[a](b)": r"\[a\](b)",
     "Legal [DE]": r"Legal \[DE\]",
@@ -85,7 +88,7 @@ ESCAPED_MARKUP = {
 }
 # Texts that a renderer shows as they are.
 NO_MARKUP = (
-    *("", "ai_governance", "a__b", "50k-250k", "<50k", ">1m", "a > b < c", "R & D", "A&B"),
+    *("", "ai_governance", "a__b", "50k-250k", "<50k", "<1m>", ">1m", "a > b < c", "R & D", "A&B"),
     *("~50k", "C:\\Team", "\"dispute\\u0020\"", "# one", "- one", "1. one", "a|b"),
     *("https://x.example/legal_ops", "www.x.example", "Prüfung – Straße", "$5", "x!", "(a)"),
 )
