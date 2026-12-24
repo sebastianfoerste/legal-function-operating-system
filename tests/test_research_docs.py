@@ -5306,6 +5306,64 @@ RELEASE_0_4_0_NOTE = (
 )
 
 
+# What the review of 2026-12-24 corrected in ADR 0016, by the decision it stands in.
+DIGEST_DECISION_3 = (
+    "A test compares the decisions for more than 20,000 requests under three policies with a "
+    "recorded digest and fails when they change under the same number.",
+    "The status of a shared-space entry, `blocked` for a P1 blocker or a missed service level "
+    "and `in_review` otherwise, is not part of `decide()`; a change of that rule needs a new "
+    "`RULES_VERSION` as well.",
+)
+DIGEST_DECISION_4 = (
+    "Requests with one decision digest get one decision, its wording included: the reasons "
+    "name a missing urgency as `standard`, and the decision gives a missing type as `unknown`.",
+    "A test records which fields `decide()` reads, for requests without a type too, so a tenth "
+    "one cannot be read without joining the digest.",
+)
+DIGEST_NOTE_OPENING = (
+    "Note (2026-12-24): what the review of pull request #77 corrected.",
+    "An independent review of that day led to these corrections, and the owner's delegate "
+    "decided them.",
+    "No release holds this record's change yet, so the sentences above are corrected in place.",
+    "**Rules version 1 is what the first release with it will hold.**",
+)
+
+
+class DigestRecordTest(unittest.TestCase):
+    """ADR 0016 after the review of 2026-12-24, and the records that say the same.
+
+    tests/test_digests.py and tests/test_shared_space.py pin the behaviour.
+    """
+
+    def setUp(self) -> None:
+        self.text = (ROOT / "docs" / "adr" / DIGEST_RECORD).read_text(encoding="utf-8")
+
+    def test_the_corrected_decisions_are_held(self) -> None:
+        items = _numbered_items(_section(self.text, "Decision"))
+        for number, sentences in (("3", DIGEST_DECISION_3), ("4", DIGEST_DECISION_4)):
+            for sentence in sentences:
+                with self.subTest(sentence):
+                    self.assertEqual(items[number].count(sentence), 1)
+
+    def test_the_one_note_ends_the_record(self) -> None:
+        self.assertEqual(re.findall(r"^Note \((.+?)\):", self.text, re.M), ["2026-12-24"])
+        note = self.text[self.text.index("\nNote (2026-12-24):") :]
+        self.assertNotIn("\n## ", note)
+        self.assertTrue(_prose(note).startswith(" ".join(DIGEST_NOTE_OPENING)))
+        self.assertEqual(re.findall("[\u2013\u2014]", self.text), [])
+
+    def test_the_rule_steps_name_the_status_rule(self) -> None:
+        contributing = _flat((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"))
+        self.assertEqual(
+            contributing.count(
+                "The status of an entry in the shared space, `blocked` or `in_review`, is set in "
+                "`shared_space.py` and not by `decide()`; a change of that rule needs a new "
+                "`RULES_VERSION` as well."
+            ),
+            1,
+        )
+
+
 class PyPiDecisionTest(unittest.TestCase):
     """Decision 9 stays true once a release exists that is not the PyPI publication."""
 

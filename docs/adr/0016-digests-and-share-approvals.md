@@ -47,8 +47,11 @@ needs one form.
    `triage_requests` and `board_pack` give the name of the policy and this digest.
 3. **The rules carry a version.** `RULES_VERSION` in `src/legal_function_os/rules.py` is a
    whole number that goes up with every change of what `decide()` returns for some request and
-   policy, a wording included. A test compares the decisions for more than 5,000 requests
-   with a recorded digest and fails when they change under the same number.
+   policy, a wording included. A test compares the decisions for more than 20,000 requests
+   under three policies with a recorded digest and fails when they change under the same
+   number. The status of a shared-space entry, `blocked` for a P1 blocker or a missed service
+   level and `in_review` otherwise, is not part of `decide()`; a change of that rule needs a
+   new `RULES_VERSION` as well.
 4. **The decision digest**, `decision_digest` on every decision, is the digest of this object:
 
    ```text
@@ -60,8 +63,10 @@ needs one form.
    and `sla_breached`. Each is taken as the rules read it, and a field that is null counts as
    left out: a flag is then `false`, the value band the lowest band of the policy, the urgency
    `standard` and the type `""`. A log exported again with every default written out gives the
-   same digest. A test records which fields `decide()` reads, so a tenth one cannot be read
-   without joining the digest.
+   same digest. Requests with one decision digest get one decision, its wording included: the
+   reasons name a missing urgency as `standard`, and the decision gives a missing type as
+   `unknown`. A test records which fields `decide()` reads, for requests without a type too,
+   so a tenth one cannot be read without joining the digest.
 5. **The share digest** covers what a share approval releases. It is the digest of this object:
 
    ```text
@@ -149,3 +154,25 @@ needs one form.
 
 - Whether an approval should also expire after a time. The core reads no clock, so the
   approvals file would have to carry the date it is compared with.
+
+Note (2026-12-24): what the review of pull request #77 corrected. An independent review of
+that day led to these corrections, and the owner's delegate decided them. No release holds
+this record's change yet, so the sentences above are corrected in place.
+
+- **Rules version 1 is what the first release with it will hold.** No release carries
+  `RULES_VERSION`, so the wordings below changed under version 1 and the decisions were
+  recorded for it again.
+- **Decision 3, what the test holds.** It said that the test compares the decisions for more
+  than 5,000 requests. Those were made under the policy of the test vector alone, and nearly
+  all of them gave a value band and an urgency. A dispute rule, a rule for a type that policy
+  lacks and a rule for a request without a value band could change under the same number. The
+  test now takes the default policy and a policy whose routing table lacks the four types the
+  rules name as well, with every type, value band, urgency and flag, given and left out.
+- **Decision 3, the status rule.** The sentence on the status of a shared-space entry is new.
+  An approval releases that status, and no recorded decision shows a change of its rule.
+- **Decision 4, one digest and one decision.** A null, a missing and an empty field already
+  gave one digest, but the reasons said "urgency 'None'" for a null urgency, and the decision
+  repeated a type that was not given as `null`, as an empty text or as `unknown`.
+- **Decision 4, the fields.** The test on the fields `decide()` reads did not see what the
+  risk rules read of a request without a type, because they were given a copy of it. They now
+  read the request itself, and the test covers such requests.

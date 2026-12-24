@@ -79,6 +79,8 @@ def build_shared_space(
         decision = decide(request, policy)
         binding = _binding(approvals.get(request_id), share_digest(request, policy))
         shared = binding == "matches"
+        # Not part of decide(), and an approval releases it: a change of this rule needs a
+        # new RULES_VERSION as well (ADR 0016, Decision 3).
         blocked = decision.priority == "P1_blocker" or bool(request.get("sla_breached"))
         entries.append({
             "request_id": request_id,

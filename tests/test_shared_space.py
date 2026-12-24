@@ -9,6 +9,7 @@ from legal_function_os.board_pack import build_board_pack, render_markdown
 from legal_function_os.canonical import canonical_digest
 from legal_function_os.mcp_server import triage_requests
 from legal_function_os.policy import default_policy, parse_policy
+from legal_function_os.rules import decide
 from legal_function_os.shared_space import SHARE_FIELDS, build_shared_space, share_digest
 from tests.test_policy import run_cli
 
@@ -86,6 +87,23 @@ class ApprovalBindingTests(unittest.TestCase):
         entry = entry_for(APPROVAL)
         self.assertTrue(entry["shared"])
         self.assertEqual((entry["approval_binding"], entry["approval_note"]), ("matches", None))
+
+    def test_only_a_blocker_or_a_missed_service_level_reads_as_blocked(self):
+        # The status rule is not part of decide(), so the recorded decisions do not show a
+        # change of it. An approval released the entry as it reads now, so a change needs a
+        # new RULES_VERSION all the same (ADR 0016, Decision 3).
+        for fields, risk, status in (
+            ({"uncapped_liability": True}, "HIGH", "in_review"),
+            ({"value_band": ">1m", "urgency": "high"}, "HIGH", "in_review"),
+            ({}, "LOW", "in_review"),
+            ({"urgency": "blocker"}, "LOW", "blocked"),
+            ({"sla_breached": True}, "LOW", "blocked"),
+        ):
+            with self.subTest(fields):
+                item = request(**fields)
+                self.assertEqual(decide(item).risk, risk)
+                entry = entry_for({**UNBOUND, "share_digest": share_digest(item)}, item)
+                self.assertEqual((entry["shared"], entry["status"]), (True, status))
 
     def test_an_approval_does_not_cover_a_request_that_grew(self):
         # An approval of a request below EUR 50,000 used to release it above EUR 1 million.

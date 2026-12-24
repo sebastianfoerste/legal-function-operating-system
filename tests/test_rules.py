@@ -7,7 +7,9 @@ from pathlib import Path
 
 from legal_function_os.board_pack import build_board_pack, render_markdown
 from legal_function_os.cli import main as cli_main
+from legal_function_os.outcome_control_tower import build_outcome_control_tower
 from legal_function_os.rules import approval_chain, assess_risk, decide, external_counsel
+from legal_function_os.workspace import build_legal_function_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUESTS = json.loads((ROOT / "src" / "legal_function_os" / "data" / "sample_requests.json").read_text(encoding="utf-8"))
@@ -93,6 +95,55 @@ class Routing(unittest.TestCase):
 
     def test_dispute_routes_to_litigation(self):
         self.assertEqual(decide(_req("REQ-1007")).queue, "Litigation")
+
+
+# A type that is not given, as a JSON log can write it.
+NO_TYPE = ({}, {"type": None}, {"type": ""})
+
+
+class FieldsNotGiven(unittest.TestCase):
+    """A field that is left out, null or empty is one request, and reads as one."""
+
+    def test_the_type_is_unknown_however_it_is_missing(self):
+        for fields in NO_TYPE:
+            with self.subTest(fields):
+                decision = decide({"id": "R-1", "title": "T", **fields})
+                self.assertEqual(decision.type, "unknown")
+                self.assertIn("No request type given: needs manual triage.", decision.rationale)
+
+    def test_a_missing_urgency_is_worded_as_the_standard_one(self):
+        # A null one used to read "urgency 'None'".
+        words = "Priority P3_standard from urgency 'standard' and risk LOW."
+        for fields in ({}, {"urgency": None}, {"urgency": "standard"}):
+            with self.subTest(fields):
+                self.assertIn(words, decide({"id": "R-1", "title": "T", **fields}).rationale)
+
+    def test_a_given_type_and_urgency_are_worded_as_given(self):
+        decision = decide({"id": "R-1", "title": "T", "type": " ", "urgency": "low"})
+        self.assertEqual(decision.type, " ")
+        self.assertIn("Priority P4_low from urgency 'low' and risk LOW.", decision.rationale)
+
+    def test_the_outputs_count_and_name_requests_without_a_type_once(self):
+        requests = [{"id": f"R-{n}", "title": "T", **fields} for n, fields in enumerate(NO_TYPE, 1)]
+        pack = build_board_pack([*requests, {"id": "R-4", "title": "T", "type": "dpa"}])
+        self.assertEqual(pack.by_type, {"unknown": 3, "dpa": 1})
+        by_type = render_markdown(pack).split("### By type\n", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(
+            by_type.strip().splitlines(),
+            ["| Key | Count |", "| --- | --- |", "| unknown | 3 |", "| dpa | 1 |"],
+        )
+        records = build_legal_function_workspace(requests)["request_vault"]["records"]
+        self.assertEqual([record["request_type"] for record in records], ["unknown"] * 3)
+        data = ROOT / "src" / "legal_function_os" / "data"
+        config = json.loads((data / "outcome_config.json").read_text(encoding="utf-8"))
+        ledger = json.loads((data / "service_events.json").read_text(encoding="utf-8"))
+        [submitted, *_] = [event for event in ledger["events"] if event["event_type"] == "submitted"]
+        ledger["events"] = [
+            {**submitted, "event_id": request["id"], "request_id": request["id"]}
+            for request in requests
+        ]
+        rows = build_outcome_control_tower(requests, ledger, config)["requests"]
+        self.assertEqual([row["request_type"] for row in rows], ["unknown"] * 3)
 
 
 class BoardPack(unittest.TestCase):

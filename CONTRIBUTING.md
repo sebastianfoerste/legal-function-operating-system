@@ -56,7 +56,9 @@ user-facing changes under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
    failing test in `tests/test_digests.py` names, and put the new share digest of `REQ-1001`
    into the example in [docs/CLI.md](docs/CLI.md#share-approvals). Share approvals given
    under the earlier version stop counting
-   ([ADR 0016](docs/adr/0016-digests-and-share-approvals.md)).
+   ([ADR 0016](docs/adr/0016-digests-and-share-approvals.md)). The status of an entry in the
+   shared space, `blocked` or `in_review`, is set in `shared_space.py` and not by `decide()`;
+   a change of that rule needs a new `RULES_VERSION` as well.
 4. Run `make test` and `make demo`; commit the regenerated `examples/`.
 
 For the industrial robotics deal desk, keep the public facade stable in

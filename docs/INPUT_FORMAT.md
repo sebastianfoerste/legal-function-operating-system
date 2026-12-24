@@ -98,7 +98,9 @@ A HIGH-risk request always needs General Counsel, whatever its value.
 
 A missing or unknown type is not an error. The request goes to the General queue
 (or Privacy, for a non-EEA transfer), the run prints a warning, and the decision's
-rationale says the request needs manual triage.
+rationale says the request needs manual triage. A type that is left out, `null` or empty is
+the same: the decision gives it as `unknown`, and the board pack counts such requests in one
+row.
 
 ### Urgency and priority
 
