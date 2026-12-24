@@ -14,6 +14,7 @@ from src.pilot.timeline import EVENT_CLASSES, LEGEND, event_class
 from tests.pilot_support import OWNER, REQUESTER, make_service, revision, run_until
 
 PILOT_SOURCE = Path(__file__).parents[1] / "src" / "pilot"
+TOO_DEEP = "[" * 20000 + "]" * 20000
 
 
 def _events(timeline):
@@ -257,12 +258,23 @@ def test_a_seq_that_is_not_a_number_still_opens_the_matter(tmp_path, seq) -> Non
     [
         ("{not json", "unreadable payload at seq 3", False, None),
         ('["tampered"]', "event_hash mismatch at seq 3", True, ["tampered"]),
-        ("[" * 20000 + "]" * 20000, "unreadable payload at seq 3", False, None),
+        (TOO_DEEP, "unreadable payload at seq 3", False, None),
     ],
+    ids=["not-json", "not-an-object", "nested-too-deeply"],
 )
 def test_a_tampered_payload_breaks_the_chain_not_the_view(
-    tmp_path, stored, reason, parsed, history_payload
+    tmp_path, monkeypatch, stored, reason, parsed, history_payload
 ) -> None:
+    # How deep the JSON reader can go depends on the interpreter and, from Python 3.14, on
+    # the machine's stack size, so the reader's RecursionError is forced for that payload.
+    real_loads = json.loads
+
+    def loads(raw, *args, **kwargs):
+        if raw == TOO_DEEP:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real_loads(raw, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", loads)
     service, matter_id = _delivered(tmp_path)
     _tamper(
         service, "UPDATE events SET payload = ? WHERE matter_id = ? AND seq = 3", stored, matter_id
@@ -277,6 +289,23 @@ def test_a_tampered_payload_breaks_the_chain_not_the_view(
     assert history["events"][3]["payload"] == history_payload
     assert history["events"][3].get("payload_raw") == (None if parsed else stored)
     assert history["audit_chain"]["reason"] == reason
+
+
+def test_a_deeply_nested_payload_never_stops_the_view(tmp_path) -> None:
+    # The real reader either reads this payload or gives up, whichever this interpreter and
+    # stack allow; the event is the first bad one both ways, and the view opens.
+    service, matter_id = _delivered(tmp_path)
+    _tamper(
+        service,
+        "UPDATE events SET payload = ? WHERE matter_id = ? AND seq = 3",
+        TOO_DEEP,
+        matter_id,
+    )
+    timeline = _timeline(service, matter_id)
+    assert timeline["chain"]["broken_at_seq"] == 3
+    bad = _events(timeline)[3]
+    assert (bad["chain"], bad["payload"]) == ("first_bad", None)
+    assert bad["payload_text"] == TOO_DEEP[:2000]
 
 
 def test_bytes_in_a_text_column_are_shown_not_raised(tmp_path) -> None:
