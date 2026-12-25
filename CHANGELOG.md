@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
 ### Added
 
 - Decision table with a policy digest ([ADR 0016](docs/adr/0016-digests-and-share-approvals.md)). `legal-function-os policy show --policy policy.json` prints everything a policy decides as one table to sign off: the approval matrix, what sets risk and priority, the service levels, the routing table, the referrals and escalations, and the rules that stay in code with their version. Its Markdown prints a name or a sentence of the policy that would not read as itself (white space at either end, a run of white space, a tab, a line break, a control or an invisible character) in quotation marks with that character as an escape, for example `"dispute\u0020"`, and escapes with a backslash what a Markdown renderer would take for markup, so a queue named `<open>` shows as that on the rendered page; the JSON holds every text exactly. It carries the SHA-256 digest of the policy. `triage`, `board-pack`, and the MCP tools `triage_requests` and `board_pack` give the same digest, and the board pack and both tools now name the policy they applied. The digest covers every value of the policy and leaves out `$schema` and your own `x_` and `_` keys, so a sign-off noted in the file does not change it. The exception is `routing.by_type`: every key there is a request type and part of the digest. `make demo` writes the table of the default policy to `examples/decision-table.md` and `.json`. `contracts/digest-test-vector.v1.json` holds expected values for another implementation; `scripts/build_digest_test_vector.js` computes them without the Python package, and a test compares the two.
@@ -21,6 +23,8 @@ All notable changes to this project are recorded here. The format follows
 - The JSON of `triage` and `board-pack` gains `policy_digest` and `rules_version`, `triage` also `share_digests`, and `board-pack` also `policy` and `share_approvals`. The Markdown of both prints the policy and its digest. The MCP tools `triage_requests` and `board_pack` gain `policy`, `policy_digest` and `rules_version`, `triage_requests` also `share_digests`, and `board_pack` also `share_approvals`, which is always `null` there because the tool takes no approvals.
 - Every command that reads a policy file, and the MCP server at start, now names on standard error each request type in `routing.by_type` or `risk.elevated_types` that would not read as itself, because of white space at either end, a run of white space, a tab, a line break, or a control or invisible character: `note: policy.json: risk.elevated_types: "corporate\u0020" has white space or an invisible character, shown here as an escape; the rules match a request type exactly, so a request needs the same characters in its type`. The policy is accepted and applied as before; only the note is new.
 - A policy is refused where another program could compute another digest for it: a text with an unpaired surrogate, a request type with a character above U+FFFF, or a service level above 9007199254740991.
+- `legal-function-os init` asks again when an answer names a request type with a character above U+FFFF or a service level above 9007199254740991. v0.4.0 wrote both into the policy file.
+- A `share_digest` in the `--approvals` file that is not 64 lower-case hex digits, such as a shortened one, is refused with exit status 2 before anything is written: `error: approvals approvals.json: REQ-1001: share_digest: expected 64 lower-case hex digits, as 'legal-function-os triage' prints them`. One that is left out, `null` or empty counts as no digest recorded. v0.4.0 did not read this key.
 
 ### Fixed
 
@@ -244,7 +248,8 @@ All notable changes to this project are recorded here. The format follows
 
 - The deterministic pipeline: intake, risk, priority, routing, SLA, approval matrix, external-counsel decision, escalation and board-pack export.
 
-[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.1.0...v0.2.0

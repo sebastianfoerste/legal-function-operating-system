@@ -29,6 +29,8 @@ from legal_function_os import outcome_control_tower as tower
 from legal_function_os.bundled import bundled_path
 from legal_function_os.cli import PROG
 from legal_function_os.cli import main as cli_main
+from legal_function_os.policy import default_policy
+from legal_function_os.policy_init import run_interview
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ROOT / "docs" / "research"
@@ -471,8 +473,8 @@ class ChangelogPointersTest(unittest.TestCase):
 def _changelog_section(version: str) -> str:
     """The changelog's section of a named version: what stands under ``## [version]``.
 
-    The entries these tests pin stood under "Unreleased" until release 0.4.0 was prepared.
-    They are part of that release now, so each test names the section it reads.
+    The entries these tests pin stood under "Unreleased" until release 0.4.0 or 0.5.0 was
+    prepared. They are part of that release now, so each test names the section it reads.
     """
 
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -5373,6 +5375,27 @@ DIGEST_SURROGATES = (
     "A request with an unpaired surrogate in a text of a field the format names is now an error "
     "in `validate`, in `dependencies` at any depth, with the place.",
 )
+# The two entries that were added when release 0.5.0 was prepared: changes since v0.4.0 that a
+# user meets and no entry named.
+INIT_ENTRY = (
+    "- `legal-function-os init` asks again when an answer names a request type with a character "
+    "above U+FFFF or a service level above 9007199254740991. v0.4.0 wrote both into the policy "
+    "file."
+)
+SHARE_DIGEST_REFUSAL = (
+    "error: approvals approvals.json: REQ-1001: share_digest: expected 64 lower-case hex digits, "
+    "as 'legal-function-os triage' prints them"
+)
+SHARE_DIGEST_MISSING = (
+    "note: REQ-1001 is withheld: approval records no digest; approve again against the current "
+    "digest\n"
+)
+SHARE_DIGEST_ENTRY = (
+    "- A `share_digest` in the `--approvals` file that is not 64 lower-case hex digits, such as a "
+    "shortened one, is refused with exit status 2 before anything is written: "
+    f"`{SHARE_DIGEST_REFUSAL}`. One that is left out, `null` or empty counts as no digest "
+    "recorded. v0.4.0 did not read this key."
+)
 # The entries of the same day on files a command cannot read and outputs it cannot write.
 FILE_ENTRIES = (
     "One that could not be opened, was not UTF-8 text or was not valid JSON stopped it with exit "
@@ -5443,7 +5466,10 @@ class DigestRecordTest(unittest.TestCase):
             ),
         ):
             with self.subTest(name):
-                self.assertEqual(_flat((ROOT / name).read_text(encoding="utf-8")).count(sentence), 1)
+                text = (ROOT / name).read_text(encoding="utf-8")
+                if name == "CHANGELOG.md":
+                    text = _changelog_section("0.5.0")
+                self.assertEqual(_flat(text).count(sentence), 1)
 
     def test_the_reference_says_what_counts_as_a_share_approval(self) -> None:
         reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
@@ -5460,10 +5486,10 @@ class DigestRecordTest(unittest.TestCase):
 
     def test_the_records_name_the_limits_the_readers_have(self) -> None:
         # tests/test_files.py pins the messages and the exit status.
-        changelog = _flat((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        release = _flat(_changelog_section("0.5.0"))
         for sentence in FILE_ENTRIES:
             with self.subTest(sentence):
-                self.assertEqual(changelog.count(sentence), 1)
+                self.assertEqual(release.count(sentence), 1)
         source = (ROOT / "src" / "legal_function_os" / "bundled.py").read_text(encoding="utf-8")
         self.assertIn("\nMAX_DIGITS = 4300\nMAX_NESTING = 500\n", source)
         input_format = _flat((ROOT / "docs" / "INPUT_FORMAT.md").read_text(encoding="utf-8"))
@@ -5472,6 +5498,39 @@ class DigestRecordTest(unittest.TestCase):
             "4,300 digits, is not read at all",
             input_format,
         )
+
+    def test_the_two_entries_added_with_the_release_say_what_the_commands_do(self) -> None:
+        release = _changelog_section("0.5.0")
+        changed = release.split("### Changed", 1)[1].split("\n### ", 1)[0].splitlines()
+        for entry in (INIT_ENTRY, SHARE_DIGEST_ENTRY):
+            self.assertEqual(changed.count(entry), 1, entry[:60])
+        # init asks the question again, and the answer it took is not in the policy.
+        bundled = default_policy()
+        for refused, reason in (
+            ("\U0001f600=Privacy", "above U+FFFF"),
+            ("9007199254740992, 1", "9007199254740991"),
+        ):
+            answers = iter([""] * (6 if "=" in refused else 9) + [refused] + [""] * 8)
+            said: list[str] = []
+            with self.subTest(refused):
+                policy = run_interview(lambda _prompt, a=answers: next(a), said.append)
+                self.assertEqual(sum(reason in line for line in said), 1, said)
+                self.assertEqual((policy.routing, policy.sla), (bundled.routing, bundled.sla))
+        # A shortened digest stops the command, and one that is not given does not.
+        with tempfile.TemporaryDirectory() as folder:
+            approvals, space = Path(folder) / "approvals.json", Path(folder) / "space.json"
+            refusal = SHARE_DIGEST_REFUSAL.replace("approvals.json", str(approvals))
+            arguments = ["--quiet", "--approvals", str(approvals), "--shared-space-output", str(space)]
+            for digest, expected in (
+                ("3cc38d159f67", (2, "", f"{refusal}\n")),
+                (None, (0, "", SHARE_DIGEST_MISSING)),
+                ("", (0, "", SHARE_DIGEST_MISSING)),
+            ):
+                approval = {"approved_by": "Kim Example", "note": "x" * 20, "share_digest": digest}
+                approvals.write_text(json.dumps({"REQ-1001": approval}), encoding="utf-8")
+                with self.subTest(digest=digest):
+                    self.assertEqual(_all_in_one(arguments), expected)
+                    self.assertEqual(space.exists(), expected[0] == 0)
 
     def test_the_one_note_ends_the_record(self) -> None:
         self.assertEqual(re.findall(r"^Note \((.+?)\):", self.text, re.M), ["2026-12-24"])
