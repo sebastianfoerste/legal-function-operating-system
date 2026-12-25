@@ -1,0 +1,53 @@
+{
+  "schema": "legal-function-os.agent-registry.v1",
+  "name": "Illustrative agent registry (synthetic)",
+  "description": "Synthetic agents for the demo. The limits and tiers are illustrative, not a recommendation: write your own file.",
+  "agents": [
+    {
+      "agent_id": "agent-contract-drafter",
+      "purpose": "Drafts low-risk commercial contracts from the team's own templates.",
+      "status": "active",
+      "accountable_role": "Legal Ops Lead",
+      "request_types": ["commercial_contract"],
+      "max_risk": "LOW",
+      "permissions": {
+        "summarise_request": "Reviewer",
+        "draft_document": "Reviewer"
+      }
+    },
+    {
+      "agent_id": "agent-dpa-checker",
+      "purpose": "Prepares the clause review of data processing agreements.",
+      "status": "active",
+      "accountable_role": "Privacy Counsel",
+      "request_types": ["dpa", "privacy_query"],
+      "max_risk": "HIGH",
+      "permissions": {
+        "summarise_request": "Reviewer",
+        "review_clauses": "General Counsel"
+      }
+    },
+    {
+      "agent_id": "agent-intake-helper",
+      "purpose": "Lists what a request leaves open before legal starts on it.",
+      "status": "active",
+      "accountable_role": "Legal Ops Lead",
+      "request_types": ["commercial_contract", "vendor_review", "employment", "ip"],
+      "max_risk": "MEDIUM",
+      "permissions": {
+        "list_missing_facts": "Reviewer"
+      }
+    },
+    {
+      "agent_id": "agent-old-summariser",
+      "purpose": "Summarised every request until it was suspended.",
+      "status": "suspended",
+      "accountable_role": "Legal Ops Lead",
+      "request_types": ["commercial_contract", "employment"],
+      "max_risk": "MEDIUM",
+      "permissions": {
+        "summarise_request": "Reviewer"
+      }
+    }
+  ]
+}

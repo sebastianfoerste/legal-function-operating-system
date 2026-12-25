@@ -1,0 +1,427 @@
+{
+  "schema": "legal-function-os.request-import-review.v1",
+  "source": "bundled synthetic ticket export",
+  "policy": "Default illustrative policy",
+  "request_file": "imported-requests.csv",
+  "request_count": 4,
+  "columns": [
+    {
+      "column": "Ticket ID",
+      "field": "x_source_reference",
+      "reason": null
+    },
+    {
+      "column": "Title",
+      "field": "title",
+      "reason": null
+    },
+    {
+      "column": "Description",
+      "field": "description",
+      "reason": null
+    },
+    {
+      "column": "Requester role",
+      "field": "requested_by",
+      "reason": null
+    },
+    {
+      "column": "Received date",
+      "field": "x_received_date",
+      "reason": null
+    },
+    {
+      "column": "Request type",
+      "field": "type",
+      "reason": null
+    },
+    {
+      "column": "Counterparty",
+      "field": "counterparty",
+      "reason": null
+    },
+    {
+      "column": "Value band",
+      "field": "value_band",
+      "reason": null
+    },
+    {
+      "column": "Personal data",
+      "field": "personal_data",
+      "reason": null
+    },
+    {
+      "column": "Non-EEA transfer",
+      "field": "non_eea_transfer",
+      "reason": null
+    },
+    {
+      "column": "Uncapped liability",
+      "field": "uncapped_liability",
+      "reason": null
+    },
+    {
+      "column": "Urgency",
+      "field": "urgency",
+      "reason": null
+    },
+    {
+      "column": "Deadline",
+      "field": "deadline",
+      "reason": null
+    },
+    {
+      "column": "Priority",
+      "field": null,
+      "reason": "the priority of the other tool is not the urgency of a request; set urgency by hand"
+    },
+    {
+      "column": "Status",
+      "field": null,
+      "reason": "not a request field"
+    }
+  ],
+  "requests": [
+    {
+      "request_id": "REQ-DRAFT-1",
+      "source": "row 2",
+      "title": "NDA: design agency (synthetic)",
+      "mapped": [
+        {
+          "field": "x_source_reference",
+          "column": "Ticket ID",
+          "value": "TICKET-001"
+        },
+        {
+          "field": "title",
+          "column": "Title",
+          "value": "NDA: design agency (synthetic)"
+        },
+        {
+          "field": "description",
+          "column": "Description",
+          "value": "Standard NDA before a first workshop."
+        },
+        {
+          "field": "requested_by",
+          "column": "Requester role",
+          "value": "Sales team"
+        },
+        {
+          "field": "x_received_date",
+          "column": "Received date",
+          "value": "2026-12-01"
+        },
+        {
+          "field": "type",
+          "column": "Request type",
+          "value": "commercial_contract"
+        },
+        {
+          "field": "counterparty",
+          "column": "Counterparty",
+          "value": "Agency A (synthetic)"
+        },
+        {
+          "field": "value_band",
+          "column": "Value band",
+          "value": "<50k"
+        },
+        {
+          "field": "personal_data",
+          "column": "Personal data",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "non_eea_transfer",
+          "column": "Non-EEA transfer",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "uncapped_liability",
+          "column": "Uncapped liability",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "urgency",
+          "column": "Urgency",
+          "value": "low"
+        },
+        {
+          "field": "deadline",
+          "column": "Deadline",
+          "value": "2026-12-18"
+        }
+      ],
+      "unmapped": [],
+      "ambiguous": [],
+      "to_check": [],
+      "check": []
+    },
+    {
+      "request_id": "REQ-DRAFT-2",
+      "source": "row 3",
+      "title": "DPA: new support tool (synthetic)",
+      "mapped": [
+        {
+          "field": "x_source_reference",
+          "column": "Ticket ID",
+          "value": "TICKET-002"
+        },
+        {
+          "field": "title",
+          "column": "Title",
+          "value": "DPA: new support tool (synthetic)"
+        },
+        {
+          "field": "description",
+          "column": "Description",
+          "value": "The vendor sent its own processing agreement.\nWe do not know where its support staff sit."
+        },
+        {
+          "field": "requested_by",
+          "column": "Requester role",
+          "value": "Product team"
+        },
+        {
+          "field": "x_received_date",
+          "column": "Received date",
+          "value": "2026-12-02"
+        },
+        {
+          "field": "counterparty",
+          "column": "Counterparty",
+          "value": "Vendor B (synthetic)"
+        },
+        {
+          "field": "personal_data",
+          "column": "Personal data",
+          "value": "yes",
+          "read_as": true
+        }
+      ],
+      "unmapped": [
+        {
+          "column": "Priority",
+          "value": "P3",
+          "reason": "the priority of the other tool is not the urgency of a request; set urgency by hand"
+        },
+        {
+          "column": "Status",
+          "value": "Open",
+          "reason": "not a request field"
+        }
+      ],
+      "ambiguous": [],
+      "to_check": [
+        "type",
+        "value_band",
+        "non_eea_transfer",
+        "uncapped_liability",
+        "urgency"
+      ],
+      "check": []
+    },
+    {
+      "request_id": "REQ-DRAFT-3",
+      "source": "row 4",
+      "title": "Renewal: analytics vendor (synthetic)",
+      "mapped": [
+        {
+          "field": "x_source_reference",
+          "column": "Ticket ID",
+          "value": "TICKET-003"
+        },
+        {
+          "field": "title",
+          "column": "Title",
+          "value": "Renewal: analytics vendor (synthetic)"
+        },
+        {
+          "field": "description",
+          "column": "Description",
+          "value": "They ask for a higher liability cap."
+        },
+        {
+          "field": "requested_by",
+          "column": "Requester role",
+          "value": "Finance team"
+        },
+        {
+          "field": "x_received_date",
+          "column": "Received date",
+          "value": "03/12/2026"
+        },
+        {
+          "field": "type",
+          "column": "Request type",
+          "value": "vendor_review"
+        },
+        {
+          "field": "counterparty",
+          "column": "Counterparty",
+          "value": "Vendor C (synthetic)"
+        },
+        {
+          "field": "value_band",
+          "column": "Value band",
+          "value": ">1M"
+        },
+        {
+          "field": "personal_data",
+          "column": "Personal data",
+          "value": "unsure"
+        },
+        {
+          "field": "non_eea_transfer",
+          "column": "Non-EEA transfer",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "uncapped_liability",
+          "column": "Uncapped liability",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "urgency",
+          "column": "Urgency",
+          "value": "soon"
+        },
+        {
+          "field": "deadline",
+          "column": "Deadline",
+          "value": "end of the month"
+        }
+      ],
+      "unmapped": [
+        {
+          "column": "Priority",
+          "value": "P1",
+          "reason": "the priority of the other tool is not the urgency of a request; set urgency by hand"
+        },
+        {
+          "column": "Status",
+          "value": "Waiting",
+          "reason": "not a request field"
+        }
+      ],
+      "ambiguous": [
+        {
+          "field": "x_received_date",
+          "column": "Received date",
+          "value": "03/12/2026",
+          "reason": "not a date written YYYY-MM-DD; check the day and the month",
+          "copied": true
+        },
+        {
+          "field": "deadline",
+          "column": "Deadline",
+          "value": "end of the month",
+          "reason": "not a date written YYYY-MM-DD; check the day and the month",
+          "copied": true
+        }
+      ],
+      "to_check": [],
+      "check": [
+        {
+          "severity": "error",
+          "field": "value_band",
+          "message": "'>1M' is not a value band (did you mean '>1m'?); use one of none, <50k, 50k-250k, 250k-1m, >1m"
+        },
+        {
+          "severity": "error",
+          "field": "urgency",
+          "message": "'soon' is not an urgency; use one of blocker, high, standard, low"
+        },
+        {
+          "severity": "error",
+          "field": "personal_data",
+          "message": "expected true or false, got 'unsure'"
+        }
+      ]
+    },
+    {
+      "request_id": "REQ-DRAFT-4",
+      "source": "row 5",
+      "title": "",
+      "mapped": [
+        {
+          "field": "x_source_reference",
+          "column": "Ticket ID",
+          "value": "TICKET-004"
+        },
+        {
+          "field": "description",
+          "column": "Description",
+          "value": "Can someone look at the board consent for the new subsidiary?"
+        },
+        {
+          "field": "requested_by",
+          "column": "Requester role",
+          "value": "Executive office"
+        },
+        {
+          "field": "x_received_date",
+          "column": "Received date",
+          "value": "2026-12-04"
+        },
+        {
+          "field": "type",
+          "column": "Request type",
+          "value": "corporate"
+        },
+        {
+          "field": "value_band",
+          "column": "Value band",
+          "value": "none"
+        },
+        {
+          "field": "personal_data",
+          "column": "Personal data",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "non_eea_transfer",
+          "column": "Non-EEA transfer",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "uncapped_liability",
+          "column": "Uncapped liability",
+          "value": "no",
+          "read_as": false
+        },
+        {
+          "field": "urgency",
+          "column": "Urgency",
+          "value": "standard"
+        }
+      ],
+      "unmapped": [
+        {
+          "column": "Priority",
+          "value": "P2",
+          "reason": "the priority of the other tool is not the urgency of a request; set urgency by hand"
+        },
+        {
+          "column": "Status",
+          "value": "Open",
+          "reason": "not a request field"
+        }
+      ],
+      "ambiguous": [],
+      "to_check": [
+        "title"
+      ],
+      "check": []
+    }
+  ],
+  "notes": []
+}

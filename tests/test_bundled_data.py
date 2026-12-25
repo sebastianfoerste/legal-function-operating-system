@@ -21,6 +21,8 @@ BUNDLED = (
     "dpa_documents.json",
     "default_policy.json",
     "intake_questions.json",
+    "agent_registry.json",
+    "agent_actions.json",
 )
 
 
@@ -51,6 +53,12 @@ class BundledDataTest(unittest.TestCase):
     def test_message_drafts_run_without_an_input_path(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli_main(["message-drafts"]), 0)
+
+    def test_the_other_file_commands_run_without_an_input_path(self) -> None:
+        for argv in (["request-import"], ["audit-trail", "export"], ["agents", "show"], ["agents", "log"]):
+            with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(cli_main(argv), 0)
 
 
 if __name__ == "__main__":
