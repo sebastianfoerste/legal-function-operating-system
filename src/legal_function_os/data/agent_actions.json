@@ -1,0 +1,47 @@
+{
+  "schema": "legal-function-os.agent-actions.v1",
+  "actions": [
+    {
+      "agent_id": "agent-contract-drafter",
+      "request_id": "REQ-1003",
+      "action": "draft_document",
+      "approval": {
+        "tier": "Reviewer",
+        "approved_by": "Approver A (synthetic)",
+        "note": "Draft compared with the template.",
+        "decision_digest": "6f9d37fe0478f4a4519e4a6b50998b499007b7a07452724e375ab7f0e0158c6f"
+      }
+    },
+    {
+      "agent_id": "agent-dpa-checker",
+      "request_id": "REQ-1002",
+      "action": "review_clauses",
+      "approval": {
+        "tier": "General Counsel",
+        "approved_by": "Approver B (synthetic)",
+        "note": "Clause review read against the agreement.",
+        "decision_digest": "7891cccbe3a8fe8da2aaf8efb529917e1a41d539cd04b6f45e86022cdcb0bea2"
+      }
+    },
+    {
+      "agent_id": "agent-intake-helper",
+      "request_id": "REQ-1006",
+      "action": "list_missing_facts"
+    },
+    {
+      "agent_id": "agent-contract-drafter",
+      "request_id": "REQ-1001",
+      "action": "draft_document"
+    },
+    {
+      "agent_id": "agent-old-summariser",
+      "request_id": "REQ-1008",
+      "action": "summarise_request"
+    },
+    {
+      "agent_id": "agent-dpa-checker",
+      "request_id": "REQ-1002",
+      "action": "send_externally"
+    }
+  ]
+}

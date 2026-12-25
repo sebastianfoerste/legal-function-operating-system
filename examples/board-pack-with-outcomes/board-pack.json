@@ -1,0 +1,325 @@
+{
+  "title": "Legal Function: Board Operations Pack",
+  "period": "Q2 2026 (synthetic)",
+  "policy": "Default illustrative policy",
+  "policy_digest": "f4a1617d0d02c71d6a046d82af5673c1f581e7136a54cc9e11b04e8428842fc5",
+  "rules_version": 1,
+  "disclaimer": "Board pack generated from deterministic legal-operations rules over synthetic requests. It is a management and triage artifact, not legal advice, and does not establish a lawyer-client relationship.",
+  "totals": {
+    "requests": 8,
+    "high_risk": 5,
+    "external_referrals": 3,
+    "board_attention_items": 3,
+    "sla_breaches": 1,
+    "gc_approvals_required": 5
+  },
+  "by_type": {
+    "commercial_contract": 2,
+    "dpa": 1,
+    "ai_governance": 1,
+    "fundraising": 1,
+    "vendor_review": 1,
+    "dispute": 1,
+    "employment": 1
+  },
+  "by_priority": {
+    "P2_high": 4,
+    "P4_low": 1,
+    "P3_standard": 2,
+    "P1_blocker": 1
+  },
+  "by_risk": {
+    "HIGH": 5,
+    "LOW": 1,
+    "MEDIUM": 2
+  },
+  "by_queue": {
+    "Commercial": 3,
+    "Privacy": 2,
+    "Corporate / GC": 1,
+    "Litigation": 1,
+    "Employment": 1
+  },
+  "approvals_pending": {
+    "Board note": 2,
+    "General Counsel": 3,
+    "Reviewer": 2,
+    "Legal Ops Lead": 1
+  },
+  "external_referrals": [
+    {
+      "id": "REQ-1004",
+      "title": "AI feature governance review: agent autonomy (synthetic)",
+      "referral": "External: cross-border AI/privacy specialist"
+    },
+    {
+      "id": "REQ-1005",
+      "title": "Series B financing: term sheet (synthetic)",
+      "referral": "External: corporate counsel"
+    },
+    {
+      "id": "REQ-1007",
+      "title": "Customer dispute: SLA credits claim (synthetic)",
+      "referral": "External: litigation counsel"
+    }
+  ],
+  "board_attention": [
+    {
+      "id": "REQ-1001",
+      "title": "Enterprise MSA: Globex (synthetic)",
+      "risk": "HIGH",
+      "type": "commercial_contract"
+    },
+    {
+      "id": "REQ-1005",
+      "title": "Series B financing: term sheet (synthetic)",
+      "risk": "HIGH",
+      "type": "fundraising"
+    },
+    {
+      "id": "REQ-1007",
+      "title": "Customer dispute: SLA credits claim (synthetic)",
+      "risk": "HIGH",
+      "type": "dispute"
+    }
+  ],
+  "sla_breaches": [
+    {
+      "id": "REQ-1006",
+      "title": "Vendor security questionnaire: analytics tool (synthetic)"
+    }
+  ],
+  "share_approvals": null,
+  "value_report": {
+    "as_of_utc": "2026-07-17T16:00:00+00:00",
+    "throughput": {
+      "requests": 8,
+      "completed": 6,
+      "open": 2,
+      "closed_without_completion": null,
+      "rate": 0.75
+    },
+    "response_sla": {
+      "met": 7,
+      "measured": 8,
+      "not_measured": 0,
+      "attainment": 0.875
+    },
+    "resolution_sla": {
+      "met": 4,
+      "measured": 6,
+      "not_measured": 2,
+      "attainment": 0.667
+    },
+    "ai_assisted": {
+      "requests": 8,
+      "recorded": 2,
+      "not_known": 6,
+      "share": null,
+      "share_at_least": 0.25
+    }
+  },
+  "decisions": [
+    {
+      "request_id": "REQ-1001",
+      "title": "Enterprise MSA: Globex (synthetic)",
+      "type": "commercial_contract",
+      "risk": "HIGH",
+      "priority": "P2_high",
+      "queue": "Commercial",
+      "sla_response_hours": 8,
+      "sla_resolution_days": 3,
+      "approval_chain": [
+        "Reviewer",
+        "Legal Ops Lead",
+        "General Counsel",
+        "Board note"
+      ],
+      "external_counsel": "in-house",
+      "escalations": [
+        "Value over EUR 1 million: add to board awareness list."
+      ],
+      "board_attention": true,
+      "rationale": [
+        "Value over EUR 1 million.",
+        "Uncapped liability exposure.",
+        "Priority P2_high from urgency 'high' and risk HIGH.",
+        "Routed to Commercial; approval chain: Reviewer -> Legal Ops Lead -> General Counsel -> Board note."
+      ],
+      "decision_digest": "708d7f4536df2a3f0130c14d699823b27020b6009b1fd389d69c10abce549406"
+    },
+    {
+      "request_id": "REQ-1002",
+      "title": "DPA: US support sub-processor (synthetic)",
+      "type": "dpa",
+      "risk": "HIGH",
+      "priority": "P2_high",
+      "queue": "Privacy",
+      "sla_response_hours": 8,
+      "sla_resolution_days": 3,
+      "approval_chain": [
+        "Reviewer",
+        "Legal Ops Lead",
+        "General Counsel"
+      ],
+      "external_counsel": "in-house",
+      "escalations": [],
+      "board_attention": false,
+      "rationale": [
+        "Personal data transferred outside the EEA.",
+        "Priority P2_high from urgency 'standard' and risk HIGH.",
+        "Routed to Privacy; approval chain: Reviewer -> Legal Ops Lead -> General Counsel."
+      ],
+      "decision_digest": "7891cccbe3a8fe8da2aaf8efb529917e1a41d539cd04b6f45e86022cdcb0bea2"
+    },
+    {
+      "request_id": "REQ-1003",
+      "title": "NDA: design agency (synthetic)",
+      "type": "commercial_contract",
+      "risk": "LOW",
+      "priority": "P4_low",
+      "queue": "Commercial",
+      "sla_response_hours": 40,
+      "sla_resolution_days": 10,
+      "approval_chain": [
+        "Reviewer"
+      ],
+      "external_counsel": "in-house",
+      "escalations": [],
+      "board_attention": false,
+      "rationale": [
+        "No elevated-risk signals detected.",
+        "Priority P4_low from urgency 'low' and risk LOW.",
+        "Routed to Commercial; approval chain: Reviewer."
+      ],
+      "decision_digest": "6f9d37fe0478f4a4519e4a6b50998b499007b7a07452724e375ab7f0e0158c6f"
+    },
+    {
+      "request_id": "REQ-1004",
+      "title": "AI feature governance review: agent autonomy (synthetic)",
+      "type": "ai_governance",
+      "risk": "HIGH",
+      "priority": "P2_high",
+      "queue": "Privacy",
+      "sla_response_hours": 8,
+      "sla_resolution_days": 3,
+      "approval_chain": [
+        "Reviewer",
+        "General Counsel"
+      ],
+      "external_counsel": "External: cross-border AI/privacy specialist",
+      "escalations": [],
+      "board_attention": false,
+      "rationale": [
+        "Personal data transferred outside the EEA.",
+        "Priority P2_high from urgency 'high' and risk HIGH.",
+        "Routed to Privacy; approval chain: Reviewer -> General Counsel.",
+        "External: cross-border AI/privacy specialist indicated."
+      ],
+      "decision_digest": "3b8050372d4e8e9b7754c4c2838399ded1c140f84ad30c0f986a1d081beaeff7"
+    },
+    {
+      "request_id": "REQ-1005",
+      "title": "Series B financing: term sheet (synthetic)",
+      "type": "fundraising",
+      "risk": "HIGH",
+      "priority": "P2_high",
+      "queue": "Corporate / GC",
+      "sla_response_hours": 8,
+      "sla_resolution_days": 3,
+      "approval_chain": [
+        "Reviewer",
+        "Legal Ops Lead",
+        "General Counsel",
+        "Board note"
+      ],
+      "external_counsel": "External: corporate counsel",
+      "escalations": [
+        "Value over EUR 1 million: add to board awareness list."
+      ],
+      "board_attention": true,
+      "rationale": [
+        "Value over EUR 1 million.",
+        "Priority P2_high from urgency 'standard' and risk HIGH.",
+        "Routed to Corporate / GC; approval chain: Reviewer -> Legal Ops Lead -> General Counsel -> Board note.",
+        "External: corporate counsel indicated."
+      ],
+      "decision_digest": "4c69517167c5b50f3ee7ffbcaf5107233825299fe08168a89829bfda7472a523"
+    },
+    {
+      "request_id": "REQ-1006",
+      "title": "Vendor security questionnaire: analytics tool (synthetic)",
+      "type": "vendor_review",
+      "risk": "MEDIUM",
+      "priority": "P3_standard",
+      "queue": "Commercial",
+      "sla_response_hours": 16,
+      "sla_resolution_days": 5,
+      "approval_chain": [
+        "Reviewer",
+        "Legal Ops Lead"
+      ],
+      "external_counsel": "in-house",
+      "escalations": [
+        "SLA breached: escalate to Legal Ops Lead."
+      ],
+      "board_attention": false,
+      "rationale": [
+        "Personal data processed.",
+        "Priority P3_standard from urgency 'standard' and risk MEDIUM.",
+        "Routed to Commercial; approval chain: Reviewer -> Legal Ops Lead."
+      ],
+      "decision_digest": "6c5d26bc3fb9fc88328fb2c5717e55a816b58fc887b53f8189ec15c2f1b8bc94"
+    },
+    {
+      "request_id": "REQ-1007",
+      "title": "Customer dispute: SLA credits claim (synthetic)",
+      "type": "dispute",
+      "risk": "HIGH",
+      "priority": "P1_blocker",
+      "queue": "Litigation",
+      "sla_response_hours": 4,
+      "sla_resolution_days": 1,
+      "approval_chain": [
+        "Reviewer",
+        "Legal Ops Lead",
+        "General Counsel"
+      ],
+      "external_counsel": "External: litigation counsel",
+      "escalations": [
+        "High-risk blocker: escalate to General Counsel immediately.",
+        "Active dispute: notify General Counsel."
+      ],
+      "board_attention": true,
+      "rationale": [
+        "Dispute value of EUR 250,000 or more.",
+        "Priority P1_blocker from urgency 'blocker' and risk HIGH.",
+        "Routed to Litigation; approval chain: Reviewer -> Legal Ops Lead -> General Counsel.",
+        "External: litigation counsel indicated."
+      ],
+      "decision_digest": "7f769ad8378d9bb61d3bcf9240ed0663cf6b872f2d2c80d1f7dff63ade0b3e32"
+    },
+    {
+      "request_id": "REQ-1008",
+      "title": "Employment offer: senior engineer (synthetic)",
+      "type": "employment",
+      "risk": "MEDIUM",
+      "priority": "P3_standard",
+      "queue": "Employment",
+      "sla_response_hours": 16,
+      "sla_resolution_days": 5,
+      "approval_chain": [
+        "Reviewer"
+      ],
+      "external_counsel": "in-house",
+      "escalations": [],
+      "board_attention": false,
+      "rationale": [
+        "Personal data processed.",
+        "Priority P3_standard from urgency 'standard' and risk MEDIUM.",
+        "Routed to Employment; approval chain: Reviewer."
+      ],
+      "decision_digest": "000f9220e8355111f4eae0ac291cd289da76e1393750be929ec46e889e715348"
+    }
+  ]
+}

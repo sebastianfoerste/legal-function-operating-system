@@ -1,0 +1,91 @@
+# Agent registry
+
+A team that lets AI agents help with requests can name them in a registry: which requests each
+may handle, what it may do, which person's approval that needs, and who answers for it.
+`legal-function-os agents show` checks and prints the registry. `legal-function-os agents log`
+decides each action an agent asked for against it and logs the outcome. The code is
+[`agent_registry.py`](../src/legal_function_os/agent_registry.py).
+
+```bash
+legal-function-os agents show --registry agents.json --input requests.csv
+legal-function-os agents log --registry agents.json --actions actions.json --input requests.csv --out logs
+legal-function-os audit-trail verify logs/agent-actions.jsonl --head DIGEST
+```
+
+Without files, both use the bundled synthetic ones; the results are
+[`examples/agent-registry.md`](../examples/agent-registry.md) and
+[`examples/agent-actions.jsonl`](../examples/agent-actions.jsonl). The agents, limits and tiers
+in them are illustrative, not a recommendation.
+
+**No decision changes.** Queue, risk, service level and approval chain come from the rules. A
+request keeps its owner and its own approval chain whatever an agent did.
+
+## The registry file
+
+`legal-function-os.agent-registry.v1`: an object with `schema`, `name`, `agents` and, if you
+like, `description`. Every key of an agent is required:
+
+| Key | Value |
+| --- | --- |
+| `agent_id` | `agent-` and lower-case letters, digits or single hyphens; unique |
+| `purpose` | What the agent is for |
+| `status` | `active` or `suspended` |
+| `accountable_role` | The role of the person who answers for the agent, not a name |
+| `request_types` | The request types it may handle. One the policy does not route is named in a note |
+| `max_risk` | The highest risk it may handle: `LOW`, `MEDIUM` or `HIGH` |
+| `permissions` | Action to approval tier: `Reviewer`, `Legal Ops Lead`, `General Counsel` or `Board note` |
+
+The actions a registry can give are `summarise_request`, `list_missing_facts`,
+`review_clauses` and `draft_document`. It can never give `approve_request`,
+`send_externally`, `sign_document`, `change_routing` or `change_policy`: a file that tries is
+refused. Prefix your own keys with `x_`. Every problem is reported at once, with exit status 2.
+
+## The actions file
+
+`legal-function-os.agent-actions.v1`: an object with `schema` and `actions`, in the order they
+were asked for.
+
+```json
+{
+  "agent_id": "agent-contract-drafter",
+  "request_id": "REQ-1003",
+  "action": "draft_document",
+  "approval": {
+    "tier": "Reviewer",
+    "approved_by": "Approver A (synthetic)",
+    "note": "Draft compared with the template.",
+    "decision_digest": "the digest that triage prints for the request, 64 hex digits"
+  }
+}
+```
+
+Leave `approval` out until a person has approved.
+
+## Outcomes
+
+| Outcome | When |
+| --- | --- |
+| `refused` | The agent is not registered or suspended, was not given the action, or does not handle the type; the risk is above its highest; or the request is not in the input. An approval does not lift a refusal |
+| `awaiting_approval` | Within its limits, but no approval counts yet: none is recorded, its tier is too low, the name or a note of at least 20 visible characters is missing, it names an agent, or its `decision_digest` is not the current one |
+| `approved` | A person at the tier of the permission or a higher one approved it for the request as it is now |
+
+Every action gets one record with its outcome, all reasons and the tier it needs. The header
+carries the digest of the registry. The approver's name and note are not copied. Refused
+actions are reported and do not fail the run. The log has the format and the check of the
+[audit trail](AUDIT_TRAIL.md).
+
+## In the board pack
+
+`legal-function-os board-pack --agent-log logs/agent-actions.jsonl` counts the requests with an
+`approved` action as AI-assisted. The log has to verify and to have been written under the same
+policy. A request without one is **unknown, not zero**, so the pack gives a share only when
+every request has a record, and else a lower bound.
+
+## What it does not do
+
+- It runs no agent, calls no model and blocks nothing at run time. It decides about actions
+  that were reported to it, and it cannot see one nobody reported.
+- It does not see an agent's output. An approval covers the action for the request in its
+  current state, not a particular text.
+- Names, roles and tiers are not authenticated. Whoever can edit the actions file can write an
+  approval into it.

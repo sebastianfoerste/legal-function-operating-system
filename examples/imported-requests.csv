@@ -1,0 +1,6 @@
+id,title,type,counterparty,value_band,personal_data,non_eea_transfer,uncapped_liability,urgency,requested_by,description,deadline,x_source_reference,x_received_date
+REQ-DRAFT-1,NDA: design agency (synthetic),commercial_contract,Agency A (synthetic),<50k,no,no,no,low,Sales team,Standard NDA before a first workshop.,2026-12-18,TICKET-001,2026-12-01
+REQ-DRAFT-2,DPA: new support tool (synthetic),TO CHECK,Vendor B (synthetic),TO CHECK,yes,TO CHECK,TO CHECK,TO CHECK,Product team,"The vendor sent its own processing agreement.
+We do not know where its support staff sit.",,TICKET-002,2026-12-02
+REQ-DRAFT-3,Renewal: analytics vendor (synthetic),vendor_review,Vendor C (synthetic),>1M,unsure,no,no,soon,Finance team,They ask for a higher liability cap.,end of the month,TICKET-003,03/12/2026
+REQ-DRAFT-4,,corporate,,none,no,no,no,standard,Executive office,Can someone look at the board consent for the new subsidiary?,,TICKET-004,2026-12-04
