@@ -5306,6 +5306,213 @@ RELEASE_0_4_0_NOTE = (
 )
 
 
+# What the review of 2026-12-24 corrected in ADR 0016, by the decision it stands in.
+DIGEST_DECISION_2 = (
+    "The Markdown of `policy show` and `validate --coverage` prints a text of the policy that "
+    "would not read as itself, because of white space or an invisible character, in quotation "
+    "marks with that character as an escape, so nobody signs off a name the rules do not match.",
+    "What a Markdown renderer would take for markup in a text of the policy is escaped with a "
+    "backslash, so the text reads as itself on the rendered page too.",
+    "The one exception is `routing.by_type`: every key there is a request type, also one that "
+    "starts with `x_` or `_`, and part of the digest.",
+    "A request type with such a character stays valid, and a note on standard error names it.",
+)
+DIGEST_DECISION_3 = (
+    "A test compares the decisions for more than 20,000 requests under three policies with a "
+    "recorded digest and fails when they change under the same number.",
+    "The status of a shared-space entry, `blocked` for a P1 blocker or a missed service level "
+    "and `in_review` otherwise, is not part of `decide()`; a change of that rule needs a new "
+    "`RULES_VERSION` as well.",
+)
+DIGEST_DECISION_4 = (
+    "Requests with one decision digest get one decision, its wording included: the reasons "
+    "name a missing urgency as `standard`, and the decision gives a missing type as `unknown`.",
+    "A test records which fields `decide()` reads, for requests without a type too, so a tenth "
+    "one cannot be read without joining the digest.",
+)
+DIGEST_DECISION_6 = (
+    "| `null` | No approval, or one without a name or a note of 20 visible characters | `null` | "
+    "withheld |",
+    "An approval is documented when its name has at least one visible character and its note at "
+    "least 20 visible characters, a run of white space counted as one.",
+    "Not visible are the format characters, the control characters and the other characters "
+    "nobody reads, a fixed list in `src/legal_function_os/visible_text.py` that holds the "
+    "characters by which the pilot counts its reasons ([ADR 0010](0010-triage-verbs.md)); a test "
+    "compares the two.",
+    "An approval that is not documented, or whose request is not in the log, is used for "
+    "nothing, and the command that reads the file names it on standard error.",
+    'A `share_digest` that is left out, `null` or `""` counts as no digest recorded.',
+    "Anything else that is not 64 lower-case hex digits is refused before anything is written, "
+    "with exit status 2.",
+    "| `stale` | Another digest is recorded | approval does not match the current digest: the "
+    "request, the policy or the rules differ from what was approved | withheld |",
+    "| `unverifiable` | No digest is recorded | approval records no digest; approve again "
+    "against the current digest | withheld |",
+    "The digest covers the policy, so `triage` and the command that reads the approvals need "
+    "the same `--policy`.",
+    "A digest taken under another policy or for another request is `stale` as well, although "
+    "nothing changed: the code sees that two digests differ, not why.",
+)
+DIGEST_BINDING_SHOWS = (
+    "The binding shows that the request, the policy or the rules differ from what the approval "
+    "recorded.",
+    "It does not show which of them differs, when it changed or who recorded the approval.",
+)
+# docs/CLI.md on the same decision.
+SHARE_APPROVALS_IN_THE_CLI = (
+    "`approved_by` names the person who approved, with at least one visible character, and "
+    "`note` has at least 20 visible characters.",
+    'One that is left out, `null` or `""` counts as no digest recorded; anything else that is '
+    "not 64 lower-case hex digits is refused with exit status 2 before a file is written.",
+    "`board-pack --approvals PATH` counts the documented approvals of requests in the log: "
+    "released, not matching the current digest and without a digest.",
+    'one line each: "no such request in the log" for an id that is not in the log, and "it '
+    'needs a name and a note of at least 20 visible characters" for one that is not documented.',
+)
+DIGEST_SURROGATES = (
+    "A request with an unpaired surrogate in a text of a field the format names is now an error "
+    "in `validate`, in `dependencies` at any depth, with the place.",
+)
+# The entries of the same day on files a command cannot read and outputs it cannot write.
+FILE_ENTRIES = (
+    "One that could not be opened, was not UTF-8 text or was not valid JSON stopped it with exit "
+    "status 2 after the board pack had been written; those messages are the same.",
+    "Each of them is now refused with exit status 2 and a message that names the file, before "
+    "anything is written, for example `error: requests.json: nested too deeply to read` or "
+    "`error: policy.json: has a whole number with too many digits to read`.",
+    "How deep Python can read depends on its version, so the limit is fixed at 500 levels; a "
+    "file nested deeper was read under some versions.",
+    "The all-in-one command also creates the folder of `--agent-runs-output`, "
+    "`--shared-space-output` and `--dpa-output`, as it did for `--workspace-output`.",
+)
+DIGEST_NOTE_OPENING = (
+    "Note (2026-12-24): what the review of pull request #77 corrected.",
+    "An independent review of that day led to these corrections, and the owner's delegate "
+    "decided them.",
+    "No release holds this record's change yet, so the sentences above are corrected in place.",
+    "**Rules version 1 is what the first release with it will hold.**",
+)
+
+
+class DigestRecordTest(unittest.TestCase):
+    """ADR 0016 after the review of 2026-12-24, and the records that say the same.
+
+    tests/test_digests.py and tests/test_shared_space.py pin the behaviour.
+    """
+
+    def setUp(self) -> None:
+        self.text = (ROOT / "docs" / "adr" / DIGEST_RECORD).read_text(encoding="utf-8")
+
+    def test_the_corrected_decisions_are_held(self) -> None:
+        items = _numbered_items(_section(self.text, "Decision"))
+        items["consequences"] = _flat(_section(self.text, "Consequences"))
+        for place, sentences in (
+            ("2", DIGEST_DECISION_2),
+            ("3", DIGEST_DECISION_3),
+            ("4", DIGEST_DECISION_4),
+            ("6", DIGEST_DECISION_6),
+            ("consequences", DIGEST_BINDING_SHOWS),
+            ("consequences", DIGEST_SURROGATES),
+        ):
+            for sentence in sentences:
+                with self.subTest(sentence):
+                    self.assertEqual(items[place].count(sentence), 1)
+
+    def test_every_sentence_on_your_own_keys_names_the_exception(self) -> None:
+        # In routing.by_type a key that starts with x_ or _ is a request type.
+        for name, sentence in (
+            (
+                "CHANGELOG.md",
+                "The exception is `routing.by_type`: every key there is a request type and part of "
+                "the digest.",
+            ),
+            ("docs/CLI.md", "in `routing.by_type` every key is a request type and is covered"),
+            (
+                "docs/CUSTOMIZE.md",
+                "The exception is `routing.by_type`: every key there is a request type, also one "
+                "that starts with `x_` or `_`, so a note there would become a route and change the "
+                "digest.",
+            ),
+            (
+                "src/legal_function_os/policy.py",
+                "The one exception is ``routing.by_type``, where every key is a request type.",
+            ),
+            (
+                "src/legal_function_os/decision_table.py",
+                "``routing.by_type`` is the exception: every key there is a request type.",
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(_flat((ROOT / name).read_text(encoding="utf-8")).count(sentence), 1)
+
+    def test_the_reference_says_what_counts_as_a_share_approval(self) -> None:
+        reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+        said = _flat(reference.split("### Share approvals", 1)[1].split("\n### ", 1)[0])
+        for sentence in SHARE_APPROVALS_IN_THE_CLI:
+            with self.subTest(sentence):
+                self.assertEqual(said.count(sentence), 1)
+        # The table of the commands says the same in short.
+        self.assertIn(
+            "`--approvals PATH` (counts the documented [share approvals](#share-approvals) of "
+            "requests in the log)",
+            reference,
+        )
+
+    def test_the_records_name_the_limits_the_readers_have(self) -> None:
+        # tests/test_files.py pins the messages and the exit status.
+        changelog = _flat((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        for sentence in FILE_ENTRIES:
+            with self.subTest(sentence):
+                self.assertEqual(changelog.count(sentence), 1)
+        source = (ROOT / "src" / "legal_function_os" / "bundled.py").read_text(encoding="utf-8")
+        self.assertIn("\nMAX_DIGITS = 4300\nMAX_NESTING = 500\n", source)
+        input_format = _flat((ROOT / "docs" / "INPUT_FORMAT.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "A JSON file nested more than 500 levels deep, or with a whole number of more than "
+            "4,300 digits, is not read at all",
+            input_format,
+        )
+
+    def test_the_one_note_ends_the_record(self) -> None:
+        self.assertEqual(re.findall(r"^Note \((.+?)\):", self.text, re.M), ["2026-12-24"])
+        note = self.text[self.text.index("\nNote (2026-12-24):") :]
+        self.assertNotIn("\n## ", note)
+        self.assertTrue(_prose(note).startswith(" ".join(DIGEST_NOTE_OPENING)))
+        self.assertEqual(re.findall("[\u2013\u2014]", self.text), [])
+
+    def test_no_record_says_that_a_mismatch_is_a_change(self) -> None:
+        # The code sees that two digests differ. Only the note of the review quotes the words
+        # it replaced.
+        overview = _flat((ROOT / "docs" / "OVERVIEW.md").read_text(encoding="utf-8"))
+        self.assertEqual(
+            overview.count(
+                "The digests show that a policy, a request or the rules differ from what was "
+                "approved, not which value differs or when it changed."
+            ),
+            1,
+        )
+        names = ["CHANGELOG.md", "CONTRIBUTING.md", "contracts/README.md"]
+        names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "docs").glob("*.md"))]
+        names += [str(path.relative_to(ROOT)) for path in sorted((ROOT / "src").rglob("*.py"))]
+        texts = {name: (ROOT / name).read_text(encoding="utf-8") for name in names}
+        texts[DIGEST_RECORD] = self.text.split("\nNote (2026-12-24):", 1)[0]
+        for name, text in texts.items():
+            for words in ("covers an earlier version", "covering an earlier version", "predates digest"):
+                with self.subTest(name, words=words):
+                    self.assertNotIn(words, _flat(text))
+
+    def test_the_rule_steps_name_the_status_rule(self) -> None:
+        contributing = _flat((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"))
+        self.assertEqual(
+            contributing.count(
+                "The status of an entry in the shared space, `blocked` or `in_review`, is set in "
+                "`shared_space.py` and not by `decide()`; a change of that rule needs a new "
+                "`RULES_VERSION` as well."
+            ),
+            1,
+        )
+
+
 class PyPiDecisionTest(unittest.TestCase):
     """Decision 9 stays true once a release exists that is not the PyPI publication."""
 

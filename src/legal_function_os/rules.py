@@ -20,9 +20,10 @@ from legal_function_os.canonical import canonical_digest
 from legal_function_os.policy import Policy, default_policy, policy_digest
 
 # The version of the rules in this file, one number up for every change of what decide()
-# returns for some request and policy, a wording included. It is part of every decision
-# digest (docs/adr/0016-digests-and-share-approvals.md). tests/test_digests.py holds the
-# decisions of each version and fails when they change under the same number.
+# returns for some request and policy, a wording included, and for every change of the
+# status rule in shared_space.py. It is part of every decision digest
+# (docs/adr/0016-digests-and-share-approvals.md). tests/test_digests.py holds the decisions
+# of the version under three policies and fails when they change under the same number.
 RULES_VERSION = 1
 
 # --- Reference data ----------------------------------------------------------
@@ -122,13 +123,17 @@ def elevated_reason(request_type: str) -> str:
 
 
 def assess_risk(req: dict, policy: Policy | None = None) -> tuple[str, list[str]]:
-    rules = _policy(policy)
+    return _assess_risk(req, req.get("type", ""), _policy(policy))
+
+
+def _assess_risk(req: dict, rtype: Any, rules: Policy) -> tuple[str, list[str]]:
+    """The risk of a request of type ``rtype``, and the reasons for it."""
+
     reasons: list[str] = []
     band = req.get("value_band")
     personal_data = bool(req.get("personal_data", False))
     non_eea = bool(req.get("non_eea_transfer", False))
     uncapped = bool(req.get("uncapped_liability", False))
-    rtype = req.get("type", "")
 
     high = False
     if non_eea and personal_data:
@@ -285,10 +290,11 @@ def decision_digest(req: dict, policy: Policy | None = None) -> str:
 
 def decide(req: dict, policy: Policy | None = None) -> Decision:
     rules = _policy(policy)
-    # A null type is no type, as in the digest. assess_risk reads only a missing one as "",
-    # which a policy can list among its elevated types.
-    typed = {**req, "type": ""} if req.get("type") is None else req
-    risk, risk_reasons = assess_risk(typed, rules)
+    # A field that is left out, null or empty is one request, as in the digest, so one
+    # decision: a type that is not given is "", which a policy can list among its elevated
+    # types, and an urgency that is not given is "standard".
+    rtype = req.get("type") or ""
+    risk, risk_reasons = _assess_risk(req, rtype, rules)
     priority = assess_priority(req, risk)
     queue = route(req, rules)
     sla = rules.sla[priority]
@@ -297,9 +303,8 @@ def decide(req: dict, policy: Policy | None = None) -> Decision:
     esc, board = escalations(req, risk, priority, rules)
 
     rationale = list(risk_reasons)
-    rationale.append(f"Priority {priority} from urgency '{req.get('urgency', 'standard')}' and risk {risk}.")
+    rationale.append(f"Priority {priority} from urgency '{req.get('urgency') or 'standard'}' and risk {risk}.")
     rationale.append(f"Routed to {queue}; approval chain: {' -> '.join(chain)}.")
-    rtype = req.get("type")
     if not rtype:
         rationale.append("No request type given: needs manual triage.")
     elif rtype not in rules.routing:
@@ -310,7 +315,7 @@ def decide(req: dict, policy: Policy | None = None) -> Decision:
     return Decision(
         request_id=req.get("id", "REQ-?"),
         title=req.get("title", "Untitled request"),
-        type=req.get("type", "unknown"),
+        type=rtype or "unknown",
         risk=risk,
         priority=priority,
         queue=queue,

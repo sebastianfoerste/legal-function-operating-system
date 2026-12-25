@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from legal_function_os.board_pack import build_board_pack, render_markdown
+from legal_function_os.cli import COMMANDS
 from legal_function_os.cli import main as cli_main
 from legal_function_os.policy import (
     PolicyError,
@@ -21,6 +22,7 @@ from legal_function_os.policy import (
     policy_digest,
     policy_schema,
     render_policy_json,
+    type_notes,
 )
 from legal_function_os.policy_init import InterviewError, run_interview
 from legal_function_os.rules import ROUTING, SLA, VALUE_BANDS, decide, decision_digest
@@ -305,6 +307,79 @@ class CliPolicyFlag(unittest.TestCase):
                 self.assertIn(f"error: {policy}: approval.board_note_from: '1m+' is not one of the value bands", stderr)
                 self.assertIn("The policy cannot be applied. Nothing was written.", stderr)
             self.assertFalse(out.exists())
+
+
+class TypesThatDoNotReadAsThemselves(unittest.TestCase):
+    """Such a policy is valid, as it was in v0.4.0, and each command that reads it says so."""
+
+    READERS = (
+        ["triage"],
+        ["board-pack"],
+        ["validate"],
+        ["validate", "--coverage"],
+        ["intake-page"],
+        ["message-drafts"],
+        ["capacity"],
+        ["control-tower"],
+        ["approval-matrix"],
+        ["policy", "show"],
+        ["--quiet"],
+    )
+
+    def test_every_command_that_reads_a_policy_is_listed(self) -> None:
+        with_policy = {argv[0] for argv in self.READERS} - {"--quiet"}
+        self.assertEqual(with_policy | {"dpa-review", "init"}, set(COMMANDS))
+
+    def test_each_command_names_the_type(self) -> None:
+        raw = default_policy().to_dict()
+        raw["routing"]["by_type"]["dispute "] = "Litigation"
+        raw["risk"]["elevated_types"] += ["corporate\u200b", "", "Kauf und Miete"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            expected = [
+                f"note: applying policy 'Default illustrative policy' from {path}",
+                *(
+                    f"note: {path}: {place}: {shown} has white space or an invisible character, "
+                    "shown here as an escape; the rules match a request type exactly, so a "
+                    "request needs the same characters in its type"
+                    for place, shown in (
+                        ("routing.by_type", '"dispute\\u0020"'),
+                        ("risk.elevated_types", '"corporate\\u200b"'),
+                    )
+                ),
+            ]
+            for argv in self.READERS:
+                with self.subTest(argv):
+                    code, _, stderr = run_cli([*argv, "--policy", str(path)])
+                    self.assertEqual(code, 0)
+                    self.assertEqual(stderr.splitlines()[:3], expected)
+                    self.assertEqual(stderr.count("invisible character"), 2)
+            # The type is applied as it stands.
+            self.assertEqual(decide({"type": "dispute "}, load_policy(str(path))).queue, "Litigation")
+
+    def test_the_records_quote_the_note(self) -> None:
+        raw = default_policy().to_dict()
+        raw["routing"]["by_type"]["dispute "] = "Litigation"
+        raw["risk"]["elevated_types"].append("corporate ")
+        notes = type_notes(parse_policy(raw, "policy.json"))
+        for name, note in zip(("docs/CUSTOMIZE.md", "CHANGELOG.md"), notes, strict=True):
+            with self.subTest(name):
+                text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+                self.assertIn(f"`note: {note}`", text)
+
+    def test_a_policy_without_such_a_type_gives_no_note(self) -> None:
+        raw = default_policy().to_dict()
+        raw["routing"]["by_type"]["Kauf und Miete"] = " Commercial  law"
+        raw["risk"]["elevated_types"] += ["", "prüfauftrag"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "policy.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            _, _, stderr = run_cli(["policy", "show", "--policy", str(path)])
+        self.assertEqual(
+            stderr, f"note: applying policy 'Default illustrative policy' from {path}\n"
+        )
+        self.assertEqual(run_cli(["policy", "show"])[2], "")
 
 
 class InitInterview(unittest.TestCase):

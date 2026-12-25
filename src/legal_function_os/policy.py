@@ -22,8 +22,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
-from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
+from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
 from legal_function_os.canonical import canonical_digest, canonical_problems
+from legal_function_os.visible_text import quoted, reads_as_itself
 
 SCHEMA_ID = "legal-function-os.policy.v1"
 SCHEMA_URL = (
@@ -149,10 +150,29 @@ def policy_digest(policy: Policy) -> str:
     """SHA-256 of the policy's canonical JSON: the values it applies, whatever file they came from.
 
     Your own ``x_`` and ``_`` keys, ``$schema``, the order of the keys and the layout of the
-    file are not part of it, so a sign-off noted in the file does not change it.
+    file are not part of it, so a sign-off noted in the file does not change it. The one
+    exception is ``routing.by_type``, where every key is a request type.
     """
 
     return canonical_digest(policy.to_dict())
+
+
+def type_notes(policy: Policy) -> list[str]:
+    """A note for each request type of the policy that would not read as itself.
+
+    Such a type is valid and is matched exactly, and it is seldom meant: a request of type
+    "corporate" is not one of type "corporate" with a space behind it.
+    """
+
+    places = {"routing.by_type": policy.routing, "risk.elevated_types": policy.elevated_types}
+    return [
+        f"{policy.source}: {place}: {quoted(name)} has white space or an invisible character, "
+        "shown here as an escape; the rules match a request type exactly, so a request needs "
+        "the same characters in its type"
+        for place, names in places.items()
+        for name in dict.fromkeys(names)
+        if not reads_as_itself(name)
+    ]
 
 
 # --- Checking ----------------------------------------------------------------
@@ -418,9 +438,11 @@ def load_policy(path: str | None = None) -> Policy:
     except UnicodeDecodeError as exc:
         raise PolicyError(path, [f"cannot read the file: {not_utf8(exc)}"]) from None
     try:
-        data = json.loads(text)
+        data = parse_json(text)
     except json.JSONDecodeError as exc:
         raise PolicyError(path, [f"not valid JSON: {exc}"]) from None
+    except JsonLimitError as exc:
+        raise PolicyError(path, [str(exc)]) from None
     return parse_policy(data, path)
 
 

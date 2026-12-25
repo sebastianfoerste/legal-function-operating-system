@@ -40,7 +40,15 @@ from legal_function_os.approval_matrix import (
     write_approval_matrix,
 )
 from legal_function_os.board_pack import build_board_pack, render_markdown, render_triage_markdown
-from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
+from legal_function_os.bundled import (
+    JsonLimitError,
+    bundled_path,
+    not_utf8,
+    parse_json,
+    read_utf8,
+    unwritable,
+)
+from legal_function_os.canonical import printable
 from legal_function_os.capacity_simulator import (
     build_capacity_simulation,
     render_capacity_markdown,
@@ -84,12 +92,14 @@ from legal_function_os.policy import (
     load_policy,
     policy_digest,
     render_policy_json,
+    type_notes,
 )
 from legal_function_os.policy_coverage import build_policy_coverage, render_coverage_markdown
 from legal_function_os.policy_init import InterviewError, run_interview
 from legal_function_os.rules import RULES_VERSION, decide
-from legal_function_os.shared_space import build_shared_space, share_digest
+from legal_function_os.shared_space import MIN_NOTE_LENGTH, build_shared_space, share_digest
 from legal_function_os.validation import ValidationReport, validate_requests
+from legal_function_os.visible_text import quoted
 from legal_function_os.workspace import build_legal_function_workspace
 
 PROG = "legal-function-os"
@@ -136,17 +146,51 @@ def _json(payload: Any) -> str:
 
 def _read_json(path: str, what: str) -> Any:
     try:
-        return json.loads(read_utf8(path))
+        return parse_json(read_utf8(path))
     except OSError as exc:
         raise _error(f"cannot read {what} {path}: {exc.strerror or exc}") from None
     except UnicodeDecodeError as exc:
         raise _error(f"cannot read {what} {path}: {not_utf8(exc)}") from None
     except json.JSONDecodeError as exc:
         raise _error(f"{what} {path} is not valid JSON: {exc}") from None
+    except JsonLimitError as exc:
+        raise _error(f"{what} {path}: {exc}") from None
+
+
+def _read_side_input(path: str, what: str) -> Any:
+    """A JSON file of the all-in-one command other than the requests and the policy."""
+
+    try:
+        return parse_json(read_utf8(path))
+    except UnicodeDecodeError as exc:
+        reason = f"{path}: {not_utf8(exc)}"
+    except JsonLimitError as exc:
+        reason = f"{path}: {exc}"
+    except (OSError, json.JSONDecodeError) as exc:
+        reason = str(exc)
+    print(f"Invalid {what} input: {reason}", file=sys.stderr)
+    raise _Failure(2)
+
+
+def _check_outputs(folders: list[str | None], files: list[str | None] | None = None) -> None:
+    """Refuse an output that cannot be written before anything is."""
+
+    problem = unwritable(folders, files or [])
+    if problem:
+        raise _error(problem)
+
+
+def _write_file(path: str, payload: Any) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(_json(payload), encoding="utf-8")
 
 
 def _load_policy(path: str | None) -> Policy:
-    """Read and check a policy file, printing every problem; None is the bundled default."""
+    """Read and check a policy file, printing every problem; None is the bundled default.
+
+    A request type that would not read as itself is no problem, and it is named in a note.
+    """
 
     try:
         policy = load_policy(path)
@@ -160,6 +204,8 @@ def _load_policy(path: str | None) -> Policy:
         raise _Failure(2) from None
     if path is not None:
         print(f"note: applying policy {policy.name!r} from {path}", file=sys.stderr)
+        for note in type_notes(policy):
+            print(f"note: {note}", file=sys.stderr)
     return policy
 
 
@@ -187,8 +233,9 @@ def _load_valid_requests(
 
 
 APPROVALS_HELP = (
-    "JSON file mapping a request id to a documented share approval: approved_by, note and the "
-    f"share_digest that '{PROG} triage' prints (see docs/CLI.md)."
+    "JSON file mapping a request id to a documented share approval: approved_by, a note of at "
+    f"least {MIN_NOTE_LENGTH} visible characters and the share_digest that '{PROG} triage' prints "
+    "for the request with the same --policy (see docs/CLI.md)."
 )
 
 
@@ -210,9 +257,21 @@ def _load_approvals(path: str) -> dict[str, dict[str, Any]]:
     return approvals
 
 
-def _note_withheld(space: dict[str, Any]) -> None:
-    """Name each request that is withheld although an approval for it is documented."""
+def _note_approvals(space: dict[str, Any], approvals: dict[str, dict[str, Any]]) -> None:
+    """Name each approval of the file that is used for nothing, and each request that is
+    withheld although an approval for it is documented."""
 
+    bindings = {entry["request_id"]: entry["approval_binding"] for entry in space["entries"]}
+    for request_id, approval in approvals.items():
+        if not approval:
+            continue  # an empty entry is no approval
+        if request_id not in bindings:
+            reason = "no such request in the log"
+        elif bindings[request_id] is None:
+            reason = f"it needs a name and a note of at least {MIN_NOTE_LENGTH} visible characters"
+        else:
+            continue
+        print(f"note: approval for {quoted(printable(request_id))} is not used: {reason}", file=sys.stderr)
     for entry in space["entries"]:
         if entry["approval_note"]:
             print(f"note: {entry['request_id']} is withheld: {entry['approval_note']}", file=sys.stderr)
@@ -272,7 +331,7 @@ def _board_pack(args: argparse.Namespace) -> int:
     requests, _ = _load_valid_requests(args.input, policy)
     approvals = _load_approvals(args.approvals) if args.approvals is not None else None
     if approvals is not None:
-        _note_withheld(build_shared_space(requests, approvals, policy=policy))
+        _note_approvals(build_shared_space(requests, approvals, policy=policy), approvals)
     pack = build_board_pack(requests, period=args.period, policy=policy, approvals=approvals)
     markdown, payload = render_markdown(pack), _json(pack.to_dict())
     if args.out:
@@ -464,6 +523,7 @@ def _init(args: argparse.Namespace) -> int:
     target = Path(args.out)
     if target.exists() and not args.force:
         raise _error(f"{target} already exists; pass --force to overwrite it")
+    _check_outputs([], [args.out])
     if args.defaults:
         policy = run_interview(lambda _prompt: "", lambda _line: None)
     else:
@@ -642,8 +702,9 @@ def command_parser() -> argparse.ArgumentParser:
         "--approvals",
         metavar="PATH",
         help=(
-            "Count the share approvals in this file: released, covering an earlier version, or "
-            "without a digest. " + APPROVALS_HELP
+            "Count the documented share approvals of requests in the log: released, not matching "
+            "the current digest, or without a digest. An approval in the file that is not counted "
+            "is named on standard error. " + APPROVALS_HELP
         ),
     )
     _add_format(board, out="board-pack.md and board-pack.json")
@@ -869,12 +930,37 @@ def _legacy_main(argv: list[str]) -> int:
         return 2
     dpa_documents: list[dict[str, Any]] = []
     approvals: dict[str, dict[str, Any]] | None = None
+    scenario_payloads: Any = None
+    event_ledger: Any = None
+    outcome_config: Any = None
+    outcome_args = (args.events_input, args.outcome_config, args.outcome_output)
     # Read before anything is written, so a file that cannot be read leaves no outputs.
     try:
         if args.dpa_input:
             dpa_documents = _load_dpa_documents(args.dpa_input)
-        if args.approvals and args.shared_space_output:
+        # An empty path, as from a shell variable that is not set, is not "no approvals".
+        if args.approvals == "" or (args.approvals and args.shared_space_output):
             approvals = _load_approvals(args.approvals)
+        if args.capacity_scenarios and args.capacity_output:
+            scenario_payloads = _read_side_input(args.capacity_scenarios, "capacity simulation")
+        if all(outcome_args):
+            event_ledger = _read_side_input(args.events_input, "outcome control tower")
+            outcome_config = _read_side_input(args.outcome_config, "outcome control tower")
+        _check_outputs(
+            [
+                args.out,
+                args.collaboration_output_dir,
+                args.capacity_output,
+                args.outcome_output,
+                args.approval_matrix_output,
+            ],
+            [
+                args.workspace_output,
+                args.agent_runs_output,
+                args.shared_space_output,
+                args.dpa_output,
+            ],
+        )
     except _Failure as failure:
         return failure.status
 
@@ -893,16 +979,9 @@ def _legacy_main(argv: list[str]) -> int:
         )
 
     if args.workspace_output:
-        workspace_path = Path(args.workspace_output)
-        workspace_path.parent.mkdir(parents=True, exist_ok=True)
-        workspace_path.write_text(
-            json.dumps(
-                build_legal_function_workspace(requests, period=args.period, policy=policy),
-                indent=2,
-                ensure_ascii=False,
-            )
-            + "\n",
-            encoding="utf-8",
+        _write_file(
+            args.workspace_output,
+            build_legal_function_workspace(requests, period=args.period, policy=policy),
         )
 
     if args.collaboration_output_dir:
@@ -922,12 +1001,8 @@ def _legacy_main(argv: list[str]) -> int:
             )
             return 2
         try:
-            scenario_payloads = json.loads(read_utf8(args.capacity_scenarios))
             simulation = build_capacity_simulation(requests, scenario_payloads, policy)
-        except UnicodeDecodeError as exc:
-            print(f"Invalid capacity simulation input: {args.capacity_scenarios}: {not_utf8(exc)}", file=sys.stderr)
-            return 2
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             print(f"Invalid capacity simulation input: {exc}", file=sys.stderr)
             return 2
         capacity_output = Path(args.capacity_output)
@@ -941,7 +1016,6 @@ def _legacy_main(argv: list[str]) -> int:
             encoding="utf-8",
         )
 
-    outcome_args = (args.events_input, args.outcome_config, args.outcome_output)
     if any(outcome_args):
         if not all(outcome_args):
             print(
@@ -950,16 +1024,9 @@ def _legacy_main(argv: list[str]) -> int:
             )
             return 2
         try:
-            reading = args.events_input
-            event_ledger = json.loads(read_utf8(reading))
-            reading = args.outcome_config
-            outcome_config = json.loads(read_utf8(reading))
             tower = build_outcome_control_tower(requests, event_ledger, outcome_config, policy)
             write_outcome_artifacts(tower, Path(args.outcome_output))
-        except UnicodeDecodeError as exc:
-            print(f"Invalid outcome control tower input: {reading}: {not_utf8(exc)}", file=sys.stderr)
-            return 2
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             print(f"Invalid outcome control tower input: {exc}", file=sys.stderr)
             return 2
 
@@ -969,23 +1036,17 @@ def _legacy_main(argv: list[str]) -> int:
         )
 
     if args.agent_runs_output:
-        Path(args.agent_runs_output).write_text(
-            json.dumps(
-                build_agent_runs(requests, period=args.period, policy=policy),
-                indent=2,
-                ensure_ascii=False,
-            )
-            + "\n",
-            encoding="utf-8",
+        _write_file(
+            args.agent_runs_output, build_agent_runs(requests, period=args.period, policy=policy)
         )
 
     if args.shared_space_output:
         space = build_shared_space(requests, approvals or {}, period=args.period, policy=policy)
-        _note_withheld(space)
-        Path(args.shared_space_output).write_text(_json(space), encoding="utf-8")
+        _note_approvals(space, approvals or {})
+        _write_file(args.shared_space_output, space)
 
     if args.dpa_input and args.dpa_output:
-        Path(args.dpa_output).write_text(_json(build_dpa_review(dpa_documents)), encoding="utf-8")
+        _write_file(args.dpa_output, build_dpa_review(dpa_documents))
 
     # Board-attention items are normal management signal, not a failure. Only an
     # explicit --fail-on-breach gates the pipeline on missed SLAs.
@@ -996,14 +1057,21 @@ def _legacy_main(argv: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if not arguments or arguments[0] not in {*COMMANDS, "-h", "--help"}:
-        return _legacy_main(arguments)
-    args = command_parser().parse_args(arguments)
-    _summary, handler = COMMANDS[args.command]
     try:
+        if not arguments or arguments[0] not in {*COMMANDS, "-h", "--help"}:
+            return _legacy_main(arguments)
+        args = command_parser().parse_args(arguments)
+        _summary, handler = COMMANDS[args.command]
+        if args.command != "init":  # its --out is a file, which it checks itself
+            _check_outputs([getattr(args, "out", None)])
         return handler(args)
     except _Failure as failure:
         return failure.status
+    except OSError as exc:
+        if exc.filename is None:  # not about a file, such as a closed pipe
+            raise
+        # What no look beforehand shows, such as a report whose name a folder already has.
+        return _error(f"cannot write {exc.filename}: {exc.strerror}").status
 
 
 if __name__ == "__main__":

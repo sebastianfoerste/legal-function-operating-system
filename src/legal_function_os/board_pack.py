@@ -159,12 +159,16 @@ def _share_approval_lines(counts: dict[str, int]) -> list[str]:
         "",
         f"- **{counts['shared']}** of {counts['total']} {_plural(counts['total'], 'request')} "
         "released to the requester",
-        f"- **{stale}** {_plural(stale, 'approval covers', 'approvals cover')} an earlier version "
-        f"· **{unverifiable}** {_plural(unverifiable, 'approval predates', 'approvals predate')} "
-        "digest binding",
+        f"- **{stale}** {_plural(stale, 'approval does', 'approvals do')} not match the current "
+        f"digest · **{unverifiable}** {_plural(unverifiable, 'approval records', 'approvals record')} "
+        "no digest",
     ]
     if stale or unverifiable:
-        lines.append("- Such a request is withheld until it is approved again against its current digest")
+        # Right for a value that changed and for a digest taken under another policy.
+        lines.append(
+            "- Such a request is withheld until it is approved again against its current digest, "
+            "the one `legal-function-os triage` prints under the policy of this pack"
+        )
     return [*lines, ""]
 
 

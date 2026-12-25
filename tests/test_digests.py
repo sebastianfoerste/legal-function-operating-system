@@ -17,6 +17,7 @@ import unittest
 import unittest.mock
 from collections.abc import Iterator
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +29,21 @@ from legal_function_os.canonical import (
     canonical_problems,
 )
 from legal_function_os.intake_page import guidance_digest
-from legal_function_os.policy import PolicyError, default_policy, parse_policy, policy_digest
-from legal_function_os.policy_coverage import decision_inputs
-from legal_function_os.rules import DECISION_FIELDS, RULES_VERSION, decide, decision_digest
+from legal_function_os.policy import (
+    Policy,
+    PolicyError,
+    default_policy,
+    parse_policy,
+    policy_digest,
+)
+from legal_function_os.rules import (
+    DECISION_FIELDS,
+    NAMED_TYPES,
+    RULES_VERSION,
+    URGENCIES,
+    decide,
+    decision_digest,
+)
 from legal_function_os.validation import validate_requests
 from tests.test_policy import run_cli
 
@@ -41,12 +54,13 @@ VECTOR = json.loads(
 RAW = default_policy().to_dict()
 BASE = {"id": "R-1", "title": "T", "type": "commercial_contract", "value_band": "<50k"}
 
-# What decide() returns over ``_recorded_inputs``, by rules version. A change of a rule, a
-# wording included, gives another value and fails the test below. Then raise RULES_VERSION
-# in rules.py and in the script below, write the test vector again and add the new value
-# here; approvals given under the earlier rules no longer match (ADR 0016, Decision 3).
+# What decide() returns for ``_requests`` under each of ``_recorded_policies``, by rules
+# version. A change of a rule, a wording included, gives another value and fails the test
+# below. Then raise RULES_VERSION in rules.py and in the script below, write the test vector
+# again and add the new value here; approvals given under the earlier rules no longer match
+# (ADR 0016, Decision 3).
 RECORDED_DECISIONS = {
-    1: "37b606d4e46c542314288eaf92b4ff5dd3ab80dbb5647f4b6403fc5e9def2ecb",
+    1: "5d2eeacd769c33e7d5cbc0685faf1485830ff00ede2c212d235db7701fa327be",
 }
 
 
@@ -230,12 +244,91 @@ class PolicyDigest(unittest.TestCase):
             self.assertNotEqual(custom["policy_digest"], digest)
 
 
+# The request types the rules name themselves, spelled out here so that a change of the
+# constant shows, one that no policy of these tests lists, and a blank one.
+NAMED = ("dispute", "corporate", "fundraising", "ai_governance")
+UNLISTED = ("not_in_any_list", " ")
+FLAGS = ("personal_data", "non_eea_transfer", "uncapped_liability", "sla_breached")
+LEFT_OUT = object()
+
+
+def _recorded_policies() -> dict[str, Policy]:
+    """The policies the decisions are recorded under. No single one shows every rule.
+
+    Each threshold of the vector's policy starts at a band of its own, so no rule hides
+    behind another one of the same band, but a dispute reaches the board's attention there
+    from a band that every request reaches it from. The default policy shows that rule and
+    has request types the vector's policy lacks. In the third the routing table lacks the
+    types the rules name, and the rules still apply to a request that names one; there a
+    request without a type is an elevated one.
+    """
+
+    raw = copy.deepcopy(RAW)
+    for name in NAMED:
+        del raw["routing"]["by_type"][name]
+    raw["risk"]["elevated_types"].append("")
+    return {
+        "vector": parse_policy(VECTOR["policy"]),
+        "default": default_policy(),
+        "named types not routed": parse_policy(raw),
+    }
+
+
+def _requests(policy: Policy) -> Iterator[dict[str, Any]]:
+    """Requests that differ in everything the rules read, under one policy.
+
+    Every listed type, the types the rules name, types that are not listed and a type that
+    is null, empty or left out, each with every value band, every urgency, neither, and
+    every combination of the flags. Then, for each type, a request that says nothing else
+    and one in which everything else is null.
+    """
+
+    yield {}
+    types = (*dict.fromkeys((*policy.routing, *NAMED, *UNLISTED)), None, "", LEFT_OUT)
+    bands, urgencies = (*policy.value_bands, LEFT_OUT), (*URGENCIES, LEFT_OUT)
+    details: list[dict[str, Any]] = [
+        {"value_band": band, "urgency": urgency, **dict(zip(FLAGS, flags, strict=True))}
+        for band, urgency in product(bands, urgencies)
+        for flags in product((False, True), repeat=len(FLAGS))
+    ]
+    details += [{}, dict.fromkeys(("value_band", "urgency", *FLAGS))]
+    for index, (request_type, detail) in enumerate(product(types, details)):
+        request = {"id": f"R-{index}", "title": "T", "type": request_type, **detail}
+        yield {field: value for field, value in request.items() if value is not LEFT_OUT}
+
+
+def _without_digests() -> Any:
+    """``decide`` without the digest it adds, which reads every field and takes the time."""
+
+    return unittest.mock.patch.object(rules, "decision_digest", lambda request, policy: "")
+
+
 class _Recorder(dict):
-    """A request that records which of its fields are read."""
+    """A request that records which of its fields are read.
+
+    A copy of it would hide what is read of the copy, so taking one, with ``{**request}``
+    for example, or going through its fields counts as reading every field it has.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.read: set[str] = set()
+
+    def __iter__(self) -> Iterator[Any]:
+        self.read.update(super().keys())
+        return super().__iter__()
+
+    def keys(self) -> Any:
+        self.read.update(super().keys())
+        return super().keys()
+
+    def values(self) -> Any:
+        self.read.update(super().keys())
+        return super().values()
+
+    def items(self) -> Any:
+        self.read.update(super().keys())
+        return super().items()
 
     def get(self, key: Any, default: Any = None) -> Any:
         self.read.add(key)
@@ -272,12 +365,30 @@ class DecisionDigest(unittest.TestCase):
                 )
 
     def test_it_covers_every_field_the_rules_read_and_no_other(self) -> None:
-        read: set[str] = set()
-        for request in decision_inputs(default_policy()):
-            recorder = _Recorder({"id": "R-1", "title": "T", **request})
-            decide(recorder)
-            read |= recorder.read
-        self.assertEqual(read, set(DECISION_FIELDS))
+        # A field the rules read only for some requests, such as one without a type, counts
+        # as well. No rule reads "x_note"; it is there to show a copy of the request.
+        for name, policy in _recorded_policies().items():
+            read: set[str] = set()
+            with _without_digests():
+                for request in _requests(policy):
+                    recorder = _Recorder({**request, "x_note": "never read"})
+                    decide(recorder, policy)
+                    read |= recorder.read
+            with self.subTest(name):
+                self.assertEqual(read, set(DECISION_FIELDS))
+
+    def test_the_recorder_sees_a_copy(self) -> None:
+        for taken in (
+            lambda request: {**request, "type": ""},
+            dict,
+            copy.copy,
+            copy.deepcopy,
+            lambda request: request | {"type": ""},
+            lambda request: {key: value for key, value in request.items()},
+        ):
+            recorder = _Recorder({"id": "R-1", "x_note": "never read"})
+            taken(recorder)
+            self.assertIn("x_note", recorder.read)
 
     def test_each_field_changes_it(self) -> None:
         digest = decide(BASE).decision_digest
@@ -301,20 +412,19 @@ class DecisionDigest(unittest.TestCase):
     def test_a_default_that_is_left_out_null_or_written_gives_one_digest(self) -> None:
         # A log exported again from a spreadsheet or with every field written out holds the
         # same facts, so an approval of it stands.
-        digest = decide({"id": "R-1", "title": "T", "type": "dpa"}).decision_digest
+        decision = decide({"id": "R-1", "title": "T", "type": "dpa"})
         written = {
             "value_band": "none",
             "urgency": "standard",
             **dict.fromkeys(("personal_data", "non_eea_transfer", "uncapped_liability", "sla_breached"), False),
         }
         for fields in (written, dict.fromkeys(written)):
-            request = {"id": "R-1", "title": "T", "type": "dpa", **fields}
-            self.assertEqual(decide(request).decision_digest, digest)
+            # The whole decision is one, its wording and the digest included.
+            self.assertEqual(decide({"id": "R-1", "title": "T", "type": "dpa", **fields}), decision)
         # A missing type has no default: left out, null and empty all say that it is not known.
-        digest = decide({"id": "R-1", "title": "T"}).decision_digest
+        decision = decide({"id": "R-1", "title": "T"})
         for missing in (None, ""):
-            request = {"id": "R-1", "title": "T", "type": missing}
-            self.assertEqual(decide(request).decision_digest, digest)
+            self.assertEqual(decide({"id": "R-1", "title": "T", "type": missing}), decision)
 
     def test_a_missing_type_is_decided_alike_however_it_is_written(self) -> None:
         # A policy can list "no type" as elevated. A null type then gave LOW risk and a
@@ -339,30 +449,28 @@ class DecisionDigest(unittest.TestCase):
         with unittest.mock.patch.object(rules, "RULES_VERSION", RULES_VERSION + 1):
             self.assertNotEqual(decide(BASE).decision_digest, digest)
 
-    def test_requests_with_different_outcomes_never_share_a_digest(self) -> None:
-        policy = parse_policy(VECTOR["policy"])
-        outcomes: dict[str, str] = {}
-        for request in _recorded_inputs():
-            # One id for all of them: ids of their own would tell the digests apart.
-            decision = decide({**request, "id": "R-1", "title": "T"}, policy).to_dict()
-            digest = decision.pop("decision_digest")
-            decision["rationale"] = []  # says "urgency 'None'" for a null urgency
-            # A missing type is repeated as null, "" or "unknown", as the request writes it.
-            decision["type"] = request.get("type") or ""
-            text = json.dumps(decision, sort_keys=True)
-            self.assertEqual(outcomes.setdefault(digest, text), text)
-        self.assertGreater(len(outcomes), 5000)
+    def test_requests_with_one_digest_have_one_decision(self) -> None:
+        # The whole decision, its wording included: an approval of the one is an approval
+        # of the other.
+        decisions: dict[str, tuple[str, Any]] = {}
+        for policy in _recorded_policies().values():
+            for request in _requests(policy):
+                # One id for all of them: ids of their own would tell the digests apart.
+                decision = decide({**request, "id": "R-1", "title": "T"}, policy).to_dict()
+                text = json.dumps(decision, sort_keys=True)
+                digest = decision["decision_digest"]
+                self.assertEqual(decisions.setdefault(digest, text), text, request)
+        self.assertGreater(len(decisions), 10000)
 
     def test_a_change_of_the_rules_needs_a_new_rules_version(self) -> None:
-        policy = parse_policy(VECTOR["policy"])
-        decisions = []
-        for request in _recorded_inputs():
-            decision = decide(request, policy).to_dict()
-            del decision["decision_digest"]
-            decisions.append(decision)
-        self.assertGreater(len(decisions), 5000)
+        self.assertEqual(NAMED_TYPES, NAMED)
+        recorded: dict[str, list[dict[str, Any]]] = {}
+        for name, policy in _recorded_policies().items():
+            with _without_digests():
+                recorded[name] = [decide(request, policy).to_dict() for request in _requests(policy)]
+        self.assertGreater(sum(len(decisions) for decisions in recorded.values()), 20000)
         self.assertEqual(
-            canonical_digest(decisions),
+            canonical_digest(recorded),
             RECORDED_DECISIONS.get(RULES_VERSION),
             "decide() returns something else than recorded for this rules version. Raise "
             "RULES_VERSION in rules.py and in scripts/build_digest_test_vector.js, record the "
@@ -390,18 +498,6 @@ class DecisionDigest(unittest.TestCase):
         self.assertFalse(report.ok)
         "\n".join(report.lines()).encode("utf-8")
         json.dumps(report.to_dict(), ensure_ascii=False).encode("utf-8")
-
-
-def _recorded_inputs() -> Iterator[dict[str, Any]]:
-    """Requests that reach every branch of the rules under the vector's policy, whose
-    thresholds each start at a band of their own."""
-
-    yield {}
-    for request_type in (None, "", "\t"):
-        for band in (None, *VECTOR["policy"]["value_bands"]):
-            yield {"id": "R-0", "title": "T", "type": request_type, "value_band": band, "urgency": None}
-    for index, request in enumerate(decision_inputs(parse_policy(VECTOR["policy"]))):
-        yield {"id": f"R-{index}", "title": "T", **request}
 
 
 if __name__ == "__main__":

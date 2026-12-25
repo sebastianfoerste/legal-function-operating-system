@@ -98,7 +98,9 @@ A HIGH-risk request always needs General Counsel, whatever its value.
 
 A missing or unknown type is not an error. The request goes to the General queue
 (or Privacy, for a non-EEA transfer), the run prints a warning, and the decision's
-rationale says the request needs manual triage.
+rationale says the request needs manual triage. A type that is left out, `null` or empty is
+the same: the decision gives it as `unknown`, and the board pack counts such requests in one
+row.
 
 ### Urgency and priority
 
@@ -127,7 +129,8 @@ there: the string `"no"` would count as true, and a single string of facts would
 split into characters.
 
 The shared space releases `deadline` and `awaiting_business_input` to the requester, so a
-[share approval](CLI.md#share-approvals) covers both: changing one ends the approval.
+[share approval](CLI.md#share-approvals) covers both: once one of them changes, the approval
+no longer matches the request and releases nothing.
 
 A field whose name is close to a request field, such as `valueBand` or
 `uncapped_liabilty`, is rejected, because its value would otherwise be ignored
@@ -271,5 +274,7 @@ warning: request 2 (REQ-2): type: 'regulatory' is not a request type in the rout
 
 Errors are: a missing `id` or `title`, a duplicate `id`, an unknown `value_band` or
 `urgency`, a value of the wrong type, a misspelled field name, and text with an unpaired
-surrogate (half of a character, which cannot be written to a file). Warnings are a
-missing or unknown `type` and an empty input.
+surrogate (half of a character, which cannot be written to a file), in `dependencies` at any
+depth. Warnings are a missing or unknown `type` and an empty input. A JSON file nested more
+than 500 levels deep, or with a whole number of more than 4,300 digits, is not read at all:
+the message names the file, with exit status 2.

@@ -233,7 +233,7 @@
     "A request whose type is missing or not listed is flagged for manual triage.",
     "A request without a value band counts as the lowest band, and one without an urgency as \"standard\"."
   ],
-  "sign_off": "This table records no sign-off and approves nothing. Whoever signs it off can record that in the policy file under a key of their own, for example `\"x_approved_by\"`, together with the digest. Keys that start with `x_` or `_` are not part of the digest, so the note does not change it. A change to any value that the policy sets does.",
+  "sign_off": "This table records no sign-off and approves nothing. Whoever signs it off can record that in the policy file under a key of their own, for example `\"x_approved_by\"`, together with the digest. Keys that start with `x_` or `_` are not part of the digest, so the note does not change it. The exception is `routing.by_type`: every key there is a request type and part of the digest. A change to any value that the policy sets gives another digest.",
   "policy_document": {
     "schema": "legal-function-os.policy.v1",
     "name": "Default illustrative policy",

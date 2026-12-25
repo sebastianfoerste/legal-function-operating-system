@@ -10,7 +10,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from legal_function_os.bundled import bundled_path, decode_utf8, not_utf8, read_utf8
+from legal_function_os.bundled import (
+    JsonLimitError,
+    bundled_path,
+    decode_utf8,
+    not_utf8,
+    parse_json,
+    read_utf8,
+)
 from legal_function_os.intake_csv import CsvFormatError, parse_csv
 
 
@@ -35,9 +42,11 @@ class RequestInput:
 
 def _parse_json(text: str, source: str) -> Any:
     try:
-        return json.loads(text)
+        return parse_json(text)
     except json.JSONDecodeError as exc:
         raise InputError(f"{source} is not valid JSON: {exc}") from None
+    except JsonLimitError as exc:
+        raise InputError(f"{source}: {exc}") from None
 
 
 def _load_csv(path: str) -> RequestInput:

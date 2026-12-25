@@ -1,3 +1,4 @@
+import argparse
 import copy
 import json
 import re
@@ -7,9 +8,16 @@ from pathlib import Path
 
 from legal_function_os.board_pack import build_board_pack, render_markdown
 from legal_function_os.canonical import canonical_digest
+from legal_function_os.cli import command_parser, legacy_parser
 from legal_function_os.mcp_server import triage_requests
 from legal_function_os.policy import default_policy, parse_policy
-from legal_function_os.shared_space import SHARE_FIELDS, build_shared_space, share_digest
+from legal_function_os.rules import decide
+from legal_function_os.shared_space import (
+    BINDING_NOTES,
+    SHARE_FIELDS,
+    build_shared_space,
+    share_digest,
+)
 from tests.test_policy import run_cli
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,8 +72,11 @@ def entry_for(approval, item=None, policy=None):
 class ApprovalBindingTests(unittest.TestCase):
     """An approval releases the request as it was when the approval was given (ADR 0016)."""
 
-    STALE = "approval covers an earlier version"
-    UNVERIFIABLE = "approval predates digest binding; approve again against the current digest"
+    STALE = (
+        "approval does not match the current digest: the request, the policy or the rules "
+        "differ from what was approved"
+    )
+    UNVERIFIABLE = "approval records no digest; approve again against the current digest"
     RELEASED = ("status", "owner_queue", "sla_response_hours", "next_update_due", "requester_action")
 
     def assert_withheld(self, entry, binding, note):
@@ -86,6 +97,23 @@ class ApprovalBindingTests(unittest.TestCase):
         entry = entry_for(APPROVAL)
         self.assertTrue(entry["shared"])
         self.assertEqual((entry["approval_binding"], entry["approval_note"]), ("matches", None))
+
+    def test_only_a_blocker_or_a_missed_service_level_reads_as_blocked(self):
+        # The status rule is not part of decide(), so the recorded decisions do not show a
+        # change of it. An approval released the entry as it reads now, so a change needs a
+        # new RULES_VERSION all the same (ADR 0016, Decision 3).
+        for fields, risk, status in (
+            ({"uncapped_liability": True}, "HIGH", "in_review"),
+            ({"value_band": ">1m", "urgency": "high"}, "HIGH", "in_review"),
+            ({}, "LOW", "in_review"),
+            ({"urgency": "blocker"}, "LOW", "blocked"),
+            ({"sla_breached": True}, "LOW", "blocked"),
+        ):
+            with self.subTest(fields):
+                item = request(**fields)
+                self.assertEqual(decide(item).risk, risk)
+                entry = entry_for({**UNBOUND, "share_digest": share_digest(item)}, item)
+                self.assertEqual((entry["shared"], entry["status"]), (True, status))
 
     def test_an_approval_does_not_cover_a_request_that_grew(self):
         # An approval of a request below EUR 50,000 used to release it above EUR 1 million.
@@ -152,6 +180,34 @@ class ApprovalBindingTests(unittest.TestCase):
         for note in (None, [APPROVAL["note"]], {"text": APPROVAL["note"]}):
             self.assert_withheld(entry_for({**APPROVAL, "note": note}), None, None)
 
+    def test_a_name_and_a_note_are_documented_by_what_a_reader_sees(self):
+        def released(**fields):
+            return entry_for({**APPROVAL, **fields})["shared"]
+
+        # Twenty characters are enough and nineteen are not, and white space cannot fill up.
+        twenty = "abcdefghij klmnopqrs"
+        self.assertEqual(len(twenty), 20)
+        for note, enough in (
+            (twenty, True),
+            (twenty[:-1], False),
+            (f"  {twenty[:-1]}\n", False),
+            ("abcdefghij" + " " * 10, False),
+            ("abcdefghij  \t\n klmnopqr", False),
+            ("abcdefghij  \t\n klmnopqrs", True),
+        ):
+            with self.subTest(note):
+                self.assertEqual(released(note=note), enough)
+        # A name or a note of characters nobody sees released the entry with nobody named.
+        unseen = "\u200b\ufeff\u2060\u3164\u00ad\x00\x1f\x85\u0891\u2800\ufffc\ue000\U0010fffd\U000e0020"
+        for hidden in unseen:
+            with self.subTest(f"U+{ord(hidden):04X}"):
+                for name in (hidden, f" {hidden * 3} "):
+                    self.assert_withheld(entry_for({**APPROVAL, "approved_by": name}), None, None)
+                for note in (hidden * 20, "ok" + hidden * 18, twenty[:-1] + hidden):
+                    self.assert_withheld(entry_for({**APPROVAL, "note": note}), None, None)
+                self.assertTrue(released(approved_by=f"K{hidden}", note=twenty + hidden))
+        self.assertTrue(released(approved_by="K"))
+
     def test_the_summary_counts_what_is_withheld_and_why(self):
         requests = [request(f"REQ-{n}") for n in range(1, 6)]
         approvals = {
@@ -174,12 +230,39 @@ class ApprovalBindingTests(unittest.TestCase):
         markdown = render_markdown(pack)
         self.assertIn("## Share approvals\n", markdown)
         self.assertIn("**1** of 5 requests released", markdown)
-        self.assertIn("**1** approval covers an earlier version", markdown)
-        self.assertIn("**1** approval predates digest binding", markdown)
-        withheld = "- Such a request is withheld until it is approved again against its current digest\n"
+        self.assertIn(
+            "\n- **1** approval does not match the current digest · **1** approval records no digest\n",
+            markdown,
+        )
+        # What to do is right for a value that changed and for a digest of another policy.
+        withheld = (
+            "- Such a request is withheld until it is approved again against its current digest, "
+            "the one `legal-function-os triage` prints under the policy of this pack\n"
+        )
         self.assertIn(withheld, markdown)
-        released = build_board_pack(requests[:1], approvals={"REQ-1": approvals["REQ-1"]})
-        self.assertNotIn(withheld, render_markdown(released))
+        # Each of the two alone is followed by what to do.
+        for request_id in ("REQ-2", "REQ-3"):
+            alone = build_board_pack(requests, approvals={request_id: approvals[request_id]})
+            self.assertIn(withheld, render_markdown(alone))
+        released = render_markdown(
+            build_board_pack(requests[:1], approvals={"REQ-1": approvals["REQ-1"]})
+        )
+        self.assertNotIn(withheld, released)
+        self.assertIn(
+            "\n- **0** approvals do not match the current digest · **0** approvals record no digest\n",
+            released,
+        )
+
+    def test_the_records_quote_the_notes_the_entries_show(self):
+        self.assertEqual(
+            BINDING_NOTES, {"matches": None, "stale": self.STALE, "unverifiable": self.UNVERIFIABLE}
+        )
+        record = "docs/adr/0016-digests-and-share-approvals.md"
+        for name, quote in (("docs/CLI.md", '"'), ("CHANGELOG.md", '"'), (record, " | ")):
+            text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+            for note in (self.STALE, self.UNVERIFIABLE):
+                with self.subTest(name, note=note):
+                    self.assertIn(f"{quote}{note}{quote}", text)
 
     def test_the_board_pack_counts_share_approvals_only_when_it_is_given_some(self):
         pack = build_board_pack([request()])
@@ -256,7 +339,7 @@ class ShareApprovalCommands(unittest.TestCase):
             changed = self.write(tmp, "requests.json", [request(value_band=">1m")])
             code, _, stderr = run_cli(["--input", changed, *flags])
             self.assertEqual(code, 0)
-            self.assertIn("note: REQ-1 is withheld: approval covers an earlier version", stderr)
+            self.assertIn(f"note: REQ-1 is withheld: {ApprovalBindingTests.STALE}\n", stderr)
             entry = json.loads(space.read_text(encoding="utf-8"))["entries"][0]
             self.assertEqual((entry["shared"], entry["approval_binding"]), (False, "stale"))
 
@@ -280,6 +363,55 @@ class ShareApprovalCommands(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertTrue(json.loads(space.read_text(encoding="utf-8"))["entries"][0]["shared"])
 
+    def test_triage_and_the_command_that_reads_the_approvals_need_the_same_policy(self):
+        # Nothing changed since the approval, so the note must not say that it did.
+        with tempfile.TemporaryDirectory() as tmp:
+            log = ["--input", self.write(tmp, "requests.json", [request(), request("REQ-2")])]
+            own = ["--policy", self.write(tmp, "policy.json", {**default_policy().to_dict(), "name": "Own"})]
+            space = Path(tmp) / "space.json"
+
+            def entries(digests, *policy):
+                approvals = {key: {**UNBOUND, "share_digest": value} for key, value in digests.items()}
+                path = self.write(tmp, "approvals.json", approvals)
+                code, _, stderr = run_cli(
+                    ["--quiet", *log, *policy, "--approvals", path, "--shared-space-output", str(space)]
+                )
+                self.assertEqual(code, 0)
+                read = json.loads(space.read_text(encoding="utf-8"))["entries"]
+                return [entry["approval_binding"] for entry in read], stderr
+
+            def printed(*policy):
+                _, stdout, _ = run_cli(["triage", *log, *policy, "--format", "json"])
+                return json.loads(stdout)["share_digests"]
+
+            withheld = f"is withheld: {ApprovalBindingTests.STALE}\n"
+            for taken, read in ((printed(), own), (printed(*own), [])):
+                bindings, stderr = entries(taken, *read)
+                self.assertEqual(bindings, ["stale", "stale"])
+                self.assertEqual(stderr.count(withheld), 2)
+            self.assertEqual(entries(printed(*own), *own)[0], ["matches", "matches"])
+            # The digest of another request does not match either.
+            digests = printed()
+            bindings, stderr = entries({"REQ-1": digests["REQ-1"], "REQ-2": digests["REQ-1"]})
+            self.assertEqual(bindings, ["matches", "stale"])
+            self.assertEqual(stderr, f"note: REQ-2 {withheld}")
+
+    def test_the_help_says_which_digest_an_approval_records(self):
+        def approvals_help(parser):
+            [action] = [a for a in parser._actions if "--approvals" in a.option_strings]
+            return action.help
+
+        [commands] = [
+            a for a in command_parser()._actions if isinstance(a, argparse._SubParsersAction)
+        ]
+        board_pack = approvals_help(commands.choices["board-pack"])
+        for text in (board_pack, approvals_help(legacy_parser())):
+            self.assertIn("prints for the request with the same --policy", text)
+            self.assertIn("a note of at least 20 visible characters", text)
+        self.assertIn("released, not matching the current digest, or without a digest", board_pack)
+        self.assertIn("the documented share approvals of requests in the log", board_pack)
+        self.assertIn("not counted is named on standard error", board_pack)
+
     def test_the_approvals_file_in_the_docs_releases_the_bundled_request(self):
         docs = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
         [example] = re.findall(r"```json\n(.*?)```", docs.split("### Share approvals", 1)[1], re.S)
@@ -297,21 +429,67 @@ class ShareApprovalCommands(unittest.TestCase):
                 ["board-pack", "--input", log, "--approvals", approvals, "--format", "json"]
             )
             self.assertEqual(code, 0)
-            self.assertIn("note: REQ-2 is withheld: approval predates digest binding", stderr)
+            self.assertIn(f"note: REQ-2 is withheld: {ApprovalBindingTests.UNVERIFIABLE}\n", stderr)
             counts = json.loads(stdout)["share_approvals"]
             self.assertEqual((counts["shared"], counts["approval_unverifiable"]), (1, 1))
 
-    def test_an_empty_path_is_not_taken_for_no_approvals(self):
-        # As from a shell variable that is not set. The pack used to leave the section out.
-        code, stdout, stderr = run_cli(["board-pack", "--approvals", ""])
-        self.assertEqual((code, stdout), (2, ""))
-        self.assertIn("cannot read approvals", stderr)
+    def test_an_approval_that_is_used_for_nothing_is_named(self):
+        full = {**UNBOUND, "share_digest": "0" * 64}
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.write(tmp, "requests.json", [request(), request("REQ-2"), request("REQ-3")])
+            approvals = self.write(tmp, "approvals.json", {
+                "REQ-1": {**APPROVAL, "note": "Status is fine."},
+                "REQ-2": {**APPROVAL, "approved_by": "\u200b"},
+                "REQ-9": full,
+                "REQ-3 ": full,
+                "REQ-8\nnote: \ud800": {},
+                "REQ-7\nnote: \ud800": {"note": "ok"},
+                "REQ-3": None,
+                "REQ-6": None,
+                "REQ-5": "",
+            })
+            short = "it needs a name and a note of at least 20 visible characters"
+            unknown = "no such request in the log"
+            expected = [
+                f"note: approval for REQ-1 is not used: {short}",
+                f"note: approval for REQ-2 is not used: {short}",
+                f"note: approval for REQ-9 is not used: {unknown}",
+                f'note: approval for "REQ-3\\u0020" is not used: {unknown}',
+                f'note: approval for "REQ-7\\nnote: \\\\ud800" is not used: {unknown}',
+            ]
+            space = str(Path(tmp) / "space.json")
+            read = ["--input", log, "--approvals", approvals]
+            for command in (["board-pack", *read], ["--quiet", *read, "--shared-space-output", space]):
+                with self.subTest(command[0]):
+                    code, _, stderr = run_cli(command)
+                    self.assertEqual((code, stderr.splitlines()), (0, expected))
+            counts = json.loads(Path(space).read_text(encoding="utf-8"))["summary"]
+        self.assertEqual(
+            counts,
+            {"total": 3, "shared": 0, "withheld": 3, "approval_stale": 0, "approval_unverifiable": 0},
+        )
 
-    def test_a_digest_that_cannot_be_one_is_refused_before_anything_is_written(self):
-        # A shortened digest, for example, would read as an approval of an earlier version.
+    def test_an_empty_path_is_not_taken_for_no_approvals(self):
+        # As from a shell variable that is not set. The pack used to leave the section out, and
+        # the all-in-one command withheld every entry without a word.
+        code, stdout, said = run_cli(["board-pack", "--approvals", ""])
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn("cannot read approvals", said)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
-            for value in ("abc", 5, APPROVAL["share_digest"].upper(), APPROVAL["share_digest"][:12], []):
+            for more in ([], ["--shared-space-output", str(Path(tmp) / "space.json")]):
+                with self.subTest(more):
+                    code, stdout, stderr = run_cli(["--out", str(out), "--approvals", "", *more])
+                    self.assertEqual((code, stdout, stderr), (2, "", said))
+                    self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_a_digest_that_cannot_be_one_is_refused_before_anything_is_written(self):
+        # A shortened digest, for example, would read as an approval of something else.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            digest = APPROVAL["share_digest"]
+            shortened, longer = digest[:12], digest + "0"
+            for value in ("abc", " ", 5, 0, False, [], digest.upper(), shortened, longer, digest + "\n"):
                 approvals = self.write(tmp, "approvals.json", {"REQ-1": {**UNBOUND, "share_digest": value}})
                 with self.subTest(value):
                     code, _, stderr = run_cli(

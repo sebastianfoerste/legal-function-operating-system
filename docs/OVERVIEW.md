@@ -96,8 +96,9 @@ By [@sebastianfoerste](https://github.com/sebastianfoerste):
     chat or mail service, captures nothing live and replies to no one, and its drafts
     need legal to fill every blank before triage. `validate` refuses every blank but
     `type`, which it only warns about ([ADR 0009](adr/0009-message-drafts.md)).
-12. The digests show that a policy or a request changed after someone approved it. They are
-    not signatures: whoever can edit a file can write a name and copy a digest
+12. The digests show that a policy, a request or the rules differ from what was approved, not
+    which value differs or when it changed. They are not signatures: whoever can edit a file
+    can write a name and copy a digest
     ([ADR 0016](adr/0016-digests-and-share-approvals.md)).
 
 Controls (synthetic inputs only, no external communication, no self-approval) are listed in [MODULES.md](MODULES.md#controls).

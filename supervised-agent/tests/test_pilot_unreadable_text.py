@@ -30,6 +30,7 @@ import pytest
 
 from src.pilot import service as service_module
 from src.pilot.api import PilotApi
+from src.pilot.parent_bridge import parent_module
 from src.pilot.service import _visible_length
 from tests.pilot_support import (
     OWNER,
@@ -149,6 +150,16 @@ def test_what_is_left_out_does_not_depend_on_the_unicode_tables(monkeypatch) -> 
             assert _visible_length(character * 20) == 0, (category, _name(character))
         assert _visible_length("abcdefghij klmnopqrs") == 20, category
         assert _visible_length("\u0378\u0301") == 2, category
+
+
+def test_the_core_leaves_out_the_same_characters() -> None:
+    # The core counts the name and the note of a share approval (ADR 0016, Decision 6). It
+    # cannot import the pilot, so it holds the characters itself, as a fixed list.
+    visible_length = parent_module("visible_text").visible_length
+    for point in range(0x110000):
+        character = chr(point)
+        for text in (character, f"a{character}b"):
+            assert visible_length(text) == _visible_length(text), f"U+{point:04X}"
 
 
 def test_seven_of_the_characters_are_whitespace_to_python() -> None:

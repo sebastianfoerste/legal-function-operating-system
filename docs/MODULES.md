@@ -39,7 +39,7 @@ three external-counsel referrals across eight synthetic requests.
 | Capacity simulation | Queue demand, binding constraints, minimum uplift, approval overflow, and scenario delta | `capacity_simulator.py` |
 | Outcome control tower | Business-time SLAs, wait-state reconciliation, effort calibration, stalled-work queue, and value proxies | `outcome_control_tower.py` |
 | Approval matrix view | The approval chain for every value band and risk level, unreachable combinations marked, each request in its cell | `approval_matrix.py` |
-| Decision table | The rules a policy applies as one table to sign off, with the policy digest and the rules that stay in code (ADR 0016) | `decision_table.py`, `canonical.py` |
+| Decision table | The rules a policy applies as one table to sign off, with the policy digest and the rules that stay in code (ADR 0016) | `decision_table.py`, `canonical.py`, `visible_text.py` |
 | Policy coverage | Queues, approval tiers, referrals and escalations that no request can reach under a policy | `policy_coverage.py` |
 | Request intake page | A static page that asks the request fields and per-type questions, checks the answers and saves a `legal-request.v1` file on the requester's device; it sends and decides nothing. With `--guidance`, it shows a team's own guidance for the chosen type, each text with a review record (ADR 0012) | `intake_page.py`, `data/intake_questions.json` |
 | Message drafts | Request drafts from a synthetic message export, values copied only from labelled lines, every unstated decision field left blank for legal; it reads a file, sends nothing and decides nothing (ADR 0009) | `message_drafts.py`, `data/sample_messages.jsonl` |
@@ -247,6 +247,8 @@ src/legal_function_os/
   decision_table.py        everything a policy decides, as a table to sign off
   policy_coverage.py       outcomes of the rules a policy cannot reach
   canonical.py             canonical JSON and its SHA-256, for every new digest
+  visible_text.py          white space and invisible characters of a policy text spelled out,
+                           its Markdown escapes, and the characters a reader sees counted
   intake_page.py           intake page: question files, the saved request, the page
   message_drafts.py        request drafts from a synthetic message export (JSON lines)
   workspace.py             request vault and GC command center
@@ -258,8 +260,8 @@ src/legal_function_os/
   raas_sources.py          dated primary-source registry
   raas_renderers.py        Markdown, HTML, SVG, and JSON outputs
   raas_cli.py              artifact generation and blocker gate
-  bundled.py               locates the synthetic data shipped in the wheel; words a
-                           file that is not UTF-8
+  bundled.py               locates the synthetic data shipped in the wheel; reads the JSON a
+                           command is given and words a file it cannot read or write
   data/                    synthetic data, packaged so the demo runs uninstalled
     sample_requests.json   synthetic general legal requests
     sample_messages.jsonl  synthetic message export for message-drafts

@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from legal_function_os.bundled import bundled_path, not_utf8, read_utf8
+from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
 from legal_function_os.intake_csv import HEADER_ALIASES
 from legal_function_os.intake_page import ALWAYS_ASKED, NOT_ASKED, clean_text
 from legal_function_os.policy import Policy, default_policy
@@ -176,12 +176,12 @@ def read_messages(text: str, source: str) -> list[Message]:
         if not raw.strip():
             continue
         try:
-            item = json.loads(raw)
+            item = parse_json(raw)
         except json.JSONDecodeError as exc:
             problems.append(f"line {number}: not valid JSON: {exc.msg} (column {exc.colno})")
             continue
-        except RecursionError:
-            problems.append(f"line {number}: nested too deeply to read")
+        except JsonLimitError as exc:
+            problems.append(f"line {number}: {exc}")
             continue
         if not isinstance(item, dict):
             problems.append(f"line {number}: expected a JSON object (one message per line), got {_kind(item)}")
