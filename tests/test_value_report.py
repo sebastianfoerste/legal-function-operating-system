@@ -94,6 +94,20 @@ class AiAssisted(unittest.TestCase):
         self.assertIn("at least **25.0%**", text_of(report))
         self.assertIn("the other **6** are unknown, not zero", text_of(report))
 
+    def test_the_lower_bound_is_never_above_what_is_known(self) -> None:
+        for recorded, total, shown in ((1999, 2000, "99.9"), (2, 3, "66.6"), (999, 1000, "99.9"), (1, 7, "14.2")):
+            requests = [{"id": str(number)} for number in range(total)]
+            report = build_value_report(requests, assisted={str(number) for number in range(recorded)})
+            with self.subTest(recorded=recorded, total=total):
+                self.assertEqual(report["ai_assisted"]["share_at_least"], round(float(shown) / 100, 3))
+                self.assertLessEqual(report["ai_assisted"]["share_at_least"], recorded / total)
+                self.assertIn(f"at least **{shown}%** ({recorded} of {total} requests", text_of(report))
+        # A bound that needs no rounding prints as it is and not a step lower.
+        requests = [{"id": str(number)} for number in range(1000)]
+        for recorded in range(1, 1000):
+            part = build_value_report(requests, assisted={str(number) for number in range(recorded)})
+            self.assertIn(f"at least **{recorded // 10}.{recorded % 10}%**", text_of(part))
+
     def test_no_record_at_all_gives_no_share(self) -> None:
         report = self.share(set())
         self.assertEqual((report["ai_assisted"]["share"], report["ai_assisted"]["share_at_least"]), (None, None))
