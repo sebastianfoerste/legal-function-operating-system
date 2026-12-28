@@ -9,6 +9,7 @@ from typing import Any
 from legal_function_os.policy import Policy, default_policy, policy_digest
 from legal_function_os.rules import IN_HOUSE, RULES_VERSION, Decision, decide
 from legal_function_os.shared_space import build_shared_space
+from legal_function_os.value_report import render_value_lines
 
 DISCLAIMER = (
     "Board pack generated from deterministic legal-operations rules over synthetic "
@@ -44,6 +45,8 @@ class BoardPack:
     sla_breaches: list[dict[str, str]]
     # The summary of the shared space for the approvals the pack was given, or None.
     share_approvals: dict[str, int] | None
+    # What build_value_report() gives for the sources the pack was given, or None.
+    value_report: dict[str, Any] | None
     decisions: list[Decision]
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +67,7 @@ class BoardPack:
             "board_attention": self.board_attention,
             "sla_breaches": self.sla_breaches,
             "share_approvals": self.share_approvals,
+            "value_report": self.value_report,
             "decisions": [dec.to_dict() for dec in self.decisions],
         }
         return d
@@ -74,8 +78,10 @@ def build_board_pack(
     period: str = "current period",
     policy: Policy | None = None,
     approvals: dict[str, dict[str, Any]] | None = None,
+    value_report: dict[str, Any] | None = None,
 ) -> BoardPack:
-    """The pack for ``requests``; ``approvals`` (share approvals by request id) are counted."""
+    """The pack for ``requests``; ``approvals`` (share approvals by request id) are counted,
+    and ``value_report`` (see value_report.py) is shown as it is."""
 
     applied = policy if policy is not None else default_policy()
     decisions = [decide(r, applied) for r in requests]
@@ -132,6 +138,7 @@ def build_board_pack(
         share_approvals=(
             None if approvals is None else build_shared_space(requests, approvals, policy=applied)["summary"]
         ),
+        value_report=value_report,
         decisions=decisions,
     )
 
@@ -196,6 +203,9 @@ def render_markdown(pack: BoardPack) -> str:
         f"**{t['sla_breaches']}** SLA {_plural(t['sla_breaches'], 'breach', 'breaches')}"
     )
     lines.append("")
+
+    if pack.value_report is not None:
+        lines.extend(render_value_lines(pack.value_report))
 
     if pack.board_attention:
         lines.append("## Board attention")

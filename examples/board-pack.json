@@ -90,6 +90,7 @@
     }
   ],
   "share_approvals": null,
+  "value_report": null,
   "decisions": [
     {
       "request_id": "REQ-1001",

@@ -1,0 +1,158 @@
+{
+  "schema": "legal-function-os.agent-registry-view.v1",
+  "registry": "Illustrative agent registry (synthetic)",
+  "registry_digest": "60616359886795e2dd4c0805777942a1c98c062e2271ea35a1a0160d11de5274",
+  "policy": "Default illustrative policy",
+  "policy_digest": "f4a1617d0d02c71d6a046d82af5673c1f581e7136a54cc9e11b04e8428842fc5",
+  "agents": [
+    {
+      "agent_id": "agent-contract-drafter",
+      "purpose": "Drafts low-risk commercial contracts from the team's own templates.",
+      "status": "active",
+      "accountable_role": "Legal Ops Lead",
+      "request_types": [
+        "commercial_contract"
+      ],
+      "max_risk": "LOW",
+      "permissions": {
+        "summarise_request": "Reviewer",
+        "draft_document": "Reviewer"
+      }
+    },
+    {
+      "agent_id": "agent-dpa-checker",
+      "purpose": "Prepares the clause review of data processing agreements.",
+      "status": "active",
+      "accountable_role": "Privacy Counsel",
+      "request_types": [
+        "dpa",
+        "privacy_query"
+      ],
+      "max_risk": "HIGH",
+      "permissions": {
+        "summarise_request": "Reviewer",
+        "review_clauses": "General Counsel"
+      }
+    },
+    {
+      "agent_id": "agent-intake-helper",
+      "purpose": "Lists what a request leaves open before legal starts on it.",
+      "status": "active",
+      "accountable_role": "Legal Ops Lead",
+      "request_types": [
+        "commercial_contract",
+        "vendor_review",
+        "employment",
+        "ip"
+      ],
+      "max_risk": "MEDIUM",
+      "permissions": {
+        "list_missing_facts": "Reviewer"
+      }
+    },
+    {
+      "agent_id": "agent-old-summariser",
+      "purpose": "Summarised every request until it was suspended.",
+      "status": "suspended",
+      "accountable_role": "Legal Ops Lead",
+      "request_types": [
+        "commercial_contract",
+        "employment"
+      ],
+      "max_risk": "MEDIUM",
+      "permissions": {
+        "summarise_request": "Reviewer"
+      }
+    }
+  ],
+  "actions": {
+    "summarise_request": "Summarise the request for the reviewer",
+    "list_missing_facts": "List the facts the request leaves open",
+    "review_clauses": "Compare clauses with a playbook",
+    "draft_document": "Draft a document or an answer for review"
+  },
+  "never_actions": {
+    "approve_request": "a person approves",
+    "send_externally": "a person sends",
+    "sign_document": "a person signs",
+    "change_routing": "the rules route",
+    "change_policy": "a person changes the policy"
+  },
+  "requests": [
+    {
+      "request_id": "REQ-1001",
+      "type": "commercial_contract",
+      "risk": "HIGH",
+      "owner_queue": "Commercial",
+      "binding_approver": "Board note",
+      "agents": []
+    },
+    {
+      "request_id": "REQ-1002",
+      "type": "dpa",
+      "risk": "HIGH",
+      "owner_queue": "Privacy",
+      "binding_approver": "General Counsel",
+      "agents": [
+        "agent-dpa-checker"
+      ]
+    },
+    {
+      "request_id": "REQ-1003",
+      "type": "commercial_contract",
+      "risk": "LOW",
+      "owner_queue": "Commercial",
+      "binding_approver": "Reviewer",
+      "agents": [
+        "agent-contract-drafter",
+        "agent-intake-helper"
+      ]
+    },
+    {
+      "request_id": "REQ-1004",
+      "type": "ai_governance",
+      "risk": "HIGH",
+      "owner_queue": "Privacy",
+      "binding_approver": "General Counsel",
+      "agents": []
+    },
+    {
+      "request_id": "REQ-1005",
+      "type": "fundraising",
+      "risk": "HIGH",
+      "owner_queue": "Corporate / GC",
+      "binding_approver": "Board note",
+      "agents": []
+    },
+    {
+      "request_id": "REQ-1006",
+      "type": "vendor_review",
+      "risk": "MEDIUM",
+      "owner_queue": "Commercial",
+      "binding_approver": "Legal Ops Lead",
+      "agents": [
+        "agent-intake-helper"
+      ]
+    },
+    {
+      "request_id": "REQ-1007",
+      "type": "dispute",
+      "risk": "HIGH",
+      "owner_queue": "Litigation",
+      "binding_approver": "General Counsel",
+      "agents": []
+    },
+    {
+      "request_id": "REQ-1008",
+      "type": "employment",
+      "risk": "MEDIUM",
+      "owner_queue": "Employment",
+      "binding_approver": "Reviewer",
+      "agents": [
+        "agent-intake-helper"
+      ]
+    }
+  ],
+  "review_gate": "Every action needs the documented approval of a person at the named tier.",
+  "external_action_allowed": false
+}

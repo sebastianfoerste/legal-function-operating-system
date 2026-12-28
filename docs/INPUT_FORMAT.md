@@ -30,7 +30,9 @@ the intake page (`legal-function-os intake-page`, [Your own intake questions](CU
 it saves a file in this format with the id `REQ-DRAFT`, which legal renumbers. A request log kept in a spreadsheet works too: save it
 as CSV ([Spreadsheets (CSV)](#spreadsheets-csv)). Requests written as messages in a chat
 channel or a shared mailbox can be saved as a synthetic message export and turned into
-drafts for legal to complete ([From a message export](#from-a-message-export-drafts)).
+drafts for legal to complete ([From a message export](#from-a-message-export-drafts)). An
+export of a form or a ticketing tool can be turned into a request CSV with a review
+([From a form or ticket export](#from-a-form-or-ticket-export)).
 
 ## Fields
 
@@ -244,6 +246,63 @@ error: request 3 (REQ-DRAFT-3): personal_data: expected true or false, got ''
 Fill every blank from the message, or by asking its sender, `type` included. **Do not
 delete a blank field**: a field left out takes its default (false or none), which can
 lower the risk. Then give each draft a register number and run `validate`, then `triage`.
+
+## From a form or ticket export
+
+`legal-function-os request-import --input tickets.csv --out import` reads an export of a form
+or a ticketing tool and writes `imported-requests.csv`, a request file in the
+[CSV format](#spreadsheets-csv), and a review as `import-review.md` and `import-review.json`.
+The review lists for each request what was copied from which column, what was not mapped, what
+is ambiguous and what a person has to fill. It reads a file you saved: it connects to no
+service, sends nothing and decides nothing. Without `--input` it reads the bundled synthetic
+export, [`sample_ticket_export.csv`](../src/legal_function_os/data/sample_ticket_export.csv);
+its review is [`examples/import-review.md`](../examples/import-review.md).
+
+The export is a `.csv` or `.tsv` file with a header row, read with the delimiters and encodings
+of [Spreadsheets (CSV)](#spreadsheets-csv), or a JSON array with one object per request:
+
+```json
+[
+  {"title": "DPA: new support tool (synthetic)", "description": "The vendor sent its own agreement.",
+   "requester_role": "Product team", "received_date": "2026-12-02", "personal_data": true}
+]
+```
+
+Column names are matched like CSV headers, so `Requester role` is `requester_role`:
+
+| Request field | Columns read |
+| --- | --- |
+| `title` | `title`, `subject` |
+| `description` | `description`, `details` |
+| `requested_by` | `requester_role`, `requester_team`, `requested_by`. A role or a team, not a person: a value with an `@` is not copied |
+| `x_received_date` | `received_date`, `received`, `received_on`, `received_at`, `created`, `created_on`, `created_at` |
+| `x_source_reference` | `reference`, `ticket`, `ticket_id`, `ticket_number`, `request_id`, `id` |
+| `type` | `type`, `request_type` |
+| The same field | `counterparty`, `value_band`, `personal_data`, `non_eea_transfer`, `uncapped_liability`, `urgency`, `deadline`, and your own `x_` columns |
+
+Every other column is listed as not mapped, with its values. Some look like a request field and
+are left to a person on purpose: `priority` (not the urgency), `requester` (it can name a
+person), `value`, `amount` and `contract_value` (an amount is not a band), `due_date` (it can be
+the ticket's) and `summary` (a title or a description). So are the fields legal sets and
+headers that look misspelled.
+
+What happens to a value:
+
+- It is copied as written. `>1M` stays `>1M`, and the review repeats what `validate` says of it.
+  Nothing is read from a title or a description.
+- A field that is given in two different ways, or as a list, is copied nowhere and listed as
+  ambiguous. A date that is not written `YYYY-MM-DD` is copied and listed: `03/04/2026` can be
+  March or April.
+- A decision field the export does not state is written as `TO CHECK`. An empty cell would take
+  the default (false or none), which can lower the risk without a word. `validate` and `triage`
+  refuse `TO CHECK` in every such field but `type`, where it is a warning, as an unknown type
+  is: fill `type` before triage. A missing title stays empty, which both refuse.
+- A cell that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, because a spreadsheet
+  would run it as a formula. The review names it.
+- Requests are numbered `REQ-DRAFT-1` and so on; legal gives the register number.
+
+The review and the request file repeat what the export holds, so take personal data out of the
+export first. Save the completed file under another name: another import overwrites it.
 
 ## What happens on bad input
 

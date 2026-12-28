@@ -1,0 +1,6 @@
+Ticket ID,Title,Description,Requester role,Received date,Request type,Counterparty,Value band,Personal data,Non-EEA transfer,Uncapped liability,Urgency,Deadline,Priority,Status
+TICKET-001,NDA: design agency (synthetic),Standard NDA before a first workshop.,Sales team,2026-12-01,commercial_contract,Agency A (synthetic),<50k,no,no,no,low,2026-12-18,,
+TICKET-002,DPA: new support tool (synthetic),"The vendor sent its own processing agreement.
+We do not know where its support staff sit.",Product team,2026-12-02,,Vendor B (synthetic),,yes,,,,,P3,Open
+TICKET-003,Renewal: analytics vendor (synthetic),They ask for a higher liability cap.,Finance team,03/12/2026,vendor_review,Vendor C (synthetic),>1M,unsure,no,no,soon,end of the month,P1,Waiting
+TICKET-004,,Can someone look at the board consent for the new subsidiary?,Executive office,2026-12-04,corporate,,none,no,no,no,standard,,P2,Open

@@ -27,6 +27,15 @@ EXPECTED = (
     "intake-page.html",
     "message-drafts.json",
     "message-drafts.md",
+    "imported-requests.csv",
+    "import-review.md",
+    "import-review.json",
+    "audit-trail.jsonl",
+    "agent-registry.md",
+    "agent-registry.json",
+    "agent-actions.jsonl",
+    "board-pack-with-outcomes/board-pack.md",
+    "board-pack-with-outcomes/board-pack.json",
     "raas-deal-pack.md",
     "raas-deal-pack.json",
     "raas-deal-room.html",
@@ -88,6 +97,27 @@ def main() -> int:
         intake_status = board_cli(["intake-page", "--out", str(output)])
         drafts_status = board_cli(["message-drafts", "--out", str(output)])
         table_status = board_cli(["policy", "show", "--out", str(output)])
+        import_status = board_cli(["request-import", "--out", str(output)])
+        trail_status = board_cli(
+            ["audit-trail", "export", "--period", "Q2 2026 (synthetic)", "--out", str(output)]
+        )
+        agents_status = board_cli(["agents", "show", "--out", str(output)])
+        actions_status = board_cli(["agents", "log", "--out", str(output)])
+        outcomes_status = board_cli(
+            [
+                "board-pack",
+                "--period",
+                "Q2 2026 (synthetic)",
+                "--events",
+                str(ROOT / "src" / "legal_function_os" / "data" / "service_events.json"),
+                "--config",
+                str(ROOT / "src" / "legal_function_os" / "data" / "outcome_config.json"),
+                "--agent-log",
+                str(output / "agent-actions.jsonl"),
+                "--out",
+                str(output / "board-pack-with-outcomes"),
+            ]
+        )
         statuses = (
             board_status,
             tower_v2_status,
@@ -96,6 +126,11 @@ def main() -> int:
             intake_status,
             drafts_status,
             table_status,
+            import_status,
+            trail_status,
+            agents_status,
+            actions_status,
+            outcomes_status,
         )
         if any(status != 0 for status in statuses):
             print("generated-artifact check could not regenerate the demo")

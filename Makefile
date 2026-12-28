@@ -39,6 +39,11 @@ board-demo:
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli intake-page --out examples
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli message-drafts --out examples
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli policy show --out examples
+	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli request-import --out examples
+	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli audit-trail export --period "Q2 2026 (synthetic)" --out examples
+	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli agents show --out examples
+	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli agents log --out examples
+	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.cli board-pack --period "Q2 2026 (synthetic)" --events src/legal_function_os/data/service_events.json --config src/legal_function_os/data/outcome_config.json --agent-log examples/agent-actions.jsonl --out examples/board-pack-with-outcomes
 
 raas-demo:
 	@PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m legal_function_os.raas_cli --input src/legal_function_os/data/raas_deal.json --out examples --quiet

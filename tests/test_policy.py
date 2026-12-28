@@ -319,10 +319,14 @@ class TypesThatDoNotReadAsThemselves(unittest.TestCase):
         ["validate", "--coverage"],
         ["intake-page"],
         ["message-drafts"],
+        ["request-import"],
         ["capacity"],
         ["control-tower"],
         ["approval-matrix"],
         ["policy", "show"],
+        ["audit-trail", "export"],
+        ["agents", "show"],
+        ["agents", "log"],
         ["--quiet"],
     )
 

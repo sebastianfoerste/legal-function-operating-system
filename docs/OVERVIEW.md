@@ -100,6 +100,14 @@ By [@sebastianfoerste](https://github.com/sebastianfoerste):
     which value differs or when it changed. They are not signatures: whoever can edit a file
     can write a name and copy a digest
     ([ADR 0016](adr/0016-digests-and-share-approvals.md)).
+13. The hashes of the audit trail are not signatures either. A log that was rewritten in full
+    verifies unless its head was noted elsewhere ([AUDIT_TRAIL.md](AUDIT_TRAIL.md)).
+14. The agent registry decides about the actions reported to it. It runs and blocks no agent,
+    sees no output and authenticates nobody ([AGENT_REGISTRY.md](AGENT_REGISTRY.md)). The
+    AI-assisted share in the board pack is therefore a lower bound.
+15. `request-import` maps columns by name from a saved file. It connects to no form or
+    ticketing tool, and a person has to complete and check its request file before intake
+    ([format](INPUT_FORMAT.md#from-a-form-or-ticket-export)).
 
 Controls (synthetic inputs only, no external communication, no self-approval) are listed in [MODULES.md](MODULES.md#controls).
 
@@ -113,6 +121,7 @@ structured, testable, and reviewable.
 ## More
 
 - [Competitive research, October 2026](research/2026-10-competitive-landscape.md) and the [adaptation plan](research/adaptation-plan.md)
+- [Audit trail](AUDIT_TRAIL.md) · [Agent registry](AGENT_REGISTRY.md) · [DPA checks here and in `dpa-review`](DPA_OVERLAP.md)
 - [Reviewer script](RAAS_REVIEWER_SCRIPT.md) · [Collaboration programme](COLLABORATION_PROGRAMME.md) · [Consolidation](CONSOLIDATION.md)
 - [Supervised agent](../supervised-agent/) and its [pilot case study](../supervised-agent/docs/pilot/CASE_STUDY.md); shared contract: [`contracts/legal-workflow-controls.v1.schema.json`](../contracts/legal-workflow-controls.v1.schema.json)
-- [Board pack](../examples/board-pack.md) · [Outcome control tower](../examples/legal-outcome-control-tower.md) · [Capacity simulation](../examples/legal-capacity-simulation.md) · [Approval matrix](../examples/approval-matrix.md) · [Decision table](../examples/decision-table.md) · [Intake page](../examples/intake-page.html) · [Message drafts](../examples/message-drafts.md) · [Architecture](architecture.svg)
+- [Board pack](../examples/board-pack.md) · [Outcome control tower](../examples/legal-outcome-control-tower.md) · [Capacity simulation](../examples/legal-capacity-simulation.md) · [Approval matrix](../examples/approval-matrix.md) · [Decision table](../examples/decision-table.md) · [Intake page](../examples/intake-page.html) · [Message drafts](../examples/message-drafts.md) · [Import review](../examples/import-review.md) · [Board pack with service outcomes](../examples/board-pack-with-outcomes/board-pack.md) · [Architecture](architecture.svg)

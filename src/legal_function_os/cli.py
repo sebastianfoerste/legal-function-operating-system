@@ -6,9 +6,14 @@
     legal-function-os validate --input requests.csv --format json
     legal-function-os intake-page --out reports  writes a page that saves a request file
     legal-function-os message-drafts --input export.jsonl --out drafts  request drafts for legal
+    legal-function-os request-import --input tickets.csv --out import  a request CSV and a review
     legal-function-os dpa-review --input agreements.json
     legal-function-os capacity --input requests.json --scenarios scenarios.json
     legal-function-os control-tower --input requests.json --events events.json --config config.json
+    legal-function-os audit-trail export --input requests.csv --out logs
+    legal-function-os audit-trail verify logs/audit-trail.jsonl --head DIGEST
+    legal-function-os agents show         the registered AI agents and their limits
+    legal-function-os agents log --input requests.csv --registry agents.json --actions actions.json
     legal-function-os init                writes policy.json from a short interview
     legal-function-os triage --policy policy.json --input requests.csv
 
@@ -33,11 +38,34 @@ from pathlib import Path
 from typing import Any
 
 from legal_function_os import __version__
+from legal_function_os.agent_registry import LOG_FILE as ACTION_LOG_FILE
+from legal_function_os.agent_registry import (
+    AgentFileError,
+    AgentRegistry,
+    assisted_requests,
+    build_action_log,
+    build_registry_view,
+    load_actions,
+    load_registry,
+    outcome_counts,
+    registry_notes,
+    render_registry_markdown,
+    write_registry_view,
+)
 from legal_function_os.agent_run import build_agent_runs
 from legal_function_os.approval_matrix import (
     build_approval_matrix,
     render_approval_markdown,
     write_approval_matrix,
+)
+from legal_function_os.audit_trail import (
+    LOG_FILE,
+    AuditTrailError,
+    build_decision_log,
+    log_head,
+    render_log,
+    render_verification_markdown,
+    verify_log,
 )
 from legal_function_os.board_pack import build_board_pack, render_markdown, render_triage_markdown
 from legal_function_os.bundled import (
@@ -96,9 +124,19 @@ from legal_function_os.policy import (
 )
 from legal_function_os.policy_coverage import build_policy_coverage, render_coverage_markdown
 from legal_function_os.policy_init import InterviewError, run_interview
+from legal_function_os.request_import import (
+    ImportFormatError,
+    build_request_import,
+    load_export,
+    render_review_json,
+    render_review_markdown,
+    write_request_import,
+)
+from legal_function_os.request_import import summary_line as import_summary_line
 from legal_function_os.rules import RULES_VERSION, decide
 from legal_function_os.shared_space import MIN_NOTE_LENGTH, build_shared_space, share_digest
 from legal_function_os.validation import ValidationReport, validate_requests
+from legal_function_os.value_report import build_value_report
 from legal_function_os.visible_text import quoted
 from legal_function_os.workspace import build_legal_function_workspace
 
@@ -124,6 +162,10 @@ INPUT_HELP = (
 MESSAGES_HELP = (
     "A message export: JSON lines, one message per line, every sender a syn- handle (see "
     "docs/INPUT_FORMAT.md). Default: the bundled synthetic export."
+)
+EXPORT_HELP = (
+    "An export of a form or ticketing tool: a .csv file with a header row, or a JSON array of "
+    "objects (see docs/INPUT_FORMAT.md). Default: the bundled synthetic export."
 )
 
 
@@ -155,6 +197,15 @@ def _read_json(path: str, what: str) -> Any:
         raise _error(f"{what} {path} is not valid JSON: {exc}") from None
     except JsonLimitError as exc:
         raise _error(f"{what} {path}: {exc}") from None
+
+
+def _read_log(path: str, what: str) -> str:
+    try:
+        return read_utf8(path)
+    except OSError as exc:
+        raise _error(f"cannot read {what} {path}: {exc.strerror or exc}") from None
+    except UnicodeDecodeError as exc:
+        raise _error(f"cannot read {what} {path}: {not_utf8(exc)}") from None
 
 
 def _read_side_input(path: str, what: str) -> Any:
@@ -326,13 +377,47 @@ def _triage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _value_report(
+    args: argparse.Namespace, requests: list[dict[str, Any]], policy: Policy
+) -> dict[str, Any] | None:
+    """The service outcomes the board pack was given sources for, or None without any."""
+
+    if (args.events is None) != (args.config is None):
+        raise _error("--events and --config must be given together")
+    if args.events is None and args.agent_log is None:
+        return None
+    tower = assisted = None
+    if args.events is not None:
+        ledger = _read_json(args.events, "service event ledger")
+        config = _read_json(args.config, "outcome configuration")
+        try:
+            tower = build_outcome_control_tower(requests, ledger, config, policy)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise _error(f"invalid outcome control tower input: {exc}") from None
+    if args.agent_log is not None:
+        text = _read_log(args.agent_log, "agent action log")
+        try:
+            assisted = assisted_requests(text, requests, policy)
+        except (AuditTrailError, AgentFileError) as exc:
+            for problem in exc.problems:
+                print(f"error: agent action log {args.agent_log}: {problem}", file=sys.stderr)
+            raise _error("the agent action log cannot be used. Nothing was written.") from None
+    return build_value_report(requests, tower=tower, assisted=assisted)
+
+
 def _board_pack(args: argparse.Namespace) -> int:
     policy = _load_policy(args.policy)
     requests, _ = _load_valid_requests(args.input, policy)
     approvals = _load_approvals(args.approvals) if args.approvals is not None else None
     if approvals is not None:
         _note_approvals(build_shared_space(requests, approvals, policy=policy), approvals)
-    pack = build_board_pack(requests, period=args.period, policy=policy, approvals=approvals)
+    pack = build_board_pack(
+        requests,
+        period=args.period,
+        policy=policy,
+        approvals=approvals,
+        value_report=_value_report(args, requests, policy),
+    )
     markdown, payload = render_markdown(pack), _json(pack.to_dict())
     if args.out:
         _write(args.out, {"board-pack.md": markdown, "board-pack.json": payload})
@@ -401,6 +486,27 @@ def _message_drafts(args: argparse.Namespace) -> int:
     else:
         _emit(render_message_drafts_markdown(result))
     print(summary_line(result), file=sys.stderr)
+    return 0
+
+
+def _request_import(args: argparse.Namespace) -> int:
+    policy = _load_policy(args.policy)
+    try:
+        result = build_request_import(load_export(args.input), policy)
+    except ImportFormatError as exc:
+        for problem in exc.problems:
+            print(f"error: {exc.source}: {problem}", file=sys.stderr)
+        print("The export cannot be read. Nothing was written.", file=sys.stderr)
+        raise _Failure(2) from None
+    review = result["review"]
+    for note in review["notes"]:
+        print(f"note: {note}", file=sys.stderr)
+    if args.out:
+        for path in write_request_import(result, Path(args.out)):
+            print(f"wrote {path}", file=sys.stderr)
+    else:
+        _emit(render_review_json(review) if args.format == "json" else render_review_markdown(review))
+    print(import_summary_line(review), file=sys.stderr)
     return 0
 
 
@@ -594,6 +700,111 @@ def _policy_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_head(records: list[dict[str, Any]]) -> None:
+    print(
+        f"head: {log_head(records)} ({len(records)} records); keep it apart from the log and "
+        f"pass it to '{PROG} audit-trail verify --head'",
+        file=sys.stderr,
+    )
+
+
+def _audit_trail_export(args: argparse.Namespace) -> int:
+    policy = _load_policy(args.policy)
+    requests, report = _load_valid_requests(args.input, policy)
+    approvals = _load_approvals(args.approvals) if args.approvals is not None else None
+    if approvals is not None:
+        _note_approvals(build_shared_space(requests, approvals, policy=policy), approvals)
+    try:
+        records = build_decision_log(
+            requests, policy, warnings=report.warnings, approvals=approvals, period=args.period
+        )
+        text = render_log(records)
+    except ValueError as exc:
+        # A period label that is not text every program reads the same has no digest.
+        raise _error(f"the audit trail cannot be written: {exc}. Nothing was written.") from None
+    if args.out:
+        _write(args.out, {LOG_FILE: text})
+    else:
+        _emit(text)
+    _print_head(records)
+    return 0
+
+
+def _audit_trail_verify(args: argparse.Namespace) -> int:
+    if args.log == "-":
+        raise _error("standard input is not read; save the audit trail as a file and pass its path")
+    if args.head is not None and not re.fullmatch(r"[0-9a-f]{64}", args.head):
+        raise _error(
+            f"--head: expected 64 lower-case hex digits, as '{PROG} audit-trail export' prints them"
+        )
+    result = verify_log(_read_log(args.log, "audit trail"), expected_head=args.head)
+    _emit(_json(result) if args.format == "json" else render_verification_markdown(result))
+    return 0 if result["verified"] else 2
+
+
+def _audit_trail(args: argparse.Namespace) -> int:
+    return _audit_trail_verify(args) if args.action == "verify" else _audit_trail_export(args)
+
+
+def _own_file(args: argparse.Namespace, option: str, value: str | None) -> str | None:
+    """A file of the agents commands, or None for the bundled one of a pure demo run."""
+
+    if value is None and args.input is not None:
+        raise _error(
+            f"{option} is required with --input: the bundled synthetic file only fits "
+            "the bundled synthetic requests"
+        )
+    return value
+
+
+def _agents(args: argparse.Namespace) -> int:
+    registry_path = _own_file(args, "--registry", args.registry)
+    actions_path = _own_file(args, "--actions", args.actions) if args.action == "log" else None
+    policy = _load_policy(args.policy)
+    try:
+        registry = load_registry(registry_path)
+        actions = load_actions(actions_path) if args.action == "log" else []
+    except AgentFileError as exc:
+        for problem in exc.problems:
+            print(f"error: {exc.source}: {problem}", file=sys.stderr)
+        print("Nothing was written. File formats: docs/AGENT_REGISTRY.md", file=sys.stderr)
+        raise _Failure(2) from None
+    for note in registry_notes(registry, policy):
+        print(f"note: {note}", file=sys.stderr)
+    requests, _ = _load_valid_requests(args.input, policy)
+    if args.action == "log":
+        return _agents_log(args, registry, actions, requests, policy)
+    view = build_registry_view(registry, requests, policy)
+    if args.out:
+        for path in write_registry_view(view, Path(args.out)):
+            print(f"wrote {path}", file=sys.stderr)
+    else:
+        _emit(_json(view) if args.format == "json" else render_registry_markdown(view))
+    return 0
+
+
+def _agents_log(
+    args: argparse.Namespace,
+    registry: AgentRegistry,
+    actions: list[dict[str, Any]],
+    requests: list[dict[str, Any]],
+    policy: Policy,
+) -> int:
+    records = build_action_log(registry, actions, requests, policy)
+    if args.out:
+        _write(args.out, {ACTION_LOG_FILE: render_log(records)})
+    else:
+        _emit(render_log(records))
+    counts = outcome_counts(records)
+    print(
+        f"{len(actions)} action{'' if len(actions) == 1 else 's'}: {counts['approved']} approved, "
+        f"{counts['awaiting_approval']} awaiting approval, {counts['refused']} refused",
+        file=sys.stderr,
+    )
+    _print_head(records)
+    return 0
+
+
 # name: (one-line summary, handler). The order is the order of the help and docs.
 COMMANDS: dict[str, tuple[str, Handler]] = {
     "triage": (
@@ -616,6 +827,10 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
         "Turn a synthetic message export into request drafts for legal to complete; it sends and decides nothing.",
         _message_drafts,
     ),
+    "request-import": (
+        "Turn an export of a form or ticketing tool into a request CSV and a review for legal to check.",
+        _request_import,
+    ),
     "dpa-review": (
         "Check data processing agreements for the Art. 28(3) GDPR (DSGVO) clauses.",
         _dpa_review,
@@ -635,6 +850,14 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "policy": (
         "Show the rules a policy applies as a table to sign off, with the policy's digest.",
         _policy_show,
+    ),
+    "audit-trail": (
+        "Export the decisions as a hash-chained log, or verify such a log.",
+        _audit_trail,
+    ),
+    "agents": (
+        "Show the registered AI agents and their limits, or log the actions they asked for.",
+        _agents,
     ),
     "init": (
         "Write a policy file (value bands, queues, SLAs, thresholds) from a short interview.",
@@ -707,6 +930,25 @@ def command_parser() -> argparse.ArgumentParser:
             "is named on standard error. " + APPROVALS_HELP
         ),
     )
+    board.add_argument(
+        "--events",
+        metavar="PATH",
+        help=(
+            "Service-event ledger JSON, as for control-tower: adds throughput and SLA attainment. "
+            "Needs --config."
+        ),
+    )
+    board.add_argument(
+        "--config", metavar="PATH", help="Business calendar JSON, as for control-tower. Needs --events."
+    )
+    board.add_argument(
+        "--agent-log",
+        metavar="PATH",
+        help=(
+            f"Log written by '{PROG} agents log' with the same --policy: adds the AI-assisted "
+            "share. A request without an approved action in it counts as unknown, not as zero."
+        ),
+    )
     _add_format(board, out="board-pack.md and board-pack.json")
     board.add_argument(
         "--fail-on-breach",
@@ -746,6 +988,10 @@ def command_parser() -> argparse.ArgumentParser:
     drafts = parsers["message-drafts"]
     _add_input(drafts, MESSAGES_HELP)
     _add_format(drafts, out="message-drafts.json and message-drafts.md")
+
+    imported = parsers["request-import"]
+    _add_input(imported, EXPORT_HELP)
+    _add_format(imported, out="imported-requests.csv, import-review.md and import-review.json")
 
     dpa = parsers["dpa-review"]
     dpa.add_argument(
@@ -797,6 +1043,67 @@ def command_parser() -> argparse.ArgumentParser:
     show = actions.add_parser("show", help=summary, description=summary)
     show.add_argument("--policy", metavar="PATH", help=POLICY_HELP)
     _add_format(show, out="decision-table.md and decision-table.json")
+
+    trail = parsers["audit-trail"].add_subparsers(dest="action", metavar="ACTION", required=True)
+    summary = (
+        "Write the intake, routing and approval decisions of a request file as JSON lines, each "
+        "record with the policy digest and the SHA-256 of the record before it."
+    )
+    export = trail.add_parser("export", help=summary, description=summary)
+    _add_input(export)
+    export.add_argument("--period", default="current period", help="Reporting period label.")
+    export.add_argument(
+        "--approvals",
+        metavar="PATH",
+        help="Also record how the share approval of each request stands. " + APPROVALS_HELP,
+    )
+    export.add_argument(
+        "--out", metavar="DIR", help=f"Write {LOG_FILE} to this directory instead of printing."
+    )
+    summary = (
+        "Check a log written by 'audit-trail export' or 'agents log' for records that were "
+        "changed, removed, added or moved. Exit status 2 if it does not verify."
+    )
+    verify = trail.add_parser("verify", help=summary, description=summary)
+    verify.add_argument("log", metavar="LOG", help="The log to check, a file of JSON lines.")
+    verify.add_argument(
+        "--head",
+        metavar="DIGEST",
+        help=(
+            "The hash of the last record, as printed when the log was written. Without it, a log "
+            "that was rewritten in full with every hash recomputed verifies too."
+        ),
+    )
+    _add_format(verify, out=None)
+
+    registered = parsers["agents"].add_subparsers(dest="action", metavar="ACTION", required=True)
+    registry_help = (
+        "Agent registry JSON (see docs/AGENT_REGISTRY.md). Required with --input. Default: the "
+        "bundled synthetic registry."
+    )
+    summary = "Check the agent registry and print it with the agents that may act on each request."
+    show = registered.add_parser("show", help=summary, description=summary)
+    _add_input(show)
+    show.add_argument("--registry", metavar="PATH", help=registry_help)
+    _add_format(show, out="agent-registry.md and agent-registry.json")
+    summary = (
+        "Decide each action an agent asked for against the registry and write the outcomes as "
+        "JSON lines, chained like the audit trail."
+    )
+    log = registered.add_parser("log", help=summary, description=summary)
+    _add_input(log)
+    log.add_argument("--registry", metavar="PATH", help=registry_help)
+    log.add_argument(
+        "--actions",
+        metavar="PATH",
+        help=(
+            "JSON file of the actions, each with an agent, a request and the approval it has. "
+            "Required with --input. Default: the bundled synthetic actions."
+        ),
+    )
+    log.add_argument(
+        "--out", metavar="DIR", help=f"Write {ACTION_LOG_FILE} to this directory instead of printing."
+    )
 
     init = parsers["init"]
     init.add_argument(

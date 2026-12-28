@@ -1,0 +1,544 @@
+"""Turn an export of a form or a ticketing tool into a request CSV for legal to check.
+
+``legal-function-os request-import`` reads one local file, a CSV or a JSON array, with a
+column for the title, the description, the requester's role and the date received, and
+writes two things: a request file in the CSV request format (``intake_csv.py``) and a
+review that lists, per request, each value that was copied and from which column, each
+value that was not, and each one a person has to look at.
+
+- A column is matched by its name, spelled the way a CSV header is ("Requester role",
+  "requester-role" and "requesterRole" are one). ``COLUMNS`` is the whole list. Nothing is
+  read from the title or the description, and no column is guessed: one that is not in the
+  list is named in the review with its values and copied nowhere.
+- A value is copied as written, so ``>1M`` stays ``>1M`` and validation names it.
+- A field a decision reads that the export does not state is written as ``TO CHECK``. An
+  empty cell of a request CSV means the default (false or none), which can lower the risk
+  without a word; ``TO CHECK`` is refused by ``validate`` and ``triage`` in every such field
+  but ``type``, where it is a warning, as an unknown type is. A title that is missing stays
+  empty, which validation refuses too.
+- Requests are numbered ``REQ-DRAFT-1`` and so on in the order of the export. The tool's
+  own number goes to ``x_source_reference`` and the date received to ``x_received_date``;
+  legal gives the register number.
+
+It connects to no form, mail or ticketing service, sends nothing and decides nothing.
+Deterministic: nothing reads a clock. docs/INPUT_FORMAT.md describes the export.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
+from legal_function_os.intake import CSV_SUFFIXES, SPREADSHEET_SUFFIXES, InputError, read_csv_text
+from legal_function_os.intake_csv import DELIMITERS, parse_csv
+from legal_function_os.intake_page import ALWAYS_ASKED, NOT_ASKED, clean_text
+from legal_function_os.policy import Policy, default_policy
+from legal_function_os.validation import (
+    BOOLEAN_FIELDS,
+    BOOLEAN_WORDS,
+    misspelled_field,
+    normalise_field_name,
+    validate_requests,
+)
+from legal_function_os.visible_text import in_markdown
+
+REVIEW_SCHEMA = "legal-function-os.request-import-review.v1"
+EXPORT_FILE = "sample_ticket_export.csv"
+BUNDLED_SOURCE = "bundled synthetic ticket export"
+REQUESTS_FILE = "imported-requests.csv"
+REVIEW_JSON_FILE = "import-review.json"
+REVIEW_MARKDOWN_FILE = "import-review.md"
+DRAFT_PREFIX = "REQ-DRAFT-"
+TO_CHECK = "TO CHECK"
+REFERENCE, RECEIVED = "x_source_reference", "x_received_date"
+
+# Every column that is read, by its normalised name, and the request field it fills.
+COLUMNS = {
+    "title": "title",
+    "subject": "title",
+    "description": "description",
+    "details": "description",
+    "requester_role": "requested_by",
+    "requester_team": "requested_by",
+    "requested_by": "requested_by",
+    "received_date": RECEIVED,
+    "received": RECEIVED,
+    "received_on": RECEIVED,
+    "received_at": RECEIVED,
+    "created": RECEIVED,
+    "created_on": RECEIVED,
+    "created_at": RECEIVED,
+    "reference": REFERENCE,
+    "ticket": REFERENCE,
+    "ticket_id": REFERENCE,
+    "ticket_number": REFERENCE,
+    "request_id": REFERENCE,
+    "id": REFERENCE,
+    "type": "type",
+    "request_type": "type",
+    "counterparty": "counterparty",
+    "value_band": "value_band",
+    "personal_data": "personal_data",
+    "non_eea_transfer": "non_eea_transfer",
+    "uncapped_liability": "uncapped_liability",
+    "urgency": "urgency",
+    "deadline": "deadline",
+}
+# Columns such an export often has that look like a request field and are none: why each is
+# left to a person.
+LEFT_TO_A_PERSON = {
+    "priority": "the priority of the other tool is not the urgency of a request; set urgency by hand",
+    "requester": "it can name a person; give the role or team as requested_by",
+    "value": "an amount is not a value band; choose the band",
+    "amount": "an amount is not a value band; choose the band",
+    "contract_value": "an amount is not a value band; choose the band",
+    "due_date": "it can be the due date of the ticket; set deadline by hand",
+    "summary": "it can be the title or a short description; copy it by hand",
+}
+NOT_A_FIELD = "not a request field"
+SET_BY_LEGAL = "set by legal"
+# The columns of the request file; the export's own x_ columns follow them.
+FILE_FIELDS = (
+    "id",
+    "title",
+    "type",
+    "counterparty",
+    "value_band",
+    "personal_data",
+    "non_eea_transfer",
+    "uncapped_liability",
+    "urgency",
+    "requested_by",
+    "description",
+    "deadline",
+    REFERENCE,
+    RECEIVED,
+)
+DATE_FIELDS = (RECEIVED, "deadline")
+_ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}\S*)?")
+# A spreadsheet runs a cell that starts with one of these as a formula, and the export holds
+# what anyone typed into a form.
+FORMULA_START = ("=", "+", "-", "@")
+MARKDOWN_VALUE_LENGTH = 200
+
+
+class ImportFormatError(ValueError):
+    """An export that cannot be read; ``problems`` lists every reason."""
+
+    def __init__(self, source: str, problems: list[str]) -> None:
+        super().__init__(f"{source}: " + "; ".join(problems))
+        self.source = source
+        self.problems = problems
+
+
+@dataclass(frozen=True)
+class Item:
+    """One request of the export: where it stands and its values, each with its column."""
+
+    label: str
+    values: tuple[tuple[str, Any], ...]
+
+
+@dataclass(frozen=True)
+class Export:
+    source: str
+    columns: tuple[str, ...]
+    items: tuple[Item, ...]
+    notes: tuple[str, ...] = field(default=())
+
+
+# --- Reading -----------------------------------------------------------------
+
+
+def _csv_export(text: str, source: str, notes: list[str]) -> Export:
+    first = next(iter(text.splitlines()), "")
+    if not first.strip():
+        raise ImportFormatError(source, ["the first row must name the columns, for example Title,Description"])
+    counts = {delimiter: first.count(delimiter) for delimiter in DELIMITERS}
+    delimiter = max(DELIMITERS, key=lambda each: counts[each])
+    try:
+        # strict: a quotation mark in the wrong place is an error, not a shifted value.
+        rows = list(csv.reader(io.StringIO(text), delimiter=delimiter, strict=True))
+    except csv.Error as exc:
+        raise ImportFormatError(source, [f"not a usable table: {exc}"]) from None
+    header = [clean_text(cell) or f"(column {number}, no header)" for number, cell in enumerate(rows[0], 1)]
+    problems, items = [], []
+    for number, row in enumerate(rows[1:], start=2):
+        if any(cell.strip() for cell in row[len(header) :]):
+            problems.append(
+                f"row {number} has {len(row)} cells but the header names {len(header)} columns; "
+                "check for an unquoted delimiter in a cell"
+            )
+            continue
+        items.append(Item(f"row {number}", tuple(zip(header, row, strict=False))))
+    if problems:
+        raise ImportFormatError(source, problems)
+    return Export(source, tuple(header), tuple(items), tuple(notes))
+
+
+def _json_export(text: str, source: str) -> Export:
+    try:
+        payload = parse_json(text)
+    except json.JSONDecodeError as exc:
+        raise ImportFormatError(source, [f"not valid JSON: {exc}"]) from None
+    except JsonLimitError as exc:
+        raise ImportFormatError(source, [str(exc)]) from None
+    if not isinstance(payload, list):
+        raise ImportFormatError(source, ["expected a JSON array with one object per request"])
+    problems = [
+        f"item {number}: expected a JSON object"
+        for number, item in enumerate(payload, start=1)
+        if not isinstance(item, dict)
+    ]
+    if problems:
+        raise ImportFormatError(source, problems)
+    items = tuple(
+        Item(f"item {number}", tuple((clean_text(key) or "(no name)", value) for key, value in item.items()))
+        for number, item in enumerate(payload, start=1)
+    )
+    columns = tuple(dict.fromkeys(column for item in items for column, _value in item.values))
+    return Export(source, columns, items)
+
+
+def load_export(path: str | None = None) -> Export:
+    """The export at ``path``, or the bundled synthetic one: a table for a ``.csv`` or
+    ``.tsv`` file, a JSON array for any other. Raises ImportFormatError."""
+
+    if path == "-":
+        raise ImportFormatError(
+            "standard input", ["standard input is not read; save the export as a file and pass its path"]
+        )
+    if path is None:
+        text = bundled_path(EXPORT_FILE).read_text(encoding="utf-8")
+        return _csv_export(text, BUNDLED_SOURCE, [])
+    if path.lower().endswith(SPREADSHEET_SUFFIXES):
+        raise ImportFormatError(path, ["this is a spreadsheet workbook; save the sheet as CSV and pass the .csv file"])
+    if path.lower().endswith(CSV_SUFFIXES):
+        try:
+            text, notes = read_csv_text(path)
+        except InputError as exc:
+            raise ImportFormatError(path, [str(exc)]) from None
+        return _csv_export(text, path, notes)
+    try:
+        text = read_utf8(path)
+    except OSError as exc:
+        raise ImportFormatError(path, [f"cannot read the file: {exc.strerror or exc}"]) from None
+    except UnicodeDecodeError as exc:
+        raise ImportFormatError(path, [f"cannot read the file: {not_utf8(exc)}"]) from None
+    return _json_export(text, path)
+
+
+# --- Mapping -----------------------------------------------------------------
+
+
+def field_of(column: str) -> tuple[str | None, str | None]:
+    """The request field a column fills, or None and why the column is not copied."""
+
+    name = normalise_field_name(column)
+    if name in COLUMNS:
+        return COLUMNS[name], None
+    if name.startswith("x_"):
+        return name, None
+    if name in LEFT_TO_A_PERSON:
+        return None, LEFT_TO_A_PERSON[name]
+    if name in (*NOT_ASKED, "facts"):
+        return None, SET_BY_LEGAL
+    meant = misspelled_field(name)
+    return None, f"looks like {meant!r}; rename the column if it is" if meant else NOT_A_FIELD
+
+
+def _text(value: Any) -> tuple[str, bool]:
+    """A value of the export as the text of a cell, and whether it is one value."""
+
+    if value is None:
+        return "", True
+    if isinstance(value, bool):
+        return str(value).lower(), True
+    plain = isinstance(value, (str, int, float))
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    # A NUL ends the CSV reader of some Python versions, and a lone carriage return a row.
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "\ufffd")
+    return clean_text(text), plain
+
+
+def _is_iso_date(text: str) -> bool:
+    match = _ISO_DATE.fullmatch(text)
+    if not match:
+        return False
+    try:
+        date.fromisoformat(match.group(1))
+    except ValueError:
+        return False
+    return True
+
+
+def _reads_as(name: str, text: str) -> Any:
+    return BOOLEAN_WORDS.get(text.lower(), text) if name in BOOLEAN_FIELDS else text
+
+
+def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, Any]]:
+    """The row of the request file for one item of the export, and its entry in the review."""
+
+    given: dict[str, list[tuple[str, str]]] = {}
+    unmapped: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
+
+    def doubt(name: str, column: str, value: str, reason: str, copied: bool) -> None:
+        ambiguous.append(
+            {"field": name, "column": column, "value": value, "reason": reason, "copied": copied}
+        )
+
+    for column, raw in item.values:
+        text, plain = _text(raw)
+        if not text:
+            continue  # an empty cell states nothing
+        name, reason = field_of(column)
+        if name is None:
+            unmapped.append({"column": column, "value": text, "reason": reason})
+        elif not plain:
+            doubt(name, column, text, "a list or an object, not one value", False)
+        else:
+            given.setdefault(name, []).append((column, text))
+
+    row = {"id": f"{DRAFT_PREFIX}{position}"}
+    mapped: list[dict[str, Any]] = []
+    for name, found in given.items():
+        column, text = found[0]
+        if len({_reads_as(name, value) for _column, value in found}) > 1:
+            for each, value in found:
+                doubt(name, each, value, f"{name} is given in more than one way", False)
+            continue
+        if name == "requested_by" and "@" in text:
+            doubt(name, column, text, "looks like the address of a person; give the role or team", False)
+            continue
+        if name in DATE_FIELDS and not _is_iso_date(text):
+            doubt(name, column, text, "not a date written YYYY-MM-DD; check the day and the month", True)
+        if text.startswith(FORMULA_START):
+            doubt(
+                name, column, text,
+                "a spreadsheet would run it as a formula; written with an apostrophe before it", True,
+            )
+            text = "'" + text
+        row[name] = text
+        read = _reads_as(name, text)
+        entry: dict[str, Any] = {"field": name, "column": column, "value": text}
+        if isinstance(read, bool):
+            entry["read_as"] = read
+        mapped.append(entry)
+
+    to_check = [name for name in ALWAYS_ASKED if name not in row]
+    # An empty title is refused by validation, and a marker would pass as a title.
+    row.update({name: TO_CHECK for name in to_check if name != "title"})
+    return row, {
+        "request_id": row["id"],
+        "source": item.label,
+        "title": row.get("title", ""),
+        "mapped": mapped,
+        "unmapped": unmapped,
+        "ambiguous": ambiguous,
+        "to_check": to_check,
+    }
+
+
+def render_request_csv(rows: list[dict[str, str]]) -> str:
+    """The request file: the columns of ``FILE_FIELDS``, then the export's own x_ columns."""
+
+    own = dict.fromkeys(name for row in rows for name in row if name not in FILE_FIELDS)
+    out = io.StringIO()
+    writer = csv.DictWriter(out, [*FILE_FIELDS, *own], restval="", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue()
+
+
+def build_request_import(export: Export, policy: Policy | None = None) -> dict[str, Any]:
+    """The request file (``csv``) for an export and its ``review``.
+
+    ``check`` of a request holds what validation says about the values that were copied,
+    under ``policy``. It is taken from the request file itself, read as ``validate`` reads
+    it; the fields in ``to_check`` are left out of it, because a person fills them. Raises
+    ImportFormatError for a value that is too long for a cell of the request file.
+    """
+
+    rules = policy if policy is not None else default_policy()
+    filled = [item for item in export.items if any(_text(value)[0] for _column, value in item.values)]
+    pairs = [_import_item(position, item) for position, item in enumerate(filled, start=1)]
+    # A string of a JSON export can be longer than the CSV reader takes, here and in validate.
+    limit = csv.field_size_limit()
+    too_long = [
+        f"{entry['source']}: {name}: {len(value)} characters; a cell of a request CSV holds at most {limit}"
+        for row, entry in pairs
+        for name, value in row.items()
+        if len(value) > limit
+    ]
+    if too_long:
+        raise ImportFormatError(export.source, too_long)
+    text = render_request_csv([row for row, _entry in pairs])
+    entries = [entry for _row, entry in pairs]
+    report = validate_requests(parse_csv(text).requests, rules)
+    for index, entry in enumerate(entries):
+        entry["check"] = [
+            {"severity": issue.severity, "field": issue.field, "message": issue.message}
+            for issue in report.issues
+            if issue.index == index and issue.field not in entry["to_check"]
+        ]
+    columns = []
+    for column in export.columns:
+        name, reason = field_of(column)
+        columns.append({"column": column, "field": name, "reason": reason})
+    notes = list(export.notes)
+    skipped = len(export.items) - len(filled)
+    if skipped:
+        notes.append(f"{_plural(skipped, 'row')} without a value skipped")
+    if not entries:
+        notes.append("the export holds no requests")
+    elif not any(column["field"] == "title" for column in columns):
+        notes.append("no column is read as the title; name it Title or Subject")
+    return {
+        "csv": text,
+        "review": {
+            "schema": REVIEW_SCHEMA,
+            "source": export.source,
+            "policy": rules.name,
+            "request_file": REQUESTS_FILE,
+            "request_count": len(entries),
+            "columns": columns,
+            "requests": entries,
+            "notes": notes,
+        },
+    }
+
+
+# --- Reporting ---------------------------------------------------------------
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def needs_a_person(entry: dict[str, Any]) -> bool:
+    return any(entry[key] for key in ("unmapped", "ambiguous", "to_check", "check"))
+
+
+def summary_line(review: dict[str, Any]) -> str:
+    """How many requests were imported and how many a person has to work on before intake."""
+
+    head = f"{_plural(review['request_count'], 'request')} imported"
+    waiting = sum(1 for entry in review["requests"] if needs_a_person(entry))
+    if not review["requests"]:
+        return f"{head}."
+    return f"{head}; {waiting} with something to check before intake."
+
+
+def _shown(value: Any) -> str:
+    text = " ".join(str(value).split())
+    if len(text) > MARKDOWN_VALUE_LENGTH:
+        text = f"{text[:MARKDOWN_VALUE_LENGTH]}… ({len(text)} characters)"
+    return in_markdown(text).replace("|", "\\|")
+
+
+def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
+    lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+    return [*lines, *("| " + " | ".join(row) + " |" for row in rows), ""]
+
+
+def _request_section(entry: dict[str, Any]) -> list[str]:
+    title = _shown(entry["title"]) or "(no title)"
+    lines = [f"## {entry['request_id']} ({entry['source']}): {title}", ""]
+    if entry["to_check"]:
+        names = ", ".join(f"`{name}`" for name in entry["to_check"])
+        lines += [f"**To fill, not stated in the export:** {names}.", ""]
+    if entry["ambiguous"]:
+        lines += ["**Ambiguous:**", ""]
+        lines += _table(
+            ("Field", "Column", "Value", "Why", "In the request file"),
+            [
+                (f"`{each['field']}`", _shown(each["column"]), _shown(each["value"]), each["reason"],
+                 "yes" if each["copied"] else "no")
+                for each in entry["ambiguous"]
+            ],
+        )
+    if entry["unmapped"]:
+        lines += ["**Not mapped, so not in the request file:**", ""]
+        lines += _table(
+            ("Column", "Value", "Why"),
+            [(_shown(e["column"]), _shown(e["value"]), _shown(e["reason"])) for e in entry["unmapped"]],
+        )
+    if entry["check"]:
+        lines += ["**What `validate` says of the copied values:**", ""]
+        lines += [f"- {e['severity']}: `{e['field']}`: {_shown(e['message'])}" for e in entry["check"]]
+        lines += [""]
+    lines += ["Mapped:", ""]
+    return lines + _table(
+        ("Field", "Column", "Value"),
+        [
+            (f"`{e['field']}`", _shown(e["column"]),
+             _shown(e["value"]) + (f" (read as {str(e['read_as']).lower()})" if "read_as" in e else ""))
+            for e in entry["mapped"]
+        ],
+    )
+
+
+def render_review_markdown(review: dict[str, Any]) -> str:
+    """The review for a person: what to fill and to check first, then what was copied."""
+
+    lines = [
+        "# Request import: review before intake",
+        "",
+        f"Source: {_shown(review['source'])}. Policy: {_shown(review['policy'])}. {summary_line(review)}",
+        "",
+        "Nothing was sent and nothing was decided. Values were copied by column name and as "
+        "written; nothing was read from a title or a description. Not legal advice.",
+        "",
+    ]
+    lines += [f"- Note: {_shown(note)}" for note in review["notes"]]
+    lines += [""] if review["notes"] else []
+    lines += ["## Columns", ""]
+    lines += _table(
+        ("Column", "Request field", "Why not"),
+        [
+            (_shown(c["column"]), f"`{c['field']}`" if c["field"] else "none", _shown(c["reason"] or ""))
+            for c in review["columns"]
+        ],
+    )
+    for entry in review["requests"]:
+        lines += _request_section(entry)
+    lines += [
+        "## Before intake",
+        "",
+        f"1. In `{review['request_file']}`, replace every `{TO_CHECK}` and fill every missing title, "
+        "from the request or by asking its requester. Do not empty the cell: an empty cell takes "
+        "the default (false or none), which can lower the risk.",
+        "2. Fill `type` as well. `validate` only warns about a type it does not know, and `triage` "
+        "then decides without the type's own rules, which can lower the risk.",
+        "3. Go through the ambiguous values and the ones that were not mapped.",
+        f"4. Give each request a register number in place of its `{DRAFT_PREFIX}` id.",
+        "5. Save the file under another name, because another import overwrites it. Then run "
+        "`legal-function-os validate`, then `triage`.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def render_review_json(review: dict[str, Any]) -> str:
+    return json.dumps(review, indent=2, ensure_ascii=False) + "\n"
+
+
+def write_request_import(result: dict[str, Any], output_dir: Path) -> list[Path]:
+    """Write the request file and its review, all rendered before the first is written."""
+
+    files = {
+        REQUESTS_FILE: result["csv"].encode("utf-8"),
+        REVIEW_MARKDOWN_FILE: render_review_markdown(result["review"]).encode("utf-8"),
+        REVIEW_JSON_FILE: render_review_json(result["review"]).encode("utf-8"),
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for name, data in files.items():
+        (output_dir / name).write_bytes(data)
+    return [output_dir / name for name in files]

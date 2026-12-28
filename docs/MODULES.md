@@ -43,6 +43,10 @@ three external-counsel referrals across eight synthetic requests.
 | Policy coverage | Queues, approval tiers, referrals and escalations that no request can reach under a policy | `policy_coverage.py` |
 | Request intake page | A static page that asks the request fields and per-type questions, checks the answers and saves a `legal-request.v1` file on the requester's device; it sends and decides nothing. With `--guidance`, it shows a team's own guidance for the chosen type, each text with a review record (ADR 0012) | `intake_page.py`, `data/intake_questions.json` |
 | Message drafts | Request drafts from a synthetic message export, values copied only from labelled lines, every unstated decision field left blank for legal; it reads a file, sends nothing and decides nothing (ADR 0009) | `message_drafts.py`, `data/sample_messages.jsonl` |
+| Request import | A request CSV from an export of a form or ticketing tool, with a review of every value that was mapped, not mapped or ambiguous; what a decision needs and the export lacks is marked and refused until a person fills it ([format](INPUT_FORMAT.md#from-a-form-or-ticket-export)) | `request_import.py`, `data/sample_ticket_export.csv` |
+| Audit trail | The intake, routing and approval decisions as a hash-chained log, and a check that finds changed, deleted, added or moved records ([AUDIT_TRAIL.md](AUDIT_TRAIL.md)) | `audit_trail.py` |
+| Agent registry | Which AI agents may handle which requests, with permissions and approval tiers, and a hash-chained log of the actions they asked for; it changes no decision ([AGENT_REGISTRY.md](AGENT_REGISTRY.md)) | `agent_registry.py`, `data/agent_registry.json`, `data/agent_actions.json` |
+| Service outcomes in the board pack | Throughput, SLA attainment and the AI-assisted share; what is not known is unknown, not zero ([CLI.md](CLI.md#service-outcomes-in-the-board-pack)) | `value_report.py` |
 | Supervised agent runs | Step-by-step matter runs with evidence and a binding approval step | `agent_run.py` |
 | Requester shared space | Status sharing behind a documented approval gate; an approval releases a request only as it was when the approval was given (ADR 0016) | `shared_space.py` |
 | DPA clause review | Art. 28 Abs. 3 lit. a–h DSGVO (and UAbs. 2) coverage per document, element by element | `contract_intelligence.py` |
@@ -83,6 +87,9 @@ reference to Art. 32 DSGVO or technical and organisational measures), lit. f (br
 notice only: no security of processing, DPIA or prior consultation) and the UAbs. 2 row,
 and `missing` for lit. h. The review states a coverage result of the statutory wording. It does not state
 that an agreement is lawful, and it reads words, not meaning.
+
+[DPA_OVERLAP.md](DPA_OVERLAP.md) sets these rows beside the checks of the separate
+`dpa-and-data-transfer-review` project.
 
 The check itself is deterministic and makes no model call. When an agent prepares the
 input (for example through the `dpa_review` MCP tool), the model maps the agreement's
@@ -219,6 +226,10 @@ Python 3.10 or later, standard library only. Execution is offline and determinis
 - [`examples/decision-table.md`](../examples/decision-table.md) / [`.json`](../examples/decision-table.json)
 - [`examples/intake-page.html`](../examples/intake-page.html)
 - [`examples/message-drafts.md`](../examples/message-drafts.md) / [`.json`](../examples/message-drafts.json)
+- [`examples/imported-requests.csv`](../examples/imported-requests.csv) with its review, [`examples/import-review.md`](../examples/import-review.md) / [`.json`](../examples/import-review.json)
+- [`examples/audit-trail.jsonl`](../examples/audit-trail.jsonl)
+- [`examples/agent-registry.md`](../examples/agent-registry.md) / [`.json`](../examples/agent-registry.json) and [`examples/agent-actions.jsonl`](../examples/agent-actions.jsonl)
+- [`examples/board-pack-with-outcomes/board-pack.md`](../examples/board-pack-with-outcomes/board-pack.md) / [`.json`](../examples/board-pack-with-outcomes/board-pack.json)
 - [`examples/raas-deal-pack.md`](../examples/raas-deal-pack.md) / [`.json`](../examples/raas-deal-pack.json)
 - [`examples/raas-deal-room.html`](../examples/raas-deal-room.html)
 - [`examples/raas-deal-desk.svg`](../examples/raas-deal-desk.svg)
@@ -251,6 +262,10 @@ src/legal_function_os/
                            its Markdown escapes, and the characters a reader sees counted
   intake_page.py           intake page: question files, the saved request, the page
   message_drafts.py        request drafts from a synthetic message export (JSON lines)
+  request_import.py        request CSV and review from a form or ticket export
+  audit_trail.py           hash-chained log of the decisions, and its check
+  agent_registry.py        AI agents, their limits, and the log of their actions
+  value_report.py          throughput, SLA attainment and AI-assisted share for the board pack
   workspace.py             request vault and GC command center
   collaboration_workspace.py
                            approved local knowledge and supervised workflows
@@ -265,6 +280,9 @@ src/legal_function_os/
   data/                    synthetic data, packaged so the demo runs uninstalled
     sample_requests.json   synthetic general legal requests
     sample_messages.jsonl  synthetic message export for message-drafts
+    sample_ticket_export.csv  synthetic ticket export for request-import
+    agent_registry.json    synthetic AI agents, their limits and approval tiers
+    agent_actions.json     synthetic actions those agents asked for
     service_events.json    versioned synthetic request lifecycle
     service_events_v2.json the same lifecycle in the second ledger format, with three
                            requests closed without completion

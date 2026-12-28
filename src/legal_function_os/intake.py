@@ -49,22 +49,27 @@ def _parse_json(text: str, source: str) -> Any:
         raise InputError(f"{source}: {exc}") from None
 
 
-def _load_csv(path: str) -> RequestInput:
+def read_csv_text(path: str) -> tuple[str, list[str]]:
+    """The text of a CSV file as a spreadsheet saves it, and a note where it is not UTF-8."""
+
     try:
         data = Path(path).read_bytes()
     except OSError as exc:
         raise InputError(f"cannot read {path}: {exc.strerror or exc}") from None
-    notes: list[str] = []
     try:
         if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
             # Excel's "Unicode Text" export.
-            text = data.decode("utf-16")
-        else:
-            text = data.decode("utf-8-sig")
+            return data.decode("utf-16"), []
+        return data.decode("utf-8-sig"), []
     except UnicodeDecodeError:
         # Excel's plain "CSV" export uses the Windows code page, not UTF-8.
-        text = data.decode("cp1252", errors="replace")
-        notes.append(f"{path} is not UTF-8; it was read as Windows-1252 (Excel's CSV default)")
+        return data.decode("cp1252", errors="replace"), [
+            f"{path} is not UTF-8; it was read as Windows-1252 (Excel's CSV default)"
+        ]
+
+
+def _load_csv(path: str) -> RequestInput:
+    text, notes = read_csv_text(path)
     try:
         table = parse_csv(text)
     except (CsvFormatError, csv.Error) as exc:

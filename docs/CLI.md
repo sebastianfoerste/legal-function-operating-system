@@ -5,7 +5,7 @@ files and write files locally. They make no network or model calls.
 
 | Command | What it does |
 | --- | --- |
-| `legal-function-os` | Request triage, board pack, DPA review, capacity, control tower, approval matrix, decision table, intake page, message drafts and policy interview |
+| `legal-function-os` | Request triage, board pack, DPA review, capacity, control tower, approval matrix, decision table, intake page, message drafts, request import, audit trail, agent registry and policy interview |
 | `raas-deal-desk` | The industrial RaaS deal decision pack |
 | `legal-function-os-mcp` | The same rules as a local stdio MCP server (optional `mcp` extra) |
 
@@ -29,15 +29,18 @@ Without `--input`, the bundled synthetic requests are used.
 | Command | Purpose | Options beyond `--input`, `--policy` and `--format` |
 | --- | --- | --- |
 | `triage` | Risk, priority, queue, SLA, approval chain and external counsel per request, with the reasons, the [digests](#digests) and the policy applied | `--id ID` (repeatable) shows only those requests |
-| `board-pack` | Roll the decisions up into a board operations pack | `--period LABEL`, `--approvals PATH` (counts the documented [share approvals](#share-approvals) of requests in the log), `--out DIR`, `--fail-on-breach` |
+| `board-pack` | Roll the decisions up into a board operations pack | `--period LABEL`, `--approvals PATH` (counts the documented [share approvals](#share-approvals) of requests in the log), `--events PATH` with `--config PATH` and `--agent-log PATH` ([service outcomes](#service-outcomes-in-the-board-pack)), `--out DIR`, `--fail-on-breach` |
 | `validate` | Check requests against the request contract without deciding anything | `--coverage` also lists each queue, approval tier, referral and escalation that no request can reach under the policy ([what it checks](CUSTOMIZE.md#which-outcomes-a-policy-can-reach)). With it and no `--input`, only the policy is checked |
 | `intake-page` | Write a page that helps a requester prepare a request file and saves it on their device; it sends and decides nothing ([ADR 0006](adr/0006-intake-question-files.md)) | `--questions PATH` (default: the bundled questions), `--guidance PATH` (a team's guidance per request type, each text with a review record; default: none, none is bundled; [ADR 0012](adr/0012-intake-guidance.md)), `--out DIR` (writes `intake-page.html`); no `--input`. Without `--out` it prints the question sheet, or the resolved form with `--format json` |
 | `message-drafts` | Turn a synthetic message export into request drafts for legal to complete. Values are copied only from labelled lines such as `Value band: <50k`, and every decision field a message does not state is left blank. `validate` and `triage` refuse a draft with any blank but `type` until legal fills it; a blank `type` is only a warning, and `triage` then decides the draft without the type's own rules, so legal fills it before triage. It sends and decides nothing, and it is not an MCP tool ([ADR 0009](adr/0009-message-drafts.md)) | `--input` takes a message export (JSON lines, every sender a `syn-` handle; [format](INPUT_FORMAT.md#from-a-message-export-drafts)), not requests, and not standard input; `--policy` only changes which copied values the drafts' check flags; `--out DIR` writes `message-drafts.json` and `message-drafts.md`. Without `--out` it prints the Markdown, or the drafts array with `--format json` |
+| `request-import` | Turn an export of a form or ticketing tool into a request CSV and a review of what was mapped, not mapped or ambiguous. A decision field the export does not state is written as `TO CHECK`, which `validate` and `triage` refuse in every field but `type`. It sends and decides nothing, and it is not an MCP tool | `--input` takes the export, a `.csv` file or a JSON array ([format](INPUT_FORMAT.md#from-a-form-or-ticket-export)), not requests, and not standard input; `--policy` only changes which copied values the review flags; `--out DIR` writes `imported-requests.csv`, `import-review.md` and `import-review.json`. Without `--out` it prints the review |
 | `dpa-review` | Check data processing agreements for the Art. 28(3) GDPR (DSGVO) clauses | `--out DIR`; `--input` takes agreements, not requests; no `--policy` |
 | `capacity` | Compare capacity scenarios and name the binding constraint | `--scenarios PATH` (required with `--input`), `--out DIR` |
 | `control-tower` | Business-time SLAs, waiting time and value from a service-event ledger, in either of its two formats ([ADR 0015](adr/0015-ledger-closed-without-completion.md)) | `--events PATH` and `--config PATH` (both required with `--input`), `--out DIR` |
 | `approval-matrix` | Who must sign off for each value band and risk level, from the rules and the policy, with each request placed in its cell. With `--policy` and no `--input`, no request is placed | `--out DIR` (writes `approval-matrix.md`, `.json` and `.html`) |
 | `policy` | `policy show` prints the rules a policy applies as a table to sign off: approval matrix, risk, priority, service levels, routing, referrals, escalations and the rules that stay in code, with the policy digest. A name that would not read as itself, such as one with a space behind it, is printed in quotation marks with an escape, and what a Markdown renderer would take for markup is escaped with a backslash ([how](CUSTOMIZE.md#sign-off-and-the-policy-digest)) | `--out DIR` (writes `decision-table.md` and `.json`); no `--input` |
+| `audit-trail` | `audit-trail export` writes the intake, routing and approval decisions as a hash-chained log. `audit-trail verify LOG` finds records that were changed, deleted, added or moved ([format and limits](AUDIT_TRAIL.md)) | `export`: `--period LABEL`, `--approvals PATH`, `--out DIR` (writes `audit-trail.jsonl`), no `--format`. `verify`: `--head DIGEST`; no `--input` and no `--policy` |
+| `agents` | `agents show` checks the registry of AI agents and prints it with the agents that may act on each request. `agents log` decides each action an agent asked for against the registry and writes the outcomes as a log like the audit trail. Neither changes a decision ([files and outcomes](AGENT_REGISTRY.md)) | `--registry PATH` (required with `--input`), `--out DIR`. `log`: `--actions PATH` (required with `--input`), writes `agent-actions.jsonl`, no `--format` |
 | `init` | Write a policy file from a short interview | `--out PATH` (default `policy.json`), `--defaults`, `--force`; no `--input` |
 
 Examples:
@@ -55,6 +58,10 @@ legal-function-os intake-page --policy policy.json --guidance guidance.json  # t
 legal-function-os message-drafts --input export.jsonl --out drafts
 legal-function-os validate --input drafts/message-drafts.json  # names every blank until legal fills it
 legal-function-os triage --policy policy.json --input requests.csv --id REQ-1001
+legal-function-os request-import --input tickets.csv --out import
+legal-function-os audit-trail export --input requests.csv --out logs
+legal-function-os audit-trail verify logs/audit-trail.jsonl --head DIGEST
+legal-function-os agents show --registry agents.json --input requests.csv
 ```
 
 ### Digests
@@ -121,6 +128,24 @@ request in the log" for an id that is not in the log, and "it needs a name and a
 least 20 visible characters" for one that is not documented. An empty path (`--approvals ""`,
 as from a shell variable that is not set) is refused by both with exit status 2.
 
+### Service outcomes in the board pack
+
+`board-pack` adds the section "Service outcomes" when it is given a source for it:
+
+| Option | Adds |
+| --- | --- |
+| `--events PATH` with `--config PATH` | Throughput, response and resolution SLA attainment, as `control-tower` measures them from the same two files |
+| `--agent-log PATH` | The AI-assisted share: requests with an approved action in a log of [`agents log`](AGENT_REGISTRY.md) |
+
+What is not known is said to be unknown and never counted as zero. A figure without its source
+reads "not measured", and attainment is over the measured requests, with the others counted
+beside it. A request without an approved agent action on record is unknown, so the share is a
+lower bound unless every request has one. The section holds no monetary figure. The SLA breaches
+in the executive summary are the requests flagged `sla_breached` in the request log and can
+differ from the attainment measured from the ledger. In the JSON, `value_report` is `null`
+without a source. [`examples/board-pack-with-outcomes/`](../examples/board-pack-with-outcomes/board-pack.md)
+shows the section.
+
 ### All-in-one mode
 
 Without a command, `legal-function-os` prints the board pack for the bundled requests. The
@@ -151,7 +176,7 @@ written until then stays.
 | --- | --- |
 | 0 | Done. Board-attention items, withheld share approvals and outcomes a policy does not reach are reported, not treated as failures. |
 | 1 | `--fail-on-breach` was given and at least one request breached its SLA. |
-| 2 | Invalid input, an invalid combination of flags, or an output that cannot be written, such as an `--out` that names an existing file. The message names the problem. |
+| 2 | Invalid input, an invalid combination of flags, or an output that cannot be written, such as an `--out` that names an existing file. Also a log that `audit-trail verify` finds changed. The message names the problem. |
 
 ## raas-deal-desk
 
@@ -188,4 +213,5 @@ the server with the `uvx` command in the [README](../README.md#mcp-server-and-cl
 
 - [Request input format](INPUT_FORMAT.md) and the generated contract in `contracts/`
 - [Customising the policy](CUSTOMIZE.md)
+- [Audit trail](AUDIT_TRAIL.md) and [agent registry](AGENT_REGISTRY.md)
 - [Modules](MODULES.md)
