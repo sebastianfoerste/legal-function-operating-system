@@ -516,10 +516,11 @@ def assisted_requests(
 ) -> set[str]:
     """The ids of the requests with an approved action of an agent in a log of actions.
 
-    The log has to verify, be a log of actions, and have been written under this policy. A
-    record counts only for the request as it is now, by its decision digest. A request that
-    is not returned has no approved action in the log. That is no evidence that no AI was
-    used for it. Raises AuditTrailError or AgentFileError.
+    The log has to verify, be a log of actions, and have been written under this policy. It is
+    checked without its head: ``audit-trail verify --head`` does that. A record counts only for
+    the request as it is now, by its decision digest. A request that is not returned has no
+    approved action in the log. That is no evidence that no AI was used for it. Raises
+    AuditTrailError or AgentFileError.
     """
 
     rules = policy if policy is not None else default_policy()

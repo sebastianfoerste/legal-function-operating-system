@@ -960,7 +960,8 @@ def command_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=(
             f"Log written by '{PROG} agents log' with the same --policy: adds the AI-assisted "
-            "share. A request without an approved action in it counts as unknown, not as zero."
+            "share. A request without an approved action in it counts as unknown, not as zero. The "
+            "log is checked without its head here: run 'audit-trail verify --head' on it first."
         ),
     )
     _add_format(board, out="board-pack.md and board-pack.json")
@@ -1060,8 +1061,8 @@ def command_parser() -> argparse.ArgumentParser:
 
     trail = parsers["audit-trail"].add_subparsers(dest="action", metavar="ACTION", required=True)
     summary = (
-        "Write the intake, routing and approval decisions of a request file as JSON lines, each "
-        "record with the policy digest and the SHA-256 of the record before it."
+        "Write the intake, the routing and who must approve under the rules for a request file as "
+        "JSON lines, each record with the policy digest and the SHA-256 of the record before it."
     )
     export = trail.add_parser("export", help=summary, description=summary)
     _add_input(export)
@@ -1076,7 +1077,8 @@ def command_parser() -> argparse.ArgumentParser:
     )
     summary = (
         "Check a log written by 'audit-trail export' or 'agents log' for records that were "
-        "changed, removed, added or moved. Exit status 2 if it does not verify."
+        "changed, removed, added or moved, some of them only with --head. Exit status 2 if it does "
+        "not verify."
     )
     verify = trail.add_parser("verify", help=summary, description=summary)
     verify.add_argument("log", metavar="LOG", help="The log to check, a file of JSON lines.")
@@ -1084,8 +1086,9 @@ def command_parser() -> argparse.ArgumentParser:
         "--head",
         metavar="DIGEST",
         help=(
-            "The hash of the last record, as printed when the log was written. Without it, a log "
-            "that was rewritten in full with every hash recomputed verifies too."
+            "The hash of the last record, as printed when the log was written. Without it, a "
+            "changed record passes once the hashes from there to the end are recomputed, and for "
+            "the last record that is one hash."
         ),
     )
     _add_format(verify, out=None)
