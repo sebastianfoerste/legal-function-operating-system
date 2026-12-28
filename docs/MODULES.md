@@ -121,7 +121,8 @@ completed work, not against the resolution target and not as stalled
 ([ADR 0015](adr/0015-ledger-closed-without-completion.md), with the format in full). The
 tower reads both formats, and its output for a v1 ledger is unchanged. The
 [output for the bundled v2 example](../examples/service-event-ledger-v2/legal-outcome-control-tower.md)
-shows the count.
+shows the count. In both formats a time has to lie in the years 1900 to 2999, and an effort is
+at most 1,000,000,000 minutes.
 
 Context: the
 [2025 Thomson Reuters Legal Department Operations Index](https://legal.thomsonreuters.com/en/insights/reports/legal-department-operations-index)

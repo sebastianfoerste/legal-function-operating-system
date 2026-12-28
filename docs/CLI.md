@@ -137,17 +137,17 @@ as from a shell variable that is not set) is refused by both with exit status 2.
 | Option | Adds |
 | --- | --- |
 | `--events PATH` with `--config PATH` | Throughput, response and resolution SLA attainment, as `control-tower` measures them from the same two files |
-| `--agent-log PATH` | The AI-assisted share: requests with an approved action in a log of [`agents log`](AGENT_REGISTRY.md) |
+| `--agent-log PATH` | The AI-assisted share: requests with an approved action for their current decision digest in a log of [`agents log`](AGENT_REGISTRY.md) |
 
 What is not known is said to be unknown and never counted as zero. A figure without its source
 reads "not measured", and attainment is over the measured requests, with the others counted
 beside it. A request without an approved agent action on record is unknown, so the share is a
-lower bound, rounded down, unless every request has one. `board-pack` checks the agent log
-without its head, so a changed record can pass ([when](AUDIT_TRAIL.md#what-verify-finds)): run
-`audit-trail verify LOG --head DIGEST` on it first. The section holds no monetary figure. The
-SLA breaches in the executive summary are the requests flagged `sla_breached` in the request log
-and can differ from the attainment measured from the ledger. In the JSON, `value_report` is
-`null` without a source.
+lower bound, rounded down, unless every request has one, and not known where none has.
+`board-pack` checks the agent log without its head, so a changed record can pass
+([when](AUDIT_TRAIL.md#what-verify-finds)): run `audit-trail verify LOG --head DIGEST` on it
+first. The section holds no monetary figure. The SLA breaches in the executive summary are the
+requests flagged `sla_breached` in the request log and can differ from the attainment measured
+from the ledger. In the JSON, `value_report` is `null` without a source.
 [`examples/board-pack-with-outcomes/`](../examples/board-pack-with-outcomes/board-pack.md) shows
 the section.
 
