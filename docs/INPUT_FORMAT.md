@@ -289,7 +289,13 @@ headers that look misspelled.
 What happens to a value:
 
 - It is copied as written. `>1M` stays `>1M`, and the review repeats what `validate` says of it.
-  Nothing is read from a title or a description.
+  Nothing is read from a title or a description. Only the form can differ: white space at either
+  end is cut, every line break is a line feed, and a JSON number can be spelled another way, such
+  as `1.1` for `1.10`.
+- A character that cannot be kept becomes U+FFFD, and the review lists each value with one. That
+  is a NUL, half of a character (an unpaired surrogate) in a JSON export, and a byte that has no
+  character in Windows-1252. In the name of a column it is replaced too, and a note says so. A
+  value or the name of an `x_` column of more than 131,072 characters is refused.
 - A field that is given in two different ways, or as a list, is copied nowhere and listed as
   ambiguous with every value. Two columns can do that, and so can a key that a JSON object
   repeats. A date that is not written `YYYY-MM-DD` is copied and listed: `03/04/2026` can be

@@ -27,7 +27,9 @@ from legal_function_os.request_import import (
     FILE_FIELDS,
     LEFT_TO_A_PERSON,
     TO_CHECK,
+    Export,
     ImportFormatError,
+    Item,
     build_request_import,
     field_of,
     load_export,
@@ -299,6 +301,74 @@ class Reading(unittest.TestCase):
         result = of({"title": "T", "description": value})
         self.assertEqual(rows(result)[0]["description"], 'One\n"two", three\nfour \u2028 five')
         self.assertEqual(result["review"]["request_count"], 1)
+
+    def test_a_character_that_cannot_be_kept_is_replaced_and_listed(self) -> None:
+        reason = "a character that cannot be kept was replaced by U+FFFD"
+        for content, name in (
+            ("Title,Type,Status\nT \0 x,dpa,o\0k\n", "e.csv"),
+            ('[{"title": "T \\u0000 x", "type": "dpa", "status": "o\\u0000k"}]', "e.json"),
+            ('[{"title": "T \\ud83d x", "type": "dpa", "status": "o\\udc00k"}]', "e.json"),
+            # Windows-1252 has no character for these bytes.
+            (b"Title,Type,Status\nT \x81 x,dpa,o\x9dk\n", "e.csv"),
+        ):
+            with self.subTest(content):
+                result = imported(content, name)
+                [entry] = result["review"]["requests"]
+                self.assertEqual(rows(result)[0]["title"], "T \ufffd x")
+                [listed] = entry["ambiguous"]
+                self.assertEqual((listed["field"], listed["value"], listed["copied"]), ("title", "T \ufffd x", True))
+                self.assertEqual(listed["reason"], f"{reason}; look it up in the export")
+                [unmapped] = entry["unmapped"]
+                self.assertEqual((unmapped["value"], unmapped["reason"]), ("o\ufffdk", f"not a request field; {reason}"))
+        # One that the export itself holds is copied as written.
+        for content, name in (("Title\nT \ufffd x\n", "e.csv"), ('[{"title": "T \ufffd x"}]', "e.json")):
+            with self.subTest(content):
+                result = imported(content, name)
+                self.assertEqual(rows(result)[0]["title"], "T \ufffd x")
+                self.assertEqual(result["review"]["requests"][0]["ambiguous"], [])
+
+    def test_a_value_that_is_not_copied_is_listed_with_its_replaced_character_too(self) -> None:
+        [entry] = imported('[{"type": "a\\ud800", "Type": "b", "urgency": ["\\ud800"]}]', "e.json")["review"]["requests"]
+        self.assertEqual({(e["field"], e["value"], e["copied"]) for e in entry["ambiguous"] if "U+FFFD" in e["reason"]},
+                         {("type", "a\ufffd", False), ("urgency", '["\ufffd"]', False)})
+
+    def test_a_column_name_is_held_to_what_a_value_is(self) -> None:
+        for name in ("x_a\\u0000b", "x_a\\ud83db"):
+            with self.subTest(name):
+                result = imported(f'[{{"title": "T", "{name}": "v"}}, {{"title": "U", "{name}": "w"}}]', "e.json")
+                self.assertEqual([row["x_a\ufffdb"] for row in rows(result)], ["v", "w"])
+                self.assertEqual(result["review"]["notes"], [
+                    "a character that cannot be kept was replaced by U+FFFD in the name of the column x_a\ufffdb"
+                ])
+        result = imported("Title,x_a\0b\nT,v\n")
+        self.assertEqual(rows(result)[0]["x_a\ufffdb"], "v")
+        self.assertEqual(len(result["review"]["notes"]), 1)
+        # Two names that differ only in what is lost are one column with two values.
+        [entry] = imported('[{"x_\\ud800": "v", "x_\\ud801": "w"}]', "e.json")["review"]["requests"]
+        self.assertEqual([e["copied"] for e in entry["ambiguous"]], [False, False])
+
+        limit = csv.field_size_limit()
+        self.assertEqual(of({"title": "T", "x_" + "n" * (limit - 2): "v"})["review"]["request_count"], 1)
+        [problem] = problems(json.dumps([{"title": "T", "x_" + "n" * (limit - 1): "v"}]), "e.json")
+        self.assertIn(f"… ({limit + 1} characters): a column name of a request CSV holds at most {limit}", problem)
+        self.assertLess(len(problem), 400)
+        # The name of a column that is not copied can be of any length.
+        self.assertEqual(of({"title": "T", "n" * (limit + 1): "v"})["review"]["request_count"], 1)
+
+    def test_column_names_cannot_change_how_the_request_file_is_split(self) -> None:
+        # validate and triage take the delimiter that the header holds most.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.csv"
+            path.write_text(of({"title": "T", "x_a;b": "v"})["csv"], encoding="utf-8")
+            self.assertEqual(load_requests(str(path)).requests[0]["x_a;b"], "v")
+        [problem] = problems(json.dumps([{"title": "T", "x_a;b": "v", "x_c" + ";" * 20: "w"}]), "e.json")
+        self.assertIn("column x_c;;;;;;;;;;;;;;;;;;;;: with so many semicolons", problem)
+
+    def test_a_file_name_that_is_no_text_is_replaced_in_the_review(self) -> None:
+        # A name with a byte that is not UTF-8 reaches the command as half of a character.
+        export = Export("a\udcff.csv", ("Title",), (Item("row 2", (("Title", "T"),)),), ("a\udcff.csv is not UTF-8",))
+        review = build_request_import(export)["review"]
+        self.assertEqual((review["source"], review["notes"]), ("a\ufffd.csv", ["a\ufffd.csv is not UTF-8"]))
 
     def test_rows_without_a_value_are_skipped_and_counted(self) -> None:
         result = imported("Title,Description\nA,\n,\n \t,\nB,\n")

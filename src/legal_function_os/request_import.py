@@ -10,7 +10,8 @@ value that was not, and each one a person has to look at.
   "requester-role" and "requesterRole" are one). ``COLUMNS`` is the whole list. Nothing is
   read from the title or the description, and no column is guessed: one that is not in the
   list is named in the review with its values and copied nowhere.
-- A value is copied as written, so ``>1M`` stays ``>1M`` and validation names it.
+- A value is copied as written, so ``>1M`` stays ``>1M`` and validation names it. A character
+  that cannot be kept, such as a NUL, becomes U+FFFD, and the review lists the value.
 - A field a decision reads that the export does not state is written as ``TO CHECK``. An
   empty cell of a request CSV means the default (false or none), which can lower the risk
   without a word; ``TO CHECK`` is refused by ``validate`` and ``triage`` in every such field
@@ -37,7 +38,7 @@ from typing import Any
 
 from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
 from legal_function_os.intake import CSV_SUFFIXES, SPREADSHEET_SUFFIXES, InputError, read_csv_text
-from legal_function_os.intake_csv import DELIMITERS, parse_csv
+from legal_function_os.intake_csv import DELIMITERS, _delimiter, parse_csv
 from legal_function_os.intake_page import ALWAYS_ASKED, NOT_ASKED, clean_text
 from legal_function_os.policy import Policy, default_policy
 from legal_function_os.validation import (
@@ -127,6 +128,13 @@ _ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}\S*)?")
 # what anyone typed into a form.
 FORMULA_START = ("=", "+", "-", "@")
 MARKDOWN_VALUE_LENGTH = 200
+# A NUL, at which the CSV reader of some Python versions stops, and half of a character (an
+# unpaired surrogate), which is no text and cannot be written.
+_NOT_KEPT = re.compile("[\x00\ud800-\udfff]")
+# Stands for a character that is lost before the export is read as a table. No decoded text
+# holds it, so ``_kept`` finds it afterwards.
+_LOST = "\ud800"
+REPLACED = "a character that cannot be kept was replaced by U+FFFD"
 
 
 class ImportFormatError(ValueError):
@@ -157,12 +165,28 @@ class Export:
 # --- Reading -----------------------------------------------------------------
 
 
+def _kept(text: str) -> str:
+    return _NOT_KEPT.sub("\ufffd", text)
+
+
+def _renamed(names: list[str]) -> list[str]:
+    return [
+        f"{REPLACED} in the name of the column {_cut(clean_text(_kept(name)))}"
+        for name in dict.fromkeys(names)
+        if _NOT_KEPT.search(name)
+    ]
+
+
 def _csv_export(text: str, source: str, notes: list[str]) -> Export:
     first = next(iter(text.splitlines()), "")
     if not first.strip():
         raise ImportFormatError(source, ["the first row must name the columns, for example Title,Description"])
     counts = {delimiter: first.count(delimiter) for delimiter in DELIMITERS}
     delimiter = max(DELIMITERS, key=lambda each: counts[each])
+    # A text that was read as Windows-1252, which its note says, holds U+FFFD only where that
+    # code page has no character for a byte.
+    for lost in ("\x00", "\ufffd") if notes else ("\x00",):
+        text = text.replace(lost, _LOST)
     try:
         # strict: a quotation mark in the wrong place is an error, not a shifted value.
         rows = list(csv.reader(io.StringIO(text), delimiter=delimiter, strict=True))
@@ -180,7 +204,7 @@ def _csv_export(text: str, source: str, notes: list[str]) -> Export:
         items.append(Item(f"row {number}", tuple(zip(header, row, strict=False))))
     if problems:
         raise ImportFormatError(source, problems)
-    return Export(source, tuple(header), tuple(items), tuple(notes))
+    return Export(source, tuple(header), tuple(items), (*notes, *_renamed(rows[0])))
 
 
 def _json_export(text: str, source: str) -> Export:
@@ -200,11 +224,11 @@ def _json_export(text: str, source: str) -> Export:
     if problems:
         raise ImportFormatError(source, problems)
     items = tuple(
-        Item(f"item {number}", tuple((clean_text(key) or "(no name)", value) for key, value in item.items()))
+        Item(f"item {number}", tuple((clean_text(_kept(key)) or "(no name)", value) for key, value in item.items()))
         for number, item in enumerate(payload, start=1)
     )
     columns = tuple(dict.fromkeys(column for item in items for column, _value in item.values))
-    return Export(source, columns, items)
+    return Export(source, columns, items, tuple(_renamed([key for item in payload for key in item])))
 
 
 def load_export(path: str | None = None) -> Export:
@@ -254,18 +278,19 @@ def field_of(column: str) -> tuple[str | None, str | None]:
     return None, f"looks like {meant!r}; rename the column if it is" if meant else NOT_A_FIELD
 
 
-def _text(value: Any) -> tuple[str, bool]:
-    """A value of the export as the text of a cell, and whether it is one value."""
+def _text(value: Any) -> tuple[str, bool, bool]:
+    """A value of the export as the text of a cell, whether it is one value, and whether a
+    character of it was replaced."""
 
     if value is None:
-        return "", True
+        return "", True, False
     if isinstance(value, bool):
-        return str(value).lower(), True
+        return str(value).lower(), True, False
     plain = isinstance(value, (str, int, float))
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    # A NUL ends the CSV reader of some Python versions, and a lone carriage return a row.
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "\ufffd")
-    return clean_text(text), plain
+    kept = _kept(text)
+    # A lone carriage return ends a row.
+    return clean_text(kept.replace("\r\n", "\n").replace("\r", "\n")), plain, kept != text
 
 
 def _is_iso_date(text: str) -> bool:
@@ -288,6 +313,7 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
 
     given: dict[str, list[tuple[str, str]]] = {}
     not_plain: set[str] = set()
+    replaced: list[tuple[str, str, str]] = []
     unmapped: list[dict[str, Any]] = []
     ambiguous: list[dict[str, Any]] = []
 
@@ -297,13 +323,17 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
         )
 
     for column, raw in item.values:
-        text, plain = _text(raw)
+        text, plain, changed = _text(raw)
         if not text:
             continue  # an empty cell states nothing
         name, reason = field_of(column)
         if name is None:
+            reason = f"{reason}; {REPLACED}" if changed else reason
             unmapped.append({"column": column, "value": text, "reason": reason})
-        elif not plain:
+            continue
+        if changed:
+            replaced.append((name, column, text))
+        if not plain:
             doubt(name, column, text, "a list or an object, not one value", False)
             not_plain.add(name)
         else:
@@ -334,6 +364,8 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
         if isinstance(read, bool):
             entry["read_as"] = read
         mapped.append(entry)
+    for name, column, text in replaced:
+        doubt(name, column, text, f"{REPLACED}; look it up in the export", name in row)
 
     to_check = [name for name in ALWAYS_ASKED if name not in row]
     # An empty title is refused by validation, and a marker would pass as a title.
@@ -366,7 +398,7 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
     ``check`` of a request holds what validation says about the values that were copied,
     under ``policy``. It is taken from the request file itself, read as ``validate`` reads
     it; the fields in ``to_check`` are left out of it, because a person fills them. Raises
-    ImportFormatError for a value that is too long for a cell of the request file.
+    ImportFormatError for a value or a column name that the request file cannot hold.
     """
 
     rules = policy if policy is not None else default_policy()
@@ -380,9 +412,22 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
         for name, value in row.items()
         if len(value) > limit
     ]
+    names = dict.fromkeys(name for row, _entry in pairs for name in row)
+    too_long += [
+        f"column {_cut(name)}: a column name of a request CSV holds at most {limit} characters"
+        for name in names
+        if len(name) > limit
+    ]
     if too_long:
         raise ImportFormatError(export.source, too_long)
     text = render_request_csv([row for row, _entry in pairs])
+    if _delimiter(text.split("\n", 1)[0]) != ",":
+        most = max(names, key=lambda name: name.count(";"))
+        raise ImportFormatError(
+            export.source,
+            [f"column {_cut(most)}: with so many semicolons in the column names the request file "
+             "would be split at the semicolons, not at the commas; rename the column"],
+        )
     entries = [entry for _row, entry in pairs]
     report = validate_requests(parse_csv(text).requests, rules)
     for index, entry in enumerate(entries):
@@ -395,7 +440,7 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
     for column in export.columns:
         name, reason = field_of(column)
         columns.append({"column": column, "field": name, "reason": reason})
-    notes = list(export.notes)
+    notes = [_kept(note) for note in export.notes]
     skipped = len(export.items) - len(filled)
     if skipped:
         notes.append(f"{_plural(skipped, 'row')} without a value skipped")
@@ -407,7 +452,8 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
         "csv": text,
         "review": {
             "schema": REVIEW_SCHEMA,
-            "source": export.source,
+            # The name of a file can hold bytes that are no text.
+            "source": _kept(export.source),
             "policy": rules.name,
             "request_file": REQUESTS_FILE,
             "request_count": len(entries),
@@ -439,11 +485,14 @@ def summary_line(review: dict[str, Any]) -> str:
     return f"{head}; {waiting} with something to check before intake."
 
 
+def _cut(text: str) -> str:
+    if len(text) <= MARKDOWN_VALUE_LENGTH:
+        return text
+    return f"{text[:MARKDOWN_VALUE_LENGTH]}… ({len(text)} characters)"
+
+
 def _shown(value: Any) -> str:
-    text = " ".join(str(value).split())
-    if len(text) > MARKDOWN_VALUE_LENGTH:
-        text = f"{text[:MARKDOWN_VALUE_LENGTH]}… ({len(text)} characters)"
-    return in_markdown(text).replace("|", "\\|")
+    return in_markdown(_cut(" ".join(str(value).split()))).replace("|", "\\|")
 
 
 def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
