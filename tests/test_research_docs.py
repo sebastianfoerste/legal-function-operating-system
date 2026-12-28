@@ -5310,6 +5310,16 @@ RELEASE_0_4_0_NOTE = (
 )
 
 
+RELEASE_0_5_1_NOTE = (
+    "Note (2026-12-28): the owner asked for the publication on PyPI on this day, after "
+    "release 0.5.0 had been published on GitHub.",
+    "Release 0.5.1 is the release for it.",
+    "Its pull request meets the first two conditions: the README works as the PyPI page, "
+    "and `tests/test_install_docs.py` and the git-only wording are removed.",
+    "The last four conditions still have to be met before the upload.",
+)
+
+
 # What the review of 2026-12-24 corrected in ADR 0016, by the decision it stands in.
 DIGEST_DECISION_2 = (
     "The Markdown of `policy show` and `validate --coverage` prints a text of the policy that "
@@ -5710,18 +5720,20 @@ class DigestRecordTest(unittest.TestCase):
 class PyPiDecisionTest(unittest.TestCase):
     """Decision 9 stays true once a release exists that is not the PyPI publication."""
 
-    def _decision(self) -> tuple[str, str]:
-        """Decision 9 as it was taken, and the note of 2026-12-14 below it."""
+    def _decision(self) -> tuple[str, str, str]:
+        """Decision 9 as it was taken, and the notes of 2026-12-14 and 2026-12-28 below it."""
 
         plan = (RESEARCH / "adaptation-plan.md").read_text(encoding="utf-8")
         items = _numbered_items(_section(plan, "Needs owner decision"))
         self.assertEqual(list(items), [str(number) for number in range(1, 14)])
         self.assertEqual(items["9"].count(" Note (2026-12-14): "), 1)
         decided, note = items["9"].split(" Note (2026-12-14): ", 1)
-        return decided, "Note (2026-12-14): " + note
+        self.assertEqual(note.count(" Note (2026-12-28): "), 1)
+        note, later = note.split(" Note (2026-12-28): ", 1)
+        return decided, "Note (2026-12-14): " + note, "Note (2026-12-28): " + later
 
     def test_the_first_condition_names_the_release_that_is_published_to_pypi(self) -> None:
-        decided, note = self._decision()
+        decided, note, _ = self._decision()
         self.assertTrue(decided.startswith(PYPI_DECISION), decided[:90])
         # The six conditions stand in their order and end the decision, so "the last four"
         # are the four that only the owner can meet.
@@ -5738,21 +5750,24 @@ class PyPiDecisionTest(unittest.TestCase):
         self.assertEqual(note.count(THE_FIRST_CONDITION_AS_IT_WAS), 1)
 
     def test_the_note_says_what_release_0_4_0_is_and_what_it_leaves(self) -> None:
-        _, note = self._decision()
+        _, note, _ = self._decision()
         self.assertEqual(note, " ".join(RELEASE_0_4_0_NOTE))
         self.assertIn("The owner asked for it on 2026-12-01,", RELEASE_0_4_0_NOTE[1])
         # What the note says holds in the files it names. The release exists in the
-        # changelog and has its notes, the README and the by-name test are as they were,
-        # and the workflow uploads only where the repository variable switches it on.
+        # changelog and has its notes, and the workflow uploads only where the repository variable switches it on.
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertEqual(len(re.findall(r"^## \[0\.4\.0\] - ", changelog, re.M)), 1)
         self.assertTrue((ROOT / "docs" / "releases" / "v0.4.0.md").is_file())
-        self.assertIn("not on PyPI yet", (ROOT / "README.md").read_text(encoding="utf-8"))
-        by_name = (ROOT / "tests" / "test_install_docs.py").read_text(encoding="utf-8")
-        self.assertIn('(ROOT / "docs" / "releases").glob("*.md")', by_name)
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("\n  build:\n    if: vars.PYPI_PUBLISH == 'true'\n", workflow)
         self.assertIn("\n  publish:\n    needs: build\n", workflow)
+
+    def test_the_note_says_what_release_0_5_1_is(self) -> None:
+        _, _, note = self._decision()
+        self.assertEqual(note, " ".join(RELEASE_0_5_1_NOTE))
+        self.assertTrue((ROOT / "docs" / "releases" / "v0.5.1.md").is_file())
+        self.assertFalse((ROOT / "tests" / "test_install_docs.py").exists())
+        self.assertNotIn("not on PyPI", (ROOT / "README.md").read_text(encoding="utf-8"))
 
 
 # The two changelog entries of 2026-12-14 on changes since v0.3.0 that only the release

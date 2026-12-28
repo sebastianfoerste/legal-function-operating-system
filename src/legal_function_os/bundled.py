@@ -4,8 +4,7 @@ given, and say beforehand which of its outputs cannot be written.
 The demo data lives under the package rather than at the repository root so an
 installed wheel carries it. That lets a reviewer run the demo without cloning:
 
-    uvx --from git+https://github.com/sebastianfoerste/legal-function-operating-system \\
-      legal-function-os
+    uvx legal-function-os
 """
 
 from __future__ import annotations
