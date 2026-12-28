@@ -8,8 +8,8 @@ registry (``agent_registry.py``).
 What is not known is ``None`` and never 0. A figure without its source is not measured, a
 rate over no measured request has no value, and a request without an agent action on record
 is unknown, because a log cannot show the use of a tool nobody recorded. So the AI-assisted
-share is given only when every request has a record, and else as a lower bound. No monetary
-figure is read or reported.
+share is given only when every request has a record, and else as a lower bound, rounded down so
+that it is never above what is known. No monetary figure is read or reported.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def build_value_report(
             "recorded": recorded,
             "not_known": total - recorded,
             "share": _rate(recorded, total) if recorded == total else None,
-            "share_at_least": _rate(recorded, total) if recorded else None,
+            "share_at_least": recorded * 1000 // total / 1000 if recorded else None,
         }
     return report
 

@@ -137,6 +137,7 @@ Mapped:
 
 1. In `imported-requests.csv`, replace every `TO CHECK` and fill every missing title, from the request or by asking its requester. Do not empty the cell: an empty cell takes the default (false or none), which can lower the risk.
 2. Fill `type` as well. `validate` only warns about a type it does not know, and `triage` then decides without the type's own rules, which can lower the risk.
-3. Go through the ambiguous values and the ones that were not mapped.
-4. Give each request a register number in place of its `REQ-DRAFT-` id.
-5. Save the file under another name, because another import overwrites it. Then run `legal-function-os validate`, then `triage`.
+3. `sla_breached` is not taken from an export; legal sets it by hand. Where a service level was missed, add a column `sla_breached` with `yes`. Without it the decision has no escalation for the missed level.
+4. Go through the ambiguous values and the ones that were not mapped.
+5. Give each request a register number in place of its `REQ-DRAFT-` id.
+6. Save the file under another name, because another import overwrites it. Then run `legal-function-os validate`, then `triage`.

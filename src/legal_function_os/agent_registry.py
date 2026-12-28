@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -34,13 +35,20 @@ from pathlib import Path
 from typing import Any
 
 from legal_function_os.audit_trail import build_log, read_verified_log
-from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
+from legal_function_os.bundled import (
+    JsonLimitError,
+    bundled_path,
+    not_utf8,
+    parse_json,
+    read_utf8,
+    repeated_keys,
+)
 from legal_function_os.canonical import UNPAIRED_SURROGATE, canonical_digest, canonical_problems
 from legal_function_os.policy import Policy, default_policy, policy_digest
 from legal_function_os.rules import APPROVAL_TIERS, Decision, decide
 from legal_function_os.shared_space import MIN_NOTE_LENGTH, _documented
 from legal_function_os.validation import EXTENSION_PREFIXES, suggest
-from legal_function_os.visible_text import in_markdown, visible_length
+from legal_function_os.visible_text import NOT_SEEN, in_markdown, visible_length
 
 REGISTRY_SCHEMA = "legal-function-os.agent-registry.v1"
 ACTIONS_SCHEMA = "legal-function-os.agent-actions.v1"
@@ -85,6 +93,16 @@ ACTION_KEYS = ("agent_id", "request_id", "action", "approval")
 APPROVAL_KEYS = ("tier", "approved_by", "note", "decision_digest")
 AGENT_ID = re.compile(r"agent-[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+# The tables of Unicode 3.2, which every version of Python carries beside its own, so that a
+# name is read the same way in each.
+_UNICODE = unicodedata.ucd_3_2_0
+# Where a word starts in a name such as AgentContractDrafter.
+_CAPITAL = re.compile("(?<=[a-z0-9])(?=[A-Z])")
+# The underscore and the dashes of Unicode, without those that NFKC turns into one of these.
+_DASHES = re.compile(
+    "[_\u058a\u05be\u1400\u1806\u2010-\u2015\u2053\u2212\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d"
+    "\u301c\u3030\u30a0\U00010d6e\U00010ead]"
+)
 
 
 class AgentFileError(ValueError):
@@ -152,6 +170,40 @@ def registry_digest(registry: AgentRegistry) -> str:
     )
 
 
+# --- Names -------------------------------------------------------------------
+
+
+def _words(text: str) -> list[str]:
+    """The words of ``text`` in small letters. Whatever is no letter and no digit ends a word."""
+
+    parted = _CAPITAL.sub(" ", NOT_SEEN.sub(" ", text))
+    kept = "".join(char if _UNICODE.category(char)[0] in "LN" else " " for char in parted)
+    return kept.casefold().split()
+
+
+def names_agent(name: str, agent_ids: Iterable[str]) -> bool:
+    """Whether ``name`` is the name of an agent and so not the one of a person.
+
+    It is when some of its words, next to each other and written together, are one of
+    ``agent_ids`` without its hyphens, or when it starts with ``agent-``. So a sign, a space or
+    a character nobody sees between the letters of an id makes no difference, and neither do
+    letter case and forms such as full-width letters. Not recognised are a letter that only
+    looks like another one, such as a Cyrillic one, and an id that is joined to another word.
+    """
+
+    folded = _UNICODE.normalize("NFKC", name)
+    if _DASHES.sub("-", NOT_SEEN.sub("", folded)).casefold().strip().startswith("agent-"):
+        return True
+    words = _words(folded)
+    ids = {agent_id.replace("-", "") for agent_id in agent_ids}
+    longest = max(map(len, ids), default=0)  # an id has no more words than letters
+    return any(
+        "".join(words[start:end]) in ids
+        for start in range(len(words))
+        for end in range(start + 1, min(start + longest, len(words)) + 1)
+    )
+
+
 # --- Reading -----------------------------------------------------------------
 
 
@@ -184,7 +236,10 @@ def _load(path: str | None, bundled: str) -> tuple[Any, str]:
     if path == "-":
         raise AgentFileError("standard input", ["standard input is not read; save a file and pass its path"])
     try:
-        return parse_json(read_utf8(bundled_path(bundled) if path is None else path)), source
+        text = read_utf8(bundled_path(bundled) if path is None else path)
+        payload = parse_json(text)
+        # A suspended agent could otherwise be made active further down in the same object.
+        problems = repeated_keys(text)
     except OSError as exc:
         reason = f"cannot read the file: {exc.strerror or exc}"
     except UnicodeDecodeError as exc:
@@ -193,6 +248,10 @@ def _load(path: str | None, bundled: str) -> tuple[Any, str]:
         reason = f"not valid JSON: {exc}"
     except JsonLimitError as exc:
         reason = str(exc)
+    else:
+        if problems:
+            raise AgentFileError(source, problems)
+        return payload, source
     raise AgentFileError(source, [reason]) from None
 
 
@@ -231,7 +290,7 @@ def _permission_problems(permissions: Any) -> list[str]:
     return problems
 
 
-def _agent_problems(item: Any) -> list[str]:
+def _agent_problems(item: Any, agent_ids: list[str]) -> list[str]:
     if not isinstance(item, dict):
         return ["expected a JSON object"]
     problems = _keys(item, AGENT_KEYS, AGENT_KEYS)
@@ -240,7 +299,7 @@ def _agent_problems(item: Any) -> list[str]:
         problems.append("agent_id: expected agent- and lower-case letters, digits or single hyphens")
     if "purpose" in item and not _is_text(item["purpose"]):
         problems.append("purpose: expected a text that is not empty")
-    if "accountable_role" in item and (not _is_text(role) or str(role).strip().lower().startswith("agent-")):
+    if "accountable_role" in item and (not _is_text(role) or names_agent(str(role), agent_ids)):
         problems.append("accountable_role: expected the role of a person, not an agent")
     if "request_types" in item and not (
         isinstance(types, list) and types and all(_is_text(each) for each in types)
@@ -263,11 +322,13 @@ def parse_registry(payload: Any, source: str) -> AgentRegistry:
         raise AgentFileError(source, problems)
     if not _is_text(payload["name"]):
         problems.append("name: expected a text that is not empty")
+    listed = [item.get("agent_id") for item in payload["agents"] if isinstance(item, dict)]
+    agent_ids = [each for each in listed if isinstance(each, str) and AGENT_ID.match(each)]
     seen: dict[str, int] = {}
     for number, item in enumerate(payload["agents"], start=1):
         agent_id = item.get("agent_id") if isinstance(item, dict) else None
         where = f"agent {number} ({agent_id})" if isinstance(agent_id, str) else f"agent {number}"
-        problems += [f"{where}: {problem}" for problem in _agent_problems(item)]
+        problems += [f"{where}: {problem}" for problem in _agent_problems(item, agent_ids)]
         if isinstance(agent_id, str):
             if agent_id in seen:
                 problems.append(f"{where}: agent_id repeats agent {seen[agent_id]}")
@@ -369,8 +430,7 @@ def _approval_note(
         return f"no approval is recorded; it needs {required} or a higher tier"
     if not _documented(dict(approval)):
         return f"the approval needs a name and a note of at least {MIN_NOTE_LENGTH} visible characters"
-    name = str(approval["approved_by"]).strip().lower()
-    if AGENT_ID.match(name) or registry.get(name):
+    if names_agent(approval["approved_by"], (agent.agent_id for agent in registry.agents)):
         return "an agent cannot approve; the approval names one"
     if APPROVAL_TIERS.index(approval["tier"]) < APPROVAL_TIERS.index(required):
         return f"approved by {approval['tier']}; it needs {required} or a higher tier"
@@ -462,10 +522,11 @@ def assisted_requests(
 ) -> set[str]:
     """The ids of the requests with an approved action of an agent in a log of actions.
 
-    The log has to verify, be a log of actions, and have been written under this policy. A
-    record counts only for the request as it is now, by its decision digest. A request that
-    is not returned has no approved action in the log. That is no evidence that no AI was
-    used for it. Raises AuditTrailError or AgentFileError.
+    The log has to verify, be a log of actions, and have been written under this policy. It is
+    checked without its head: ``audit-trail verify --head`` does that. A record counts only for
+    the request as it is now, by its decision digest. A request that is not returned has no
+    approved action in the log. That is no evidence that no AI was used for it. Raises
+    AuditTrailError or AgentFileError.
     """
 
     rules = policy if policy is not None else default_policy()

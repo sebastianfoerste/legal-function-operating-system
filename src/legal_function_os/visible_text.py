@@ -46,7 +46,7 @@ _INVISIBLE = re.compile(f"{IGNORABLE.pattern}|[{_FORMAT}\x00-\x1f\x7f-\x9f\u2800
 # there compares the two: beside the first two lists the control characters without tab, line
 # feed and carriage return, which are white space, the empty Braille pattern, the object
 # replacement character and the private-use code points.
-_NOT_SEEN = re.compile(
+NOT_SEEN = re.compile(
     f"{IGNORABLE.pattern}|[{_FORMAT}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2800\ufffc"
     "\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]"
 )
@@ -133,4 +133,4 @@ def markdown_paragraph(text: str) -> str:
 def visible_length(text: str) -> int:
     """How many characters of ``text`` a reader sees; a run of white space counts as one."""
 
-    return len(" ".join(_NOT_SEEN.sub("", text).split()))
+    return len(" ".join(NOT_SEEN.sub("", text).split()))

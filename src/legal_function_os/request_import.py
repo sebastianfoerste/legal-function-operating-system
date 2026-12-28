@@ -10,7 +10,8 @@ value that was not, and each one a person has to look at.
   "requester-role" and "requesterRole" are one). ``COLUMNS`` is the whole list. Nothing is
   read from the title or the description, and no column is guessed: one that is not in the
   list is named in the review with its values and copied nowhere.
-- A value is copied as written, so ``>1M`` stays ``>1M`` and validation names it.
+- A value is copied as written, so ``>1M`` stays ``>1M`` and validation names it. A character
+  that cannot be kept, such as a NUL, becomes U+FFFD, and the review lists the value.
 - A field a decision reads that the export does not state is written as ``TO CHECK``. An
   empty cell of a request CSV means the default (false or none), which can lower the risk
   without a word; ``TO CHECK`` is refused by ``validate`` and ``triage`` in every such field
@@ -32,12 +33,13 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
-from legal_function_os.intake import CSV_SUFFIXES, SPREADSHEET_SUFFIXES, InputError, read_csv_text
-from legal_function_os.intake_csv import DELIMITERS, parse_csv
+from legal_function_os.intake import CSV_SUFFIXES, SPREADSHEET_SUFFIXES, read_csv_text
+from legal_function_os.intake_csv import _delimiter, parse_csv
 from legal_function_os.intake_page import ALWAYS_ASKED, NOT_ASKED, clean_text
 from legal_function_os.policy import Policy, default_policy
 from legal_function_os.validation import (
@@ -122,11 +124,29 @@ FILE_FIELDS = (
     RECEIVED,
 )
 DATE_FIELDS = (RECEIVED, "deadline")
-_ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}\S*)?")
+# YYYY-MM-DD, alone or with a complete ISO 8601 time: hours and minutes, seconds and a fraction
+# if given, Z or an offset if given. Python's own reader takes other forms in each version.
+_ISO_DATE = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:[.,][0-9]+)?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9])?)?)?"
+)
 # A spreadsheet runs a cell that starts with one of these as a formula, and the export holds
 # what anyone typed into a form.
 FORMULA_START = ("=", "+", "-", "@")
+# A spreadsheet that splits the file at semicolons, as a German Excel does, starts a new cell
+# inside a value: after each semicolon, and after a line break, because the quotation marks of
+# the file do not hold for it. One that splits at tabs does it after a tab. A line of a list
+# often starts with a hyphen, so after a line break only "=" and "@" count.
+_FORMULA_INSIDE = re.compile(r"""[;\t][ "]*[=+\-@]|\n[ "]*[=@]""")
 MARKDOWN_VALUE_LENGTH = 200
+# A NUL, at which the CSV reader of some Python versions stops, and half of a character (an
+# unpaired surrogate), which is no text and cannot be written.
+_NOT_KEPT = re.compile("[\x00\ud800-\udfff]")
+# Stands for a character that is lost before the export is read as a table. No decoded text
+# holds it, so ``_kept`` finds it afterwards.
+_LOST = "\ud800"
+REPLACED = "a character that cannot be kept was replaced by U+FFFD"
 
 
 class ImportFormatError(ValueError):
@@ -157,15 +177,29 @@ class Export:
 # --- Reading -----------------------------------------------------------------
 
 
+def _kept(text: str) -> str:
+    return _NOT_KEPT.sub("\ufffd", text)
+
+
+def _renamed(names: list[str]) -> list[str]:
+    return [
+        f"{REPLACED} in the name of the column {_cut(clean_text(_kept(name)))}"
+        for name in dict.fromkeys(names)
+        if _NOT_KEPT.search(name)
+    ]
+
+
 def _csv_export(text: str, source: str, notes: list[str]) -> Export:
     first = next(iter(text.splitlines()), "")
     if not first.strip():
         raise ImportFormatError(source, ["the first row must name the columns, for example Title,Description"])
-    counts = {delimiter: first.count(delimiter) for delimiter in DELIMITERS}
-    delimiter = max(DELIMITERS, key=lambda each: counts[each])
+    # A text that was read as Windows-1252, which its note says, holds U+FFFD only where that
+    # code page has no character for a byte.
+    for lost in ("\x00", "\ufffd") if notes else ("\x00",):
+        text = text.replace(lost, _LOST)
     try:
         # strict: a quotation mark in the wrong place is an error, not a shifted value.
-        rows = list(csv.reader(io.StringIO(text), delimiter=delimiter, strict=True))
+        rows = list(csv.reader(io.StringIO(text), delimiter=_delimiter(first), strict=True))
     except csv.Error as exc:
         raise ImportFormatError(source, [f"not a usable table: {exc}"]) from None
     header = [clean_text(cell) or f"(column {number}, no header)" for number, cell in enumerate(rows[0], 1)]
@@ -180,12 +214,22 @@ def _csv_export(text: str, source: str, notes: list[str]) -> Export:
         items.append(Item(f"row {number}", tuple(zip(header, row, strict=False))))
     if problems:
         raise ImportFormatError(source, problems)
-    return Export(source, tuple(header), tuple(items), tuple(notes))
+    return Export(source, tuple(header), tuple(items), (*notes, *_renamed(rows[0])))
+
+
+def _number(text: str) -> float | str:
+    """A JSON number with a point or an exponent, or its text where a float is another number."""
+
+    value = float(text)
+    try:
+        return value if Decimal(repr(value)) == Decimal(text) else text
+    except InvalidOperation:  # an exponent that is too large for a Decimal too
+        return text
 
 
 def _json_export(text: str, source: str) -> Export:
     try:
-        payload = parse_json(text)
+        payload = parse_json(text, every_pair=True, parse_float=_number)
     except json.JSONDecodeError as exc:
         raise ImportFormatError(source, [f"not valid JSON: {exc}"]) from None
     except JsonLimitError as exc:
@@ -200,11 +244,11 @@ def _json_export(text: str, source: str) -> Export:
     if problems:
         raise ImportFormatError(source, problems)
     items = tuple(
-        Item(f"item {number}", tuple((clean_text(key) or "(no name)", value) for key, value in item.items()))
+        Item(f"item {number}", tuple((clean_text(_kept(key)) or "(no name)", value) for key, value in item.items()))
         for number, item in enumerate(payload, start=1)
     )
     columns = tuple(dict.fromkeys(column for item in items for column, _value in item.values))
-    return Export(source, columns, items)
+    return Export(source, columns, items, tuple(_renamed([key for item in payload for key in item])))
 
 
 def load_export(path: str | None = None) -> Export:
@@ -220,19 +264,14 @@ def load_export(path: str | None = None) -> Export:
         return _csv_export(text, BUNDLED_SOURCE, [])
     if path.lower().endswith(SPREADSHEET_SUFFIXES):
         raise ImportFormatError(path, ["this is a spreadsheet workbook; save the sheet as CSV and pass the .csv file"])
-    if path.lower().endswith(CSV_SUFFIXES):
-        try:
-            text, notes = read_csv_text(path)
-        except InputError as exc:
-            raise ImportFormatError(path, [str(exc)]) from None
-        return _csv_export(text, path, notes)
+    table = path.lower().endswith(CSV_SUFFIXES)
     try:
-        text = read_utf8(path)
+        text, notes = read_csv_text(path) if table else (read_utf8(path), [])
     except OSError as exc:
         raise ImportFormatError(path, [f"cannot read the file: {exc.strerror or exc}"]) from None
     except UnicodeDecodeError as exc:
         raise ImportFormatError(path, [f"cannot read the file: {not_utf8(exc)}"]) from None
-    return _json_export(text, path)
+    return _csv_export(text, path, notes) if table else _json_export(text, path)
 
 
 # --- Mapping -----------------------------------------------------------------
@@ -254,18 +293,19 @@ def field_of(column: str) -> tuple[str | None, str | None]:
     return None, f"looks like {meant!r}; rename the column if it is" if meant else NOT_A_FIELD
 
 
-def _text(value: Any) -> tuple[str, bool]:
-    """A value of the export as the text of a cell, and whether it is one value."""
+def _text(value: Any) -> tuple[str, bool, bool]:
+    """A value of the export as the text of a cell, whether it is one value, and whether a
+    character of it was replaced."""
 
     if value is None:
-        return "", True
+        return "", True, False
     if isinstance(value, bool):
-        return str(value).lower(), True
+        return str(value).lower(), True, False
     plain = isinstance(value, (str, int, float))
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    # A NUL ends the CSV reader of some Python versions, and a lone carriage return a row.
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "\ufffd")
-    return clean_text(text), plain
+    kept = _kept(text)
+    # A lone carriage return ends a row.
+    return clean_text(kept.replace("\r\n", "\n").replace("\r", "\n")), plain, kept != text
 
 
 def _is_iso_date(text: str) -> bool:
@@ -273,7 +313,7 @@ def _is_iso_date(text: str) -> bool:
     if not match:
         return False
     try:
-        date.fromisoformat(match.group(1))
+        date(*map(int, match.groups()))
     except ValueError:
         return False
     return True
@@ -287,6 +327,8 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
     """The row of the request file for one item of the export, and its entry in the review."""
 
     given: dict[str, list[tuple[str, str]]] = {}
+    not_plain: set[str] = set()
+    replaced: list[tuple[str, str, str]] = []
     unmapped: list[dict[str, Any]] = []
     ambiguous: list[dict[str, Any]] = []
 
@@ -296,14 +338,19 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
         )
 
     for column, raw in item.values:
-        text, plain = _text(raw)
+        text, plain, changed = _text(raw)
         if not text:
             continue  # an empty cell states nothing
         name, reason = field_of(column)
         if name is None:
+            reason = f"{reason}; {REPLACED}" if changed else reason
             unmapped.append({"column": column, "value": text, "reason": reason})
-        elif not plain:
+            continue
+        if changed:
+            replaced.append((name, column, text))
+        if not plain:
             doubt(name, column, text, "a list or an object, not one value", False)
+            not_plain.add(name)
         else:
             given.setdefault(name, []).append((column, text))
 
@@ -311,7 +358,7 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
     mapped: list[dict[str, Any]] = []
     for name, found in given.items():
         column, text = found[0]
-        if len({_reads_as(name, value) for _column, value in found}) > 1:
+        if name in not_plain or len({_reads_as(name, value) for _column, value in found}) > 1:
             for each, value in found:
                 doubt(name, each, value, f"{name} is given in more than one way", False)
             continue
@@ -319,7 +366,18 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
             doubt(name, column, text, "looks like the address of a person; give the role or team", False)
             continue
         if name in DATE_FIELDS and not _is_iso_date(text):
-            doubt(name, column, text, "not a date written YYYY-MM-DD; check the day and the month", True)
+            wrong = (
+                "what follows the date is not a complete time; check it"
+                if _is_iso_date(text[:10])
+                else "not a date written YYYY-MM-DD; check the day and the month"
+            )
+            doubt(name, column, text, wrong, True)
+        if _FORMULA_INSIDE.search(text):
+            doubt(
+                name, column, text,
+                "a spreadsheet that splits at semicolons or tabs would run a part of it as a formula; "
+                "that part is copied as it is", True,
+            )
         if text.startswith(FORMULA_START):
             doubt(
                 name, column, text,
@@ -332,6 +390,8 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
         if isinstance(read, bool):
             entry["read_as"] = read
         mapped.append(entry)
+    for name, column, text in replaced:
+        doubt(name, column, text, f"{REPLACED}; look it up in the export", name in row)
 
     to_check = [name for name in ALWAYS_ASKED if name not in row]
     # An empty title is refused by validation, and a marker would pass as a title.
@@ -364,7 +424,7 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
     ``check`` of a request holds what validation says about the values that were copied,
     under ``policy``. It is taken from the request file itself, read as ``validate`` reads
     it; the fields in ``to_check`` are left out of it, because a person fills them. Raises
-    ImportFormatError for a value that is too long for a cell of the request file.
+    ImportFormatError for a value or a column name that the request file cannot hold.
     """
 
     rules = policy if policy is not None else default_policy()
@@ -378,9 +438,22 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
         for name, value in row.items()
         if len(value) > limit
     ]
+    names = dict.fromkeys(name for row, _entry in pairs for name in row)
+    too_long += [
+        f"column {_cut(name)}: a column name of a request CSV holds at most {limit} characters"
+        for name in names
+        if len(name) > limit
+    ]
     if too_long:
         raise ImportFormatError(export.source, too_long)
     text = render_request_csv([row for row, _entry in pairs])
+    if _delimiter(text.split("\n", 1)[0]) != ",":
+        most = max(names, key=lambda name: name.count(";"))
+        raise ImportFormatError(
+            export.source,
+            [f"column {_cut(most)}: with so many semicolons in the column names the request file "
+             "would be split at the semicolons, not at the commas; rename the column"],
+        )
     entries = [entry for _row, entry in pairs]
     report = validate_requests(parse_csv(text).requests, rules)
     for index, entry in enumerate(entries):
@@ -393,7 +466,12 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
     for column in export.columns:
         name, reason = field_of(column)
         columns.append({"column": column, "field": name, "reason": reason})
-    notes = list(export.notes)
+    notes = [_kept(note) for note in export.notes]
+    notes += [
+        f"a spreadsheet that splits at semicolons would run a part of the column name {_cut(name)} as a formula"
+        for name in names
+        if _FORMULA_INSIDE.search(name)
+    ]
     skipped = len(export.items) - len(filled)
     if skipped:
         notes.append(f"{_plural(skipped, 'row')} without a value skipped")
@@ -405,7 +483,8 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
         "csv": text,
         "review": {
             "schema": REVIEW_SCHEMA,
-            "source": export.source,
+            # The name of a file can hold bytes that are no text.
+            "source": _kept(export.source),
             "policy": rules.name,
             "request_file": REQUESTS_FILE,
             "request_count": len(entries),
@@ -437,11 +516,21 @@ def summary_line(review: dict[str, Any]) -> str:
     return f"{head}; {waiting} with something to check before intake."
 
 
+def _cut(text: str) -> str:
+    if len(text) <= MARKDOWN_VALUE_LENGTH:
+        return text
+    return f"{text[:MARKDOWN_VALUE_LENGTH]}… ({len(text)} characters)"
+
+
 def _shown(value: Any) -> str:
-    text = " ".join(str(value).split())
-    if len(text) > MARKDOWN_VALUE_LENGTH:
-        text = f"{text[:MARKDOWN_VALUE_LENGTH]}… ({len(text)} characters)"
-    return in_markdown(text).replace("|", "\\|")
+    return in_markdown(_cut(" ".join(str(value).split()))).replace("|", "\\|")
+
+
+def _field(name: str) -> str:
+    """The name of a field as code, or as text where a character of it would end the code or
+    the cell, as the name of an own x_ column can."""
+
+    return _shown(name) if "`" in name or "|" in name else f"`{name}`"
 
 
 def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
@@ -460,7 +549,7 @@ def _request_section(entry: dict[str, Any]) -> list[str]:
         lines += _table(
             ("Field", "Column", "Value", "Why", "In the request file"),
             [
-                (f"`{each['field']}`", _shown(each["column"]), _shown(each["value"]), each["reason"],
+                (_field(each["field"]), _shown(each["column"]), _shown(each["value"]), each["reason"],
                  "yes" if each["copied"] else "no")
                 for each in entry["ambiguous"]
             ],
@@ -479,7 +568,7 @@ def _request_section(entry: dict[str, Any]) -> list[str]:
     return lines + _table(
         ("Field", "Column", "Value"),
         [
-            (f"`{e['field']}`", _shown(e["column"]),
+            (_field(e["field"]), _shown(e["column"]),
              _shown(e["value"]) + (f" (read as {str(e['read_as']).lower()})" if "read_as" in e else ""))
             for e in entry["mapped"]
         ],
@@ -504,7 +593,7 @@ def render_review_markdown(review: dict[str, Any]) -> str:
     lines += _table(
         ("Column", "Request field", "Why not"),
         [
-            (_shown(c["column"]), f"`{c['field']}`" if c["field"] else "none", _shown(c["reason"] or ""))
+            (_shown(c["column"]), _field(c["field"]) if c["field"] else "none", _shown(c["reason"] or ""))
             for c in review["columns"]
         ],
     )
@@ -518,9 +607,12 @@ def render_review_markdown(review: dict[str, Any]) -> str:
         "the default (false or none), which can lower the risk.",
         "2. Fill `type` as well. `validate` only warns about a type it does not know, and `triage` "
         "then decides without the type's own rules, which can lower the risk.",
-        "3. Go through the ambiguous values and the ones that were not mapped.",
-        f"4. Give each request a register number in place of its `{DRAFT_PREFIX}` id.",
-        "5. Save the file under another name, because another import overwrites it. Then run "
+        "3. `sla_breached` is not taken from an export; legal sets it by hand. Where a service level "
+        "was missed, add a column `sla_breached` with `yes`. Without it the decision has no "
+        "escalation for the missed level.",
+        "4. Go through the ambiguous values and the ones that were not mapped.",
+        f"5. Give each request a register number in place of its `{DRAFT_PREFIX}` id.",
+        "6. Save the file under another name, because another import overwrites it. Then run "
         "`legal-function-os validate`, then `triage`.",
     ]
     return "\n".join(lines) + "\n"

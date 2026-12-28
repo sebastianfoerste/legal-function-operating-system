@@ -1,7 +1,7 @@
-"""A tamper-evident export of what the rules decided for one request file.
+"""A hash-chained log of what the rules decided for one request file, and its check.
 
-``legal-function-os audit-trail export`` writes the intake, routing and approval
-decisions for a request file as JSON lines, one record per line. Every record carries
+``legal-function-os audit-trail export`` writes the intake, the routing and who must approve
+under the rules for a request file as JSON lines, one record per line. Every record carries
 the policy digest, the version of the rules and, for a request, its decision digest
 (docs/adr/0016-digests-and-share-approvals.md), and the SHA-256 of the record before it.
 The records therefore form a chain: one that is changed, removed, added or moved breaks
@@ -12,12 +12,13 @@ every problem with its line.
 There are two layers. ``build_log`` chains the records of any log, and
 ``build_decision_log`` is the log of the decisions. ``verify_log`` checks either.
 
-The hashes are not signatures: whoever can rewrite the whole file can recompute every
-hash. The hash of the last record, the head, is therefore kept apart from the log and
-given to ``verify_log`` as ``expected_head``. The log records what the rules decided for
-an input under a policy and a version of the rules. It does not record that a person
-approved anything, and it carries no time: nothing here reads a clock, and the same
-input gives the same bytes on every run. docs/AUDIT_TRAIL.md describes the format.
+The hashes are not signatures: whoever can edit the file can change a record and recompute
+the hashes from there to the end, and for the last record that is one hash. The hash of the
+last record, the head, is therefore kept apart from the log and given to ``verify_log`` as
+``expected_head``. The log records what the rules decided for an input under a policy and a
+version of the rules. It does not record that a person approved anything, and it carries no
+time: nothing here reads a clock, and the same input gives the same bytes on every run.
+docs/AUDIT_TRAIL.md describes the format.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from legal_function_os.bundled import JsonLimitError, parse_json
 from legal_function_os.canonical import canonical_digest, canonical_json, canonical_problems
 from legal_function_os.policy import Policy, default_policy, policy_digest
 from legal_function_os.rules import RULES_VERSION, decide
@@ -280,12 +282,11 @@ def _inspect(line: str) -> tuple[dict[str, Any] | None, list[str]]:
     line cannot be read as a record."""
 
     try:
-        item = json.loads(line)
+        item = parse_json(line)
     except json.JSONDecodeError as exc:
         return None, [f"not valid JSON: {exc.msg} (column {exc.colno})"]
-    except ValueError:
-        # Python refuses to read a whole number of several thousand digits.
-        return None, ["not valid JSON: a number in it is too long to read"]
+    except JsonLimitError as exc:
+        return None, [str(exc)]
     if not isinstance(item, dict):
         return None, [f"expected a JSON object (one record per line), got {_kind(item)}"]
     missing = [key for key in RECORD_KEYS if key not in item]
@@ -344,10 +345,7 @@ def _read(text: str, expected_head: str | None) -> tuple[list[dict[str, Any]], d
         if not line.strip():
             continue
         count += 1
-        try:
-            record, found = _inspect(line)
-        except RecursionError:
-            record, found = None, ["nested too deeply to read"]
+        record, found = _inspect(line)
         for problem in found:
             note(number, record, problem)
         if record is None:
@@ -466,7 +464,8 @@ def verify_log(text: str, *, expected_head: str | None = None) -> dict[str, Any]
     lines that are not blank.
 
     With ``expected_head`` the hash of the last record has to be that value. This is the
-    only check that catches a log that was rewritten in full with every hash recomputed.
+    only check that catches a changed record once the hashes from there to the end were
+    recomputed.
     """
 
     return _read(text, expected_head)[1]
@@ -520,15 +519,20 @@ def render_verification_markdown(result: Mapping[str, Any]) -> str:
         lines += [
             "- Expected head: not given",
             "",
-            "Without an expected head, a log that was rewritten in full with every hash recomputed "
-            "verifies too. Pass the head that was noted when the log was exported with `--head`.",
+            "Without an expected head, a changed record passes once the hashes from there to the end are "
+            "recomputed, and for the last record that is one hash. Pass `--head` with the head that "
+            "was noted when the log was written.",
         ]
+        shown = "This check does not show who wrote the file."
     else:
         lines += [f"- Expected head: `{_md_line(expected)}` ({'the same' if head == expected else 'not the same'})"]
+        shown = (
+            "This check shows whether the file is the one that was written; it does not show who "
+            "wrote it."
+        )
     lines += [
         "",
-        "The hashes are not signatures. This check shows whether the file is the one that was "
-        "written; it does not show who wrote it. The log records what the rules decided for an "
+        f"The hashes are not signatures. {shown} The log records what the rules decided for an "
         "input under a policy and a version of the rules, not that a person approved anything.",
     ]
     return "\n".join(lines) + "\n"

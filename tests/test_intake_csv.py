@@ -188,9 +188,10 @@ class ProblemsTest(unittest.TestCase):
             self.assertIn("is not a usable request table: columns 1 and 2", stderr)
             with self.assertRaisesRegex(InputError, "save the sheet as CSV"):
                 load_requests(str(Path(tmp) / "requests.xlsx"))
-            code, _, stderr = run_cli(["--input", str(Path(tmp) / "missing.csv")])
+            missing = Path(tmp) / "missing.csv"
+            code, _, stderr = run_cli(["--input", str(missing)])
             self.assertEqual(code, 2)
-            self.assertIn("cannot read", stderr)
+            self.assertIn(f"error: cannot read {missing}: No such file", stderr)
 
 
 if __name__ == "__main__":
