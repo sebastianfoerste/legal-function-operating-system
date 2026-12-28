@@ -126,6 +126,20 @@ class ReadingTests(unittest.TestCase):
                 self.assertEqual(repeated_keys(text), [f"{place} is given more than once" for place in places])
         self.assertEqual(repeated_keys(nested(MAX_NESTING)), [])
 
+    def test_every_pair_of_an_object_can_be_read(self) -> None:
+        text = '[{"a": 1, "b": {"c": [1], "c": null}, "a": "\u00fc"}, {}]'
+        self.assertEqual(parse_json(text), [{"a": "\u00fc", "b": {"c": None}}, {}])
+        value = parse_json(text, every_pair=True)
+        self.assertEqual(value, parse_json(text))
+        self.assertEqual([key for key, _value in value[0].items()], ["a", "b", "a"])
+        self.assertEqual(json.dumps(value, ensure_ascii=False), text)
+        # The value that another one under its key would hide is held to the limits as well.
+        deep = f'{{"a": {nested(MAX_NESTING)}, "a": 1}}'
+        self.assertEqual(parse_json(deep), {"a": 1})
+        for read in (lambda: parse_json(deep, every_pair=True), lambda: repeated_keys(deep)):
+            with self.assertRaisesRegex(JsonLimitError, TOO_DEEP):
+                read()
+
     def test_every_command_names_the_file_and_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path, out = Path(tmp) / "file.json", Path(tmp) / "out"

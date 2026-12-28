@@ -69,17 +69,36 @@ def check_limits(value: Any) -> None:
         if not inside:
             return
         level = [
-            inner for item in inside for inner in (item.values() if isinstance(item, dict) else item)
+            inner
+            for item in inside
+            for inner in ([pair[1] for pair in item.items()] if isinstance(item, dict) else item)
         ]
     raise JsonLimitError(_TOO_DEEP)
 
 
-def parse_json(text: str) -> Any:
-    """The value of a JSON text. Raises json.JSONDecodeError when the syntax is wrong and
-    JsonLimitError when it is right and the text is not read all the same."""
+class JsonObject(dict[str, Any]):
+    """A JSON object that knows every pair of its text.
+
+    Python's reader keeps the last value of a key that is given more than once and drops the
+    others without a word. So does this object, but ``items`` gives every pair, and so does
+    ``json.dumps``, which writes what ``items`` gives.
+    """
+
+    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
+        super().__init__(pairs)
+        self._pairs = pairs
+
+    def items(self) -> Any:
+        return self._pairs
+
+
+def parse_json(text: str, every_pair: bool = False) -> Any:
+    """The value of a JSON text, with ``every_pair`` its objects as JsonObject. Raises
+    json.JSONDecodeError when the syntax is wrong and JsonLimitError when it is right and the
+    text is not read all the same."""
 
     try:
-        value = json.loads(text)
+        value = json.loads(text, object_pairs_hook=JsonObject if every_pair else None)
     except json.JSONDecodeError:
         raise
     except RecursionError:
@@ -90,25 +109,9 @@ def parse_json(text: str) -> Any:
     return value
 
 
-class _Object(dict[str, Any]):
-    """A JSON object that knows which of its keys were given more than once."""
-
-    repeated: tuple[str, ...] = ()
-
-
-def _object(pairs: list[tuple[str, Any]]) -> _Object:
-    item = _Object(pairs)
-    counts = Counter(key for key, _ in pairs)
-    item.repeated = tuple(key for key, count in counts.items() if count > 1)
-    return item
-
-
 def repeated_keys(text: str) -> list[str]:
     """Each key that an object of a JSON text gives more than once, with the place of the
-    object, as problems to print. For a text that ``parse_json`` reads.
-
-    Python's reader keeps the last of the values and drops the others without a word.
-    """
+    object, as problems to print. Raises what ``parse_json`` raises."""
 
     problems: list[str] = []
 
@@ -116,13 +119,14 @@ def repeated_keys(text: str) -> list[str]:
         if isinstance(value, list):
             for index, inner in enumerate(value):
                 look(inner, f"{where}[{index}]")
-        elif isinstance(value, _Object):
+        elif isinstance(value, dict):
             place = f"{where}: " if where else ""
-            problems.extend(f"{place}the key {key!r} is given more than once" for key in value.repeated)
-            for key, inner in value.items():
-                look(inner, f"{where}.{key}" if where else key)
+            counts = Counter(key for key, _inner in value.items())
+            problems.extend(f"{place}the key {key!r} is given more than once" for key in value if counts[key] > 1)
+            for key in value:
+                look(value[key], f"{where}.{key}" if where else key)
 
-    look(json.loads(text, object_pairs_hook=_object), "")
+    look(parse_json(text, every_pair=True), "")
     return problems
 
 

@@ -185,7 +185,7 @@ def _csv_export(text: str, source: str, notes: list[str]) -> Export:
 
 def _json_export(text: str, source: str) -> Export:
     try:
-        payload = parse_json(text)
+        payload = parse_json(text, every_pair=True)
     except json.JSONDecodeError as exc:
         raise ImportFormatError(source, [f"not valid JSON: {exc}"]) from None
     except JsonLimitError as exc:
@@ -287,6 +287,7 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
     """The row of the request file for one item of the export, and its entry in the review."""
 
     given: dict[str, list[tuple[str, str]]] = {}
+    not_plain: set[str] = set()
     unmapped: list[dict[str, Any]] = []
     ambiguous: list[dict[str, Any]] = []
 
@@ -304,6 +305,7 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
             unmapped.append({"column": column, "value": text, "reason": reason})
         elif not plain:
             doubt(name, column, text, "a list or an object, not one value", False)
+            not_plain.add(name)
         else:
             given.setdefault(name, []).append((column, text))
 
@@ -311,7 +313,7 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
     mapped: list[dict[str, Any]] = []
     for name, found in given.items():
         column, text = found[0]
-        if len({_reads_as(name, value) for _column, value in found}) > 1:
+        if name in not_plain or len({_reads_as(name, value) for _column, value in found}) > 1:
             for each, value in found:
                 doubt(name, each, value, f"{name} is given in more than one way", False)
             continue

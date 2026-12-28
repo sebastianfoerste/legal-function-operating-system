@@ -291,7 +291,8 @@ What happens to a value:
 - It is copied as written. `>1M` stays `>1M`, and the review repeats what `validate` says of it.
   Nothing is read from a title or a description.
 - A field that is given in two different ways, or as a list, is copied nowhere and listed as
-  ambiguous. A date that is not written `YYYY-MM-DD` is copied and listed: `03/04/2026` can be
+  ambiguous with every value. Two columns can do that, and so can a key that a JSON object
+  repeats. A date that is not written `YYYY-MM-DD` is copied and listed: `03/04/2026` can be
   March or April.
 - A decision field the export does not state is written as `TO CHECK`. An empty cell would take
   the default (false or none), which can lower the risk without a word. `validate` and `triage`

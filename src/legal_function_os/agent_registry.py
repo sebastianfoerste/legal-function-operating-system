@@ -232,6 +232,8 @@ def _load(path: str | None, bundled: str) -> tuple[Any, str]:
     try:
         text = read_utf8(bundled_path(bundled) if path is None else path)
         payload = parse_json(text)
+        # A suspended agent could otherwise be made active further down in the same object.
+        problems = repeated_keys(text)
     except OSError as exc:
         reason = f"cannot read the file: {exc.strerror or exc}"
     except UnicodeDecodeError as exc:
@@ -241,8 +243,6 @@ def _load(path: str | None, bundled: str) -> tuple[Any, str]:
     except JsonLimitError as exc:
         reason = str(exc)
     else:
-        # A suspended agent could otherwise be made active further down in the same object.
-        problems = repeated_keys(text)
         if problems:
             raise AgentFileError(source, problems)
         return payload, source

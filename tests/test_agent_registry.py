@@ -468,6 +468,12 @@ class Cli(unittest.TestCase):
                     code, stdout, stderr = run_cli(["agents", "log", option, str(file), "--out", str(out)])
                     self.assertEqual((code, stdout, out.exists()), (2, "", False))
                     self.assertIn(f"error: {file}: {problem}\n", stderr)
+            # A value is held to the limits also where the last one of its key hides it.
+            deep = '{"a":' * 600 + "1" + "}" * 600
+            file.write_text(f'{{"name": {deep}, "name": 1}}', encoding="utf-8")
+            code, stdout, stderr = run_cli(["agents", "show", "--registry", str(file)])
+            self.assertEqual((code, stdout), (2, ""))
+            self.assertIn(f"error: {file}: nested too deeply to read\n", stderr)
 
     def test_the_markdown_escapes_what_a_file_says(self) -> None:
         payload = copy.deepcopy(REGISTRY)

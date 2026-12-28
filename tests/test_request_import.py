@@ -212,6 +212,39 @@ class Ambiguous(unittest.TestCase):
         self.assertEqual(rows(result)[0]["personal_data"], "yes")
         self.assertEqual(result["review"]["requests"][0]["ambiguous"], [])
 
+    def test_a_key_that_an_object_repeats_is_a_field_given_in_two_ways(self) -> None:
+        # Python's reader keeps the last value: a risk could fall without a word in the review.
+        text = (
+            '[{"title": "T", "value_band": ">1m", "value_band": "none", "personal_data": true,'
+            ' "personal_data": false, "status": "a", "status": "b", "labels": {"k": 1, "k": 2}}]'
+        )
+        result = imported(text, "export.json")
+        row, [entry] = rows(result)[0], result["review"]["requests"]
+        self.assertEqual((row["value_band"], row["personal_data"]), (TO_CHECK, TO_CHECK))
+        self.assertEqual(
+            [(e["field"], e["value"], e["copied"]) for e in entry["ambiguous"]],
+            [("value_band", ">1m", False), ("value_band", "none", False),
+             ("personal_data", "true", False), ("personal_data", "false", False)],
+        )
+        self.assertEqual({e["reason"].split(" ", 1)[1] for e in entry["ambiguous"]}, {"is given in more than one way"})
+        # Nothing is lost where the column is not mapped, and nothing inside a value.
+        self.assertEqual([e["value"] for e in entry["unmapped"]], ["a", "b", '{"k": 1, "k": 2}'])
+        self.assertEqual([c["column"] for c in result["review"]["columns"]],
+                         ["title", "value_band", "personal_data", "status", "labels"])
+
+    def test_a_key_repeated_with_the_same_value_is_one_value(self) -> None:
+        text = '[{"title": "T", "personal_data": true, "personal_data": "yes", "urgency": null, "urgency": "low"}]'
+        result = imported(text, "export.json")
+        self.assertEqual((rows(result)[0]["personal_data"], rows(result)[0]["urgency"]), ("true", "low"))
+        self.assertEqual(result["review"]["requests"][0]["ambiguous"], [])
+
+    def test_a_list_beside_a_value_is_another_way(self) -> None:
+        for text in ('[{"urgency": ["high"], "urgency": "low"}]', '[{"Urgency": "low", "urgency": {"is": "high"}}]'):
+            with self.subTest(text):
+                result = imported(text, "export.json")
+                self.assertEqual(rows(result)[0]["urgency"], TO_CHECK)
+                self.assertEqual(len(result["review"]["requests"][0]["ambiguous"]), 2)
+
     def test_a_date_not_written_the_iso_way_is_copied_and_named(self) -> None:
         for text in ("03/04/2026", "3.4.2026", "2026-02-30", "next week", "20260403"):
             with self.subTest(text=text):
