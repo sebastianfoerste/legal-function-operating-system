@@ -43,8 +43,8 @@ three external-counsel referrals across eight synthetic requests.
 | Policy coverage | Queues, approval tiers, referrals and escalations that no request can reach under a policy | `policy_coverage.py` |
 | Request intake page | A static page that asks the request fields and per-type questions, checks the answers and saves a `legal-request.v1` file on the requester's device; it sends and decides nothing. With `--guidance`, it shows a team's own guidance for the chosen type, each text with a review record (ADR 0012) | `intake_page.py`, `data/intake_questions.json` |
 | Message drafts | Request drafts from a synthetic message export, values copied only from labelled lines, every unstated decision field left blank for legal; it reads a file, sends nothing and decides nothing (ADR 0009) | `message_drafts.py`, `data/sample_messages.jsonl` |
-| Request import | A request CSV from an export of a form or ticketing tool, with a review of every value that was mapped, not mapped or ambiguous; what a decision needs and the export lacks is marked and refused until a person fills it ([format](INPUT_FORMAT.md#from-a-form-or-ticket-export)) | `request_import.py`, `data/sample_ticket_export.csv` |
-| Audit trail | The intake, routing and approval decisions as a hash-chained log, and a check that finds changed, deleted, added or moved records ([AUDIT_TRAIL.md](AUDIT_TRAIL.md)) | `audit_trail.py` |
+| Request import | A request CSV from an export of a form or ticketing tool, with a review of every value that was mapped, not mapped or ambiguous; decision fields the export lacks are marked for a person to fill, `sla_breached` excepted ([format](INPUT_FORMAT.md#from-a-form-or-ticket-export)) | `request_import.py`, `data/sample_ticket_export.csv` |
+| Audit trail | The intake, the routing and who must approve under the rules as a hash-chained log, and a check that finds changed, deleted, added or moved records, some of them only with the noted head ([AUDIT_TRAIL.md](AUDIT_TRAIL.md)) | `audit_trail.py` |
 | Agent registry | Which AI agents may handle which requests, with permissions and approval tiers, and a hash-chained log of the actions they asked for; it changes no decision ([AGENT_REGISTRY.md](AGENT_REGISTRY.md)) | `agent_registry.py`, `data/agent_registry.json`, `data/agent_actions.json` |
 | Service outcomes in the board pack | Throughput, SLA attainment and the AI-assisted share; what is not known is unknown, not zero ([CLI.md](CLI.md#service-outcomes-in-the-board-pack)) | `value_report.py` |
 | Supervised agent runs | Step-by-step matter runs with evidence and a binding approval step | `agent_run.py` |
@@ -121,7 +121,8 @@ completed work, not against the resolution target and not as stalled
 ([ADR 0015](adr/0015-ledger-closed-without-completion.md), with the format in full). The
 tower reads both formats, and its output for a v1 ledger is unchanged. The
 [output for the bundled v2 example](../examples/service-event-ledger-v2/legal-outcome-control-tower.md)
-shows the count.
+shows the count. In both formats a time has to lie in the years 1900 to 2999, and an effort is
+at most 1,000,000,000 minutes.
 
 Context: the
 [2025 Thomson Reuters Legal Department Operations Index](https://legal.thomsonreuters.com/en/insights/reports/legal-department-operations-index)

@@ -1,7 +1,7 @@
 # Audit trail
 
 `legal-function-os audit-trail export` writes what the rules decided for a request file as a
-log that shows tampering. `legal-function-os audit-trail verify` checks such a log. The code
+hash-chained log. `legal-function-os audit-trail verify` checks such a log for changes. The code
 is [`audit_trail.py`](../src/legal_function_os/audit_trail.py); the log of the bundled
 synthetic requests is [`examples/audit-trail.jsonl`](../examples/audit-trail.jsonl).
 
@@ -11,7 +11,8 @@ legal-function-os audit-trail verify logs/audit-trail.jsonl --head DIGEST
 ```
 
 `export` prints the **head** on standard error: the hash of the last record. Keep it apart
-from the log, for example in the minutes of the sign-off, and pass it to `verify`.
+from the log, for example in the minutes of the sign-off, and always pass it to `verify`:
+some changes [show only with it](#what-verify-finds).
 
 ## What is logged
 
@@ -53,11 +54,11 @@ same bytes and the same head.
 | Change | How it shows |
 | --- | --- |
 | A value was changed | `record_hash` is not the digest of the record |
-| A value was changed and the record's own hash recomputed | The next record's `previous_hash` does not match |
+| A value was changed and the record's own hash recomputed | The next record's `previous_hash` does not match. The last record has no next one: there it shows only with `--head` |
 | A record was deleted, added, repeated or moved | `sequence` and `previous_hash` do not follow |
-| Records were cut from the end | The header counts more records than the file holds |
+| Records were cut from the end or added there | The header counts another number of records than the file holds |
 | A line was written another way (spacing, key order, a repeated key) | It is not the canonical text of its record |
-| The whole log was rewritten and every hash recomputed | Only with `--head`: the last hash is not the expected head |
+| The hashes from the changed record to the end were recomputed, or the whole log was rewritten | Only with `--head`: the last hash is not the expected head |
 
 Every problem is listed with its line. Exit status 0 means that the log verifies, and 2 that it
 does not or cannot be read. A byte order mark, Windows line endings and blank lines are
@@ -65,9 +66,9 @@ accepted. `--format json` prints the result as `legal-function-os.audit-trail-ve
 
 ## What it does not show
 
-- The hashes are **not signatures**. Whoever can rewrite the whole file can recompute every
-  hash, and without `--head` such a log verifies. A last record cut off together with a
-  changed header is the same case.
+- The hashes are **not signatures**. Whoever can edit the file can recompute the hashes from
+  the changed record to the end, and without `--head` such a log verifies. For the last record
+  that is one hash. A last record cut off together with a changed header is the same case.
 - It does not show who wrote the log or when.
 - It shows what the rules decide for an input. It does not show that the input was true.
 

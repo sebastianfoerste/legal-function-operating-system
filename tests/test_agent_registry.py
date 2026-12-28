@@ -347,6 +347,15 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(changed.risk, "LOW")
         self.assertEqual(self.outcome(decision=changed)[0], "awaiting_approval")
 
+    def test_an_approval_does_not_cover_what_the_decision_digest_leaves_out(self) -> None:
+        # docs/AGENT_REGISTRY.md, "What it does not do".
+        reworded = decide(
+            {**request("REQ-1003"), "description": "D", "counterparty": "C", "facts": ["F"], "deadline": "2027-01-01"}
+        )
+        self.assertEqual(self.outcome(decision=reworded), ("approved", ""))
+        # It names no action either: the same approval counts for another action.
+        self.assertEqual(self.outcome(action="summarise_request"), ("approved", ""))
+
     def test_an_approval_never_lifts_a_refusal(self) -> None:
         self.assertEqual(self.outcome(action="approve_request", approval={"tier": "Board note"})[0], "refused")
 

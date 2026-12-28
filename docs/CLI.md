@@ -33,13 +33,13 @@ Without `--input`, the bundled synthetic requests are used.
 | `validate` | Check requests against the request contract without deciding anything | `--coverage` also lists each queue, approval tier, referral and escalation that no request can reach under the policy ([what it checks](CUSTOMIZE.md#which-outcomes-a-policy-can-reach)). With it and no `--input`, only the policy is checked |
 | `intake-page` | Write a page that helps a requester prepare a request file and saves it on their device; it sends and decides nothing ([ADR 0006](adr/0006-intake-question-files.md)) | `--questions PATH` (default: the bundled questions), `--guidance PATH` (a team's guidance per request type, each text with a review record; default: none, none is bundled; [ADR 0012](adr/0012-intake-guidance.md)), `--out DIR` (writes `intake-page.html`); no `--input`. Without `--out` it prints the question sheet, or the resolved form with `--format json` |
 | `message-drafts` | Turn a synthetic message export into request drafts for legal to complete. Values are copied only from labelled lines such as `Value band: <50k`, and every decision field a message does not state is left blank. `validate` and `triage` refuse a draft with any blank but `type` until legal fills it; a blank `type` is only a warning, and `triage` then decides the draft without the type's own rules, so legal fills it before triage. It sends and decides nothing, and it is not an MCP tool ([ADR 0009](adr/0009-message-drafts.md)) | `--input` takes a message export (JSON lines, every sender a `syn-` handle; [format](INPUT_FORMAT.md#from-a-message-export-drafts)), not requests, and not standard input; `--policy` only changes which copied values the drafts' check flags; `--out DIR` writes `message-drafts.json` and `message-drafts.md`. Without `--out` it prints the Markdown, or the drafts array with `--format json` |
-| `request-import` | Turn an export of a form or ticketing tool into a request CSV and a review of what was mapped, not mapped or ambiguous. A decision field the export does not state is written as `TO CHECK`, which `validate` and `triage` refuse in every field but `type`. It sends and decides nothing, and it is not an MCP tool | `--input` takes the export, a `.csv` file or a JSON array ([format](INPUT_FORMAT.md#from-a-form-or-ticket-export)), not requests, and not standard input; `--policy` only changes which copied values the review flags; `--out DIR` writes `imported-requests.csv`, `import-review.md` and `import-review.json`. Without `--out` it prints the review |
+| `request-import` | Turn an export of a form or ticketing tool into a request CSV and a review of what was mapped, not mapped or ambiguous. A decision field the export does not state is written as `TO CHECK`, which `validate` and `triage` refuse in every field but `type`. `sla_breached` is neither copied nor marked, so add it by hand. It sends and decides nothing, and it is not an MCP tool | `--input` takes the export, a `.csv` file or a JSON array ([format](INPUT_FORMAT.md#from-a-form-or-ticket-export)), not requests, and not standard input; `--policy` only changes which copied values the review flags; `--out DIR` writes `imported-requests.csv`, `import-review.md` and `import-review.json`. Without `--out` it prints the review |
 | `dpa-review` | Check data processing agreements for the Art. 28(3) GDPR (DSGVO) clauses | `--out DIR`; `--input` takes agreements, not requests; no `--policy` |
 | `capacity` | Compare capacity scenarios and name the binding constraint | `--scenarios PATH` (required with `--input`), `--out DIR` |
 | `control-tower` | Business-time SLAs, waiting time and value from a service-event ledger, in either of its two formats ([ADR 0015](adr/0015-ledger-closed-without-completion.md)) | `--events PATH` and `--config PATH` (both required with `--input`), `--out DIR` |
 | `approval-matrix` | Who must sign off for each value band and risk level, from the rules and the policy, with each request placed in its cell. With `--policy` and no `--input`, no request is placed | `--out DIR` (writes `approval-matrix.md`, `.json` and `.html`) |
 | `policy` | `policy show` prints the rules a policy applies as a table to sign off: approval matrix, risk, priority, service levels, routing, referrals, escalations and the rules that stay in code, with the policy digest. A name that would not read as itself, such as one with a space behind it, is printed in quotation marks with an escape, and what a Markdown renderer would take for markup is escaped with a backslash ([how](CUSTOMIZE.md#sign-off-and-the-policy-digest)) | `--out DIR` (writes `decision-table.md` and `.json`); no `--input` |
-| `audit-trail` | `audit-trail export` writes the intake, routing and approval decisions as a hash-chained log. `audit-trail verify LOG` finds records that were changed, deleted, added or moved ([format and limits](AUDIT_TRAIL.md)) | `export`: `--period LABEL`, `--approvals PATH`, `--out DIR` (writes `audit-trail.jsonl`), no `--format`. `verify`: `--head DIGEST`; no `--input` and no `--policy` |
+| `audit-trail` | `audit-trail export` writes the intake, the routing and who must approve under the rules as a hash-chained log. `audit-trail verify LOG` finds records that were changed, deleted, added or moved, some of them only with `--head` ([format and limits](AUDIT_TRAIL.md)) | `export`: `--period LABEL`, `--approvals PATH`, `--out DIR` (writes `audit-trail.jsonl`), no `--format`. `verify`: `--head DIGEST`; no `--input` and no `--policy` |
 | `agents` | `agents show` checks the registry of AI agents and prints it with the agents that may act on each request. `agents log` decides each action an agent asked for against the registry and writes the outcomes as a log like the audit trail. Neither changes a decision ([files and outcomes](AGENT_REGISTRY.md)) | `--registry PATH` (required with `--input`), `--out DIR`. `log`: `--actions PATH` (required with `--input`), writes `agent-actions.jsonl`, no `--format` |
 | `init` | Write a policy file from a short interview | `--out PATH` (default `policy.json`), `--defaults`, `--force`; no `--input` |
 
@@ -106,18 +106,20 @@ request id to that approval, here for the first bundled request:
   digits of it. One that is left out, `null` or `""` counts as no digest recorded; anything
   else that is not 64 lower-case hex digits is refused with exit status 2 before a file is
   written.
-- Run `triage` with the same `--policy` as the command that reads the approvals, because the
-  digest covers the policy. Under another policy, or without the option, `triage` prints
-  another digest. An approval that records it does not match, and the entry is withheld with
-  the first note below, although neither the request nor a policy changed.
+- Run `triage` with the same `--input` and `--policy` as the command that reads the approvals,
+  because the digest covers the request and the whole policy, even its description. Without
+  `--input`, `triage` prints the digests of the bundled sample requests. Under another policy,
+  or without the option, it prints another digest. An approval that records one of these does
+  not match, and the entry is withheld with the first note below, although neither the request
+  nor a policy changed.
 - An entry whose approval records another digest than the current one is withheld with the
   note "approval does not match the current digest: the request, the policy or the rules
   differ from what was approved". Either a value the digest covers changed after the approval,
   or the digest was taken under another policy or for another request. An approval without a
   digest is withheld with "approval records no digest; approve again against the current
   digest". A line on standard error names each of these requests. The way out is the same for
-  all of them: run `triage` with the `--policy` of the command that reads the approvals, and
-  have the request approved again with the digest it prints.
+  all of them: run `triage` with the `--input` and the `--policy` of the command that reads the
+  approvals, and have the request approved again with the digest it prints.
 - An empty entry (`null`, `""` or `{}`) means no approval.
 
 `board-pack --approvals PATH` counts the documented approvals of requests in the log:
@@ -135,17 +137,17 @@ as from a shell variable that is not set) is refused by both with exit status 2.
 | Option | Adds |
 | --- | --- |
 | `--events PATH` with `--config PATH` | Throughput, response and resolution SLA attainment, as `control-tower` measures them from the same two files |
-| `--agent-log PATH` | The AI-assisted share: requests with an approved action in a log of [`agents log`](AGENT_REGISTRY.md) |
+| `--agent-log PATH` | The AI-assisted share: requests with an approved action for their current decision digest in a log of [`agents log`](AGENT_REGISTRY.md) |
 
 What is not known is said to be unknown and never counted as zero. A figure without its source
 reads "not measured", and attainment is over the measured requests, with the others counted
 beside it. A request without an approved agent action on record is unknown, so the share is a
-lower bound, rounded down, unless every request has one. `board-pack` checks the agent log
-without its head, so a changed record can pass ([when](AUDIT_TRAIL.md#what-verify-finds)): run
-`audit-trail verify LOG --head DIGEST` on it first. The section holds no monetary figure. The
-SLA breaches in the executive summary are the requests flagged `sla_breached` in the request log
-and can differ from the attainment measured from the ledger. In the JSON, `value_report` is
-`null` without a source.
+lower bound, rounded down, unless every request has one, and not known where none has.
+`board-pack` checks the agent log without its head, so a changed record can pass
+([when](AUDIT_TRAIL.md#what-verify-finds)): run `audit-trail verify LOG --head DIGEST` on it
+first. The section holds no monetary figure. The SLA breaches in the executive summary are the
+requests flagged `sla_breached` in the request log and can differ from the attainment measured
+from the ledger. In the JSON, `value_report` is `null` without a source.
 [`examples/board-pack-with-outcomes/`](../examples/board-pack-with-outcomes/board-pack.md) shows
 the section.
 

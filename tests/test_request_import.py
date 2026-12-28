@@ -143,6 +143,32 @@ class NothingIsGuessed(unittest.TestCase):
         # A decision field added to the rules has to be marked here when it is not stated.
         self.assertEqual(set(DECISION_FIELDS) - set(ALWAYS_ASKED), {"id", "sla_breached"})
 
+    def test_a_missed_service_level_is_neither_copied_nor_marked(self) -> None:
+        # Legal adds the column by hand, as docs/INPUT_FORMAT.md says.
+        header = "Title,Type,Value band,Personal data,Non-EEA transfer,Uncapped liability,Urgency"
+        cells = "T (synthetic),dpa,none,no,no,no,low"
+        for export, columns in (
+            (f"{header}\n{cells}\n", []),
+            (f"{header},SLA breached\n{cells},yes\n", ["SLA breached"]),
+        ):
+            result = imported(export)
+            [row], [entry] = rows(result), result["review"]["requests"]
+            with self.subTest(columns=columns):
+                self.assertNotIn("sla_breached", row)
+                self.assertNotIn(TO_CHECK, row.values())
+                self.assertEqual(entry["to_check"], [])
+                self.assertEqual([each["column"] for each in entry["unmapped"]], columns)
+        for added, escalated in ({}, False), ({"sla_breached": "yes"}, True):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(added=added):
+                path = Path(tmp) / "r.csv"
+                with path.open("w", encoding="utf-8", newline="") as file:
+                    writer = csv.DictWriter(file, [*row, *added])
+                    writer.writeheader()
+                    writer.writerow({**row, **added})
+                [request] = load_requests(str(path)).requests
+                self.assertEqual(validate_requests([request]).issues, ())
+                self.assertEqual(bool(decide(request).escalations), escalated)
+
     def test_a_missing_title_stays_empty_and_is_refused(self) -> None:
         result = of({"description": "D"})
         self.assertEqual(rows(result)[0]["title"], "")

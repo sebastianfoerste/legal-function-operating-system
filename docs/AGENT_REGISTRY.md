@@ -38,7 +38,8 @@ like, `description`. Every key of an agent is required:
 The actions a registry can give are `summarise_request`, `list_missing_facts`,
 `review_clauses` and `draft_document`. It can never give `approve_request`,
 `send_externally`, `sign_document`, `change_routing` or `change_policy`: a file that tries is
-refused. Prefix your own keys with `x_`. Every problem is reported at once, with exit status 2.
+refused. Prefix your own keys with `x_`. The problems of the agents are reported together, with
+exit status 2; one at the top level of the file is reported first.
 A key given twice in one object is refused before anything else is checked, here and in the
 actions file, because a program would read only the last value.
 
@@ -69,9 +70,10 @@ Leave `approval` out until a person has approved.
 | --- | --- |
 | `refused` | The agent is not registered or suspended, was not given the action, or does not handle the type; the risk is above its highest; or the request is not in the input. An approval does not lift a refusal |
 | `awaiting_approval` | Within its limits, but no approval counts yet: none is recorded, its tier is too low, the name or a note of at least 20 visible characters is missing, it names an agent, or its `decision_digest` is not the current one |
-| `approved` | A person at the tier of the permission or a higher one approved it for the request as it is now |
+| `approved` | The file records the approval of a person at the tier of the permission or a higher one, with the current `decision_digest` of the request |
 
-Every action gets one record with its outcome, all reasons and the tier it needs. The header
+Every action gets one record with its outcome and the tier it needs. A refusal names every
+reason; for an approval that does not count yet, only the first one is named. The header
 carries the digest of the registry. The approver's name and note are not copied. Refused
 actions are reported and do not fail the run. The log has the format and the check of the
 [audit trail](AUDIT_TRAIL.md).
@@ -80,7 +82,7 @@ actions are reported and do not fail the run. The log has the format and the che
 
 `approved_by` names an agent when it holds the words of a registered `agent_id` in their order
 and next to each other, whatever signs or spaces are between them or none at all, or when it
-starts with `agent-`. Upper case, characters nobody sees and forms such as full-width letters
+starts with `agent-` or `agent_`. Upper case, characters nobody sees and forms such as full-width letters
 make no difference. So `agent_contract_drafter`, `AgentContractDrafter` and "Approved by agent
 contract drafter" name an agent, and "Agent Smith" is a person as long as no `agent-smith` is
 registered. An action approved in the name of an agent is not refused: it waits for the approval
@@ -89,16 +91,23 @@ of a person.
 ## In the board pack
 
 `legal-function-os board-pack --agent-log logs/agent-actions.jsonl` counts the requests with an
-`approved` action as AI-assisted. The log has to verify and to have been written under the same
-policy. A request without one is **unknown, not zero**, so the pack gives a share only when
-every request has a record, and else a lower bound.
+`approved` action for their current `decision_digest` as AI-assisted. The log has to verify and
+to have been written under the same policy. A request without one is **unknown, not zero**, so
+the pack gives a share only when every request has one, else a lower bound, and with none no
+figure.
 
 ## What it does not do
 
 - It runs no agent, calls no model and blocks nothing at run time. It decides about actions
   that were reported to it, and it cannot see one nobody reported.
-- It does not see an agent's output. An approval covers the action for the request in its
-  current state, not a particular text.
+- It does not see an agent's output. An approval covers the action for the request, not a
+  particular text.
+- An approval ends when its `decision_digest` is no longer the current one. That digest covers
+  the nine fields the rules read ([ADR 0016](adr/0016-digests-and-share-approvals.md)), the
+  policy and the version of the rules. A change to the description, the counterparty, the facts
+  or the deadline does not end the approval.
+- An approval names neither the agent nor the action. Copied to another action on the same
+  request, it counts there too if its tier is high enough.
 - Names, roles and tiers are not authenticated. Whoever can edit the actions file can write an
   approval into it. Letters that only look like those of an `agent_id`, such as Cyrillic ones,
   are not recognised, and neither is an `agent_id` joined to another word, such as

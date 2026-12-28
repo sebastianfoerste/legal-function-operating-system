@@ -165,7 +165,8 @@ The policy cannot be applied. Nothing was written.
 - Service levels are whole numbers above zero.
 - Every value must have a digest that another program computes the same way: no unpaired
   surrogate in a text, no request type with a character above U+FFFF (an emoji, for
-  example) and no whole number beyond 9007199254740991.
+  example) as a key of `routing.by_type` and no whole number beyond 9007199254740991. Such a
+  request type in `risk.elevated_types` is accepted.
 - A request type in `routing.by_type` or `risk.elevated_types` that would not read as itself
   ([which ones](#sign-off-and-the-policy-digest)) is accepted and matched exactly. Because it
   is seldom meant, a note on standard error names it: `note: policy.json: routing.by_type: "dispute\u0020" has white
