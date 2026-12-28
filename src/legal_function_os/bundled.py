@@ -13,7 +13,8 @@ from __future__ import annotations
 import codecs
 import json
 import os
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -68,17 +69,40 @@ def check_limits(value: Any) -> None:
         if not inside:
             return
         level = [
-            inner for item in inside for inner in (item.values() if isinstance(item, dict) else item)
+            inner
+            for item in inside
+            for inner in ([pair[1] for pair in item.items()] if isinstance(item, dict) else item)
         ]
     raise JsonLimitError(_TOO_DEEP)
 
 
-def parse_json(text: str) -> Any:
-    """The value of a JSON text. Raises json.JSONDecodeError when the syntax is wrong and
+class JsonObject(dict[str, Any]):
+    """A JSON object that knows every pair of its text.
+
+    Python's reader keeps the last value of a key that is given more than once and drops the
+    others without a word. So does this object, but ``items`` gives every pair, and so does
+    ``json.dumps``, which writes what ``items`` gives.
+    """
+
+    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
+        super().__init__(pairs)
+        self._pairs = pairs
+
+    def items(self) -> Any:
+        return self._pairs
+
+
+def parse_json(
+    text: str, every_pair: bool = False, parse_float: Callable[[str], Any] | None = None
+) -> Any:
+    """The value of a JSON text, with ``every_pair`` its objects as JsonObject. ``parse_float``
+    is the one of ``json.loads``. Raises json.JSONDecodeError when the syntax is wrong and
     JsonLimitError when it is right and the text is not read all the same."""
 
     try:
-        value = json.loads(text)
+        value = json.loads(
+            text, object_pairs_hook=JsonObject if every_pair else None, parse_float=parse_float
+        )
     except json.JSONDecodeError:
         raise
     except RecursionError:
@@ -87,6 +111,28 @@ def parse_json(text: str) -> Any:
         raise JsonLimitError(_TOO_LONG) from None
     check_limits(value)
     return value
+
+
+def repeated_keys(text: str) -> list[str]:
+    """Each key that an object of a JSON text gives more than once, with the place of the
+    object, as problems to print. The entries of a list are counted from 1 and named after it:
+    ``agent 2`` is the second one of ``agents``. Raises what ``parse_json`` raises."""
+
+    problems: list[str] = []
+
+    def look(value: Any, where: str) -> None:
+        if isinstance(value, list):
+            for number, inner in enumerate(value, start=1):
+                look(inner, f"{where.removesuffix('s') or 'entry'} {number}")
+        elif isinstance(value, dict):
+            place = f"{where}: " if where else ""
+            counts = Counter(key for key, _inner in value.items())
+            problems.extend(f"{place}the key {key!r} is given more than once" for key in value if counts[key] > 1)
+            for key in value:
+                look(value[key], f"{place}{key}")
+
+    look(parse_json(text, every_pair=True), "")
+    return problems
 
 
 def unwritable(folders: Iterable[str | None], files: Iterable[str | None] = ()) -> str | None:

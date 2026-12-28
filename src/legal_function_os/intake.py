@@ -50,12 +50,10 @@ def _parse_json(text: str, source: str) -> Any:
 
 
 def read_csv_text(path: str) -> tuple[str, list[str]]:
-    """The text of a CSV file as a spreadsheet saves it, and a note where it is not UTF-8."""
+    """The text of a CSV file as a spreadsheet saves it, and a note where it is not UTF-8.
+    Raises OSError when the file cannot be read."""
 
-    try:
-        data = Path(path).read_bytes()
-    except OSError as exc:
-        raise InputError(f"cannot read {path}: {exc.strerror or exc}") from None
+    data = Path(path).read_bytes()
     try:
         if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
             # Excel's "Unicode Text" export.
@@ -69,7 +67,10 @@ def read_csv_text(path: str) -> tuple[str, list[str]]:
 
 
 def _load_csv(path: str) -> RequestInput:
-    text, notes = read_csv_text(path)
+    try:
+        text, notes = read_csv_text(path)
+    except OSError as exc:
+        raise InputError(f"cannot read {path}: {exc.strerror or exc}") from None
     try:
         table = parse_csv(text)
     except (CsvFormatError, csv.Error) as exc:

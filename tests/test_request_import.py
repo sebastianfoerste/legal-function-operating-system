@@ -12,6 +12,7 @@ import contextlib
 import csv
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,7 +28,9 @@ from legal_function_os.request_import import (
     FILE_FIELDS,
     LEFT_TO_A_PERSON,
     TO_CHECK,
+    Export,
     ImportFormatError,
+    Item,
     build_request_import,
     field_of,
     load_export,
@@ -238,13 +241,65 @@ class Ambiguous(unittest.TestCase):
         self.assertEqual(rows(result)[0]["personal_data"], "yes")
         self.assertEqual(result["review"]["requests"][0]["ambiguous"], [])
 
+    def test_a_key_that_an_object_repeats_is_a_field_given_in_two_ways(self) -> None:
+        # Python's reader keeps the last value: a risk could fall without a word in the review.
+        text = (
+            '[{"title": "T", "value_band": ">1m", "value_band": "none", "personal_data": true,'
+            ' "personal_data": false, "status": "a", "status": "b", "labels": {"k": 1, "k": 2}}]'
+        )
+        result = imported(text, "export.json")
+        row, [entry] = rows(result)[0], result["review"]["requests"]
+        self.assertEqual((row["value_band"], row["personal_data"]), (TO_CHECK, TO_CHECK))
+        self.assertEqual(
+            [(e["field"], e["value"], e["copied"]) for e in entry["ambiguous"]],
+            [("value_band", ">1m", False), ("value_band", "none", False),
+             ("personal_data", "true", False), ("personal_data", "false", False)],
+        )
+        self.assertEqual({e["reason"].split(" ", 1)[1] for e in entry["ambiguous"]}, {"is given in more than one way"})
+        # Nothing is lost where the column is not mapped, and nothing inside a value.
+        self.assertEqual([e["value"] for e in entry["unmapped"]], ["a", "b", '{"k": 1, "k": 2}'])
+        self.assertEqual([c["column"] for c in result["review"]["columns"]],
+                         ["title", "value_band", "personal_data", "status", "labels"])
+
+    def test_a_key_repeated_with_the_same_value_is_one_value(self) -> None:
+        text = '[{"title": "T", "personal_data": true, "personal_data": "yes", "urgency": null, "urgency": "low"}]'
+        result = imported(text, "export.json")
+        self.assertEqual((rows(result)[0]["personal_data"], rows(result)[0]["urgency"]), ("true", "low"))
+        self.assertEqual(result["review"]["requests"][0]["ambiguous"], [])
+
+    def test_a_list_beside_a_value_is_another_way(self) -> None:
+        for text in ('[{"urgency": ["high"], "urgency": "low"}]', '[{"Urgency": "low", "urgency": {"is": "high"}}]'):
+            with self.subTest(text):
+                result = imported(text, "export.json")
+                self.assertEqual(rows(result)[0]["urgency"], TO_CHECK)
+                self.assertEqual(len(result["review"]["requests"][0]["ambiguous"]), 2)
+
     def test_a_date_not_written_the_iso_way_is_copied_and_named(self) -> None:
-        for text in ("03/04/2026", "3.4.2026", "2026-02-30", "next week", "20260403"):
+        times = (
+            "T09", "T24:00", "T09:60", "T09:12:60", "T9:12", "T0912", "T09:12:00.", "T09:12.5", "T09:12z", "t09:12",
+            "T09:12+24:00", "T09:12+01:60", "T09:12+1", "T09:12+01:00Z", "T09:12 +01:00", "T09:12 UTC", "  09:12",
+            " 99:99zz", "T09:12 and more", "T09:12Z\nmore", "T",
+        )
+        for text in (
+            "03/04/2026", "3.4.2026", "2026-02-30", "2026-02-29", "2026-00-10", "2026-13-01", "0000-01-01", "next week",
+            "20260403", "2026-W14-5", "2026-4-3", "\uff12\uff10\uff12\uff16-04-03", "2026-02-30T09:12",
+            *(f"2026-04-03{time}" for time in times),
+        ):
             with self.subTest(text=text):
                 row, entry = self.one(received_date=text)
                 self.assertEqual(row["x_received_date"], text)
-                self.assertEqual([(e["field"], e["copied"]) for e in entry["ambiguous"]], [("x_received_date", True)])
-        for text in ("2026-04-03", "2026-04-03T09:12:00Z", "2026-04-03 09:12"):
+                [listed] = entry["ambiguous"]
+                self.assertEqual((listed["field"], listed["copied"]), ("x_received_date", True))
+                # The reason names the part that is wrong.
+                self.assertEqual(listed["reason"], (
+                    "what follows the date is not a complete time; check it" if text.startswith("2026-04-03")
+                    else "not a date written YYYY-MM-DD; check the day and the month"
+                ))
+        for text in (
+            "2026-04-03", "2028-02-29", "2026-04-03T09:12:00Z", "2026-04-03 09:12", "2026-04-03T00:00", "2026-04-03 23:59:59",
+            "2026-04-03T09:12Z", "2026-04-03T09:12:00.123456789+01:00", "2026-04-03T09:12:00,5-23:59",
+            "2026-04-03T09:12:00.000+0100", "2026-04-03 09:12:00+00",
+        ):
             with self.subTest(text=text):
                 self.assertEqual(self.one(received_date=text)[1]["ambiguous"], [])
 
@@ -264,12 +319,74 @@ class Ambiguous(unittest.TestCase):
         self.assertEqual((row["personal_data"], row["non_eea_transfer"], row["x_source_reference"]), ("true", "false", "77"))
         self.assertIs(next(e for e in entry["mapped"] if e["field"] == "personal_data")["read_as"], True)
 
+    def test_a_number_that_a_float_does_not_hold_is_copied_as_its_text(self) -> None:
+        for number, copied in (
+            ("1E400", "1E400"), ("1e-400", "1e-400"), ("12345678901234567.89", "12345678901234567.89"),
+            ("0.12345678901234567890123", "0.12345678901234567890123"), ("1e99999999999999999999", "1e99999999999999999999"),
+            # The same number in the spelling of Python.
+            ("1.10", "1.1"), ("1E2", "100.0"), ("0.1", "0.1"), ("5e-324", "5e-324"), ("0.0", "0.0"),
+            ("9007199254740993", "9007199254740993"),
+        ):
+            with self.subTest(number=number):
+                result = imported(f'[{{"title": "T", "x_n": {number}, "status": [{number}]}}]', "e.json")
+                [entry] = result["review"]["requests"]
+                self.assertEqual((rows(result)[0]["x_n"], entry["ambiguous"]), (copied, []))
+                self.assertEqual(entry["unmapped"][0]["value"].strip('["]'), copied)
+
     def test_a_cell_a_spreadsheet_would_run_is_written_with_an_apostrophe(self) -> None:
         for text in ('=HYPERLINK("https://example.com")', "+1", "-1", "@SUM(A1)"):
             with self.subTest(text=text):
                 row, entry = self.one(description=text)
                 self.assertEqual(row["description"], "'" + text)
-                self.assertIn("as a formula", entry["ambiguous"][0]["reason"])
+                [listed] = entry["ambiguous"]
+                self.assertIn("as a formula; written with an apostrophe", listed["reason"])
+
+    def test_a_formula_behind_a_semicolon_is_named_and_nothing_is_changed(self) -> None:
+        for text in (
+            "ok;=1+1", "ok; +1", "ok;-1", "ok;  @SUM(A1)", 'ok;"=1+1"', 'ok; ""=1+1', "a\tb\t=1", "a\t-1", "a;b;c;=1",
+            "a\n=1+1", 'a\r\n "=1+1"', "a\r@b",
+        ):
+            with self.subTest(text=text):
+                row, entry = self.one(description=text)
+                written = text.replace("\r\n", "\n").replace("\r", "\n")
+                self.assertEqual(row["description"], written)
+                [listed] = entry["ambiguous"]
+                self.assertEqual((listed["field"], listed["column"], listed["value"], listed["copied"]),
+                                 ("description", "description", written, True))
+                self.assertIn("would run a part of it as a formula", listed["reason"])
+        for text in (
+            "line one\n- item\n- item", "a\n+49 30 0000", "a; b", "a;b=1", "a;b;", "a ;, -1", "a-b @ c = d + e", "a\n\nb",
+            "a, =1", "a;'=1", "a: -1", "a;\n- item",
+        ):
+            with self.subTest(text=text):
+                row, entry = self.one(description=text)
+                self.assertEqual((row["description"], entry["ambiguous"]), (text, []))
+
+    def test_a_formula_at_the_start_and_inside_is_named_twice(self) -> None:
+        row, entry = self.one(description="=1;=2")
+        self.assertEqual(row["description"], "'=1;=2")
+        self.assertEqual([e["value"] for e in entry["ambiguous"]], ["=1;=2", "=1;=2"])
+        self.assertIn("a part of it", entry["ambiguous"][0]["reason"])
+        self.assertIn("written with an apostrophe", entry["ambiguous"][1]["reason"])
+
+    def test_a_formula_in_the_name_of_an_own_column_is_noted(self) -> None:
+        notes = of({"title": "T", "x_a;=1+1": "v", "x_b;c": "w"}, {"title": "U", "x_a;=1+1": "v"})["review"]["notes"]
+        self.assertEqual(notes, [
+            "a spreadsheet that splits at semicolons would run a part of the column name x_a;=1+1 as a formula"
+        ])
+
+    def test_the_cells_that_such_a_spreadsheet_sees_are_all_named(self) -> None:
+        # The request file as a reader sees it that splits at semicolons or tabs and ends a row
+        # at every line break: a cell that starts a formula stands in a value that is listed.
+        for character, starts in ((";", "=+-@"), ("\t", "=+-@"), ("\n", "=@")):
+            for start in starts:
+                for before in ("", " ", '"', ' "', '" '):
+                    text = f"a{character}{before}{start}1"
+                    with self.subTest(text=text):
+                        result = of({"title": "T", "description": text})
+                        cells = [cell.strip(' "') for cell in re.split(r"[;\t\n]", result["csv"])]
+                        self.assertTrue(any(cell.startswith(start) for cell in cells))
+                        self.assertEqual(len(result["review"]["requests"][0]["ambiguous"]), 1)
 
 
 class Reading(unittest.TestCase):
@@ -292,6 +409,74 @@ class Reading(unittest.TestCase):
         result = of({"title": "T", "description": value})
         self.assertEqual(rows(result)[0]["description"], 'One\n"two", three\nfour \u2028 five')
         self.assertEqual(result["review"]["request_count"], 1)
+
+    def test_a_character_that_cannot_be_kept_is_replaced_and_listed(self) -> None:
+        reason = "a character that cannot be kept was replaced by U+FFFD"
+        for content, name in (
+            ("Title,Type,Status\nT \0 x,dpa,o\0k\n", "e.csv"),
+            ('[{"title": "T \\u0000 x", "type": "dpa", "status": "o\\u0000k"}]', "e.json"),
+            ('[{"title": "T \\ud83d x", "type": "dpa", "status": "o\\udc00k"}]', "e.json"),
+            # Windows-1252 has no character for these bytes.
+            (b"Title,Type,Status\nT \x81 x,dpa,o\x9dk\n", "e.csv"),
+        ):
+            with self.subTest(content):
+                result = imported(content, name)
+                [entry] = result["review"]["requests"]
+                self.assertEqual(rows(result)[0]["title"], "T \ufffd x")
+                [listed] = entry["ambiguous"]
+                self.assertEqual((listed["field"], listed["value"], listed["copied"]), ("title", "T \ufffd x", True))
+                self.assertEqual(listed["reason"], f"{reason}; look it up in the export")
+                [unmapped] = entry["unmapped"]
+                self.assertEqual((unmapped["value"], unmapped["reason"]), ("o\ufffdk", f"not a request field; {reason}"))
+        # One that the export itself holds is copied as written.
+        for content, name in (("Title\nT \ufffd x\n", "e.csv"), ('[{"title": "T \ufffd x"}]', "e.json")):
+            with self.subTest(content):
+                result = imported(content, name)
+                self.assertEqual(rows(result)[0]["title"], "T \ufffd x")
+                self.assertEqual(result["review"]["requests"][0]["ambiguous"], [])
+
+    def test_a_value_that_is_not_copied_is_listed_with_its_replaced_character_too(self) -> None:
+        [entry] = imported('[{"type": "a\\ud800", "Type": "b", "urgency": ["\\ud800"]}]', "e.json")["review"]["requests"]
+        self.assertEqual({(e["field"], e["value"], e["copied"]) for e in entry["ambiguous"] if "U+FFFD" in e["reason"]},
+                         {("type", "a\ufffd", False), ("urgency", '["\ufffd"]', False)})
+
+    def test_a_column_name_is_held_to_what_a_value_is(self) -> None:
+        for name in ("x_a\\u0000b", "x_a\\ud83db"):
+            with self.subTest(name):
+                result = imported(f'[{{"title": "T", "{name}": "v"}}, {{"title": "U", "{name}": "w"}}]', "e.json")
+                self.assertEqual([row["x_a\ufffdb"] for row in rows(result)], ["v", "w"])
+                self.assertEqual(result["review"]["notes"], [
+                    "a character that cannot be kept was replaced by U+FFFD in the name of the column x_a\ufffdb"
+                ])
+        result = imported("Title,x_a\0b\nT,v\n")
+        self.assertEqual(rows(result)[0]["x_a\ufffdb"], "v")
+        self.assertEqual(len(result["review"]["notes"]), 1)
+        # Two names that differ only in what is lost are one column with two values.
+        [entry] = imported('[{"x_\\ud800": "v", "x_\\ud801": "w"}]', "e.json")["review"]["requests"]
+        self.assertEqual([e["copied"] for e in entry["ambiguous"]], [False, False])
+
+        limit = csv.field_size_limit()
+        self.assertEqual(of({"title": "T", "x_" + "n" * (limit - 2): "v"})["review"]["request_count"], 1)
+        [problem] = problems(json.dumps([{"title": "T", "x_" + "n" * (limit - 1): "v"}]), "e.json")
+        self.assertIn(f"… ({limit + 1} characters): a column name of a request CSV holds at most {limit}", problem)
+        self.assertLess(len(problem), 400)
+        # The name of a column that is not copied can be of any length.
+        self.assertEqual(of({"title": "T", "n" * (limit + 1): "v"})["review"]["request_count"], 1)
+
+    def test_column_names_cannot_change_how_the_request_file_is_split(self) -> None:
+        # validate and triage take the delimiter that the header holds most.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.csv"
+            path.write_text(of({"title": "T", "x_a;b": "v"})["csv"], encoding="utf-8")
+            self.assertEqual(load_requests(str(path)).requests[0]["x_a;b"], "v")
+        [problem] = problems(json.dumps([{"title": "T", "x_a;b": "v", "x_c" + ";" * 20: "w"}]), "e.json")
+        self.assertIn("column x_c;;;;;;;;;;;;;;;;;;;;: with so many semicolons", problem)
+
+    def test_a_file_name_that_is_no_text_is_replaced_in_the_review(self) -> None:
+        # A name with a byte that is not UTF-8 reaches the command as half of a character.
+        export = Export("a\udcff.csv", ("Title",), (Item("row 2", (("Title", "T"),)),), ("a\udcff.csv is not UTF-8",))
+        review = build_request_import(export)["review"]
+        self.assertEqual((review["source"], review["notes"]), ("a\ufffd.csv", ["a\ufffd.csv is not UTF-8"]))
 
     def test_rows_without_a_value_are_skipped_and_counted(self) -> None:
         result = imported("Title,Description\nA,\n,\n \t,\nB,\n")
@@ -337,6 +522,35 @@ class Report(unittest.TestCase):
         self.assertIn("\\<b>\\*ok\\*\\</b>", text)
         self.assertIn("… (500 characters)", text)
 
+    def test_the_name_of_an_own_column_cannot_add_a_cell_or_end_the_code(self) -> None:
+        text = render_review_markdown(of({"title": "T", "x_a|b": "v", "x_c|d": ["w"], "x_e`<b>f": "u", "x_g": "t"})["review"])
+        for line in (
+            "| x_a\\|b | x_a\\|b |  |",
+            "| x_c\\|d | x_c\\|d |  |",
+            "| x_c\\|d | x_c\\|d | \\[\"w\"\\] | a list or an object, not one value | no |",
+            "| x_a\\|b | x_a\\|b | v |",
+            "| x_e\\`\\<b>f | x_e\\`\\<b>f | u |",
+            "| `x_g` | x_g | t |",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, text.splitlines())
+
+    def test_every_review_says_that_sla_breached_is_set_by_hand(self) -> None:
+        for content in ("Title\nT\n", "Title,SLA breached\nT,yes\n", "Title\n"):
+            with self.subTest(content):
+                result = imported(content)
+                [line] = [line for line in render_review_markdown(result["review"]).splitlines() if "`sla_breached`" in line]
+                self.assertIn("`sla_breached` is not taken from an export; legal sets it by hand", line)
+                self.assertNotIn("sla_breached", result["csv"])
+        # What the line says to do is what the decision needs.
+        header, first = build_request_import(load_export())["csv"].splitlines()[:2]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.csv"
+            path.write_text(f"{header},sla_breached\n{first},yes\n{first.replace('-1', '-9', 1)},\n", encoding="utf-8")
+            missed, met = (decide(request) for request in load_requests(str(path)).requests)
+        self.assertEqual(met.escalations, [])
+        self.assertEqual(len(missed.escalations), 1)
+
     def test_the_same_export_gives_the_same_bytes(self) -> None:
         self.assertEqual(build_request_import(load_export()), build_request_import(load_export()))
 
@@ -360,8 +574,10 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out, long = Path(tmp) / "out", Path(tmp) / "long.json"
             long.write_text(json.dumps([{"title": "T" * (csv.field_size_limit() + 1)}]), encoding="utf-8")
-            for argument, message in (("-", "standard input is not read"), (str(Path(tmp) / "no.csv"), "cannot read"),
-                                      (str(Path(tmp) / "no.json"), "cannot read the file"),
+            missing = [str(Path(tmp) / name) for name in ("no.csv", "no.json")]
+            for argument, message in (("-", "standard input is not read"),
+                                      # The file is named once.
+                                      *((path, f"error: {path}: cannot read the file: No such file") for path in missing),
                                       (str(long), "item 1: title: ")):
                 with self.subTest(argument=argument):
                     code, stdout, stderr = run_cli(["request-import", "--input", argument, "--out", str(out)])
@@ -380,7 +596,7 @@ class Boundary(unittest.TestCase):
                 imported_names.add((node.module or "").split(".")[0])
         self.assertLessEqual(
             imported_names,
-            {"__future__", "csv", "io", "json", "re", "dataclasses", "datetime", "pathlib", "typing",
+            {"__future__", "csv", "io", "json", "re", "dataclasses", "datetime", "decimal", "pathlib", "typing",
              "legal_function_os"},
         )
 

@@ -27,6 +27,7 @@ from legal_function_os.agent_registry import (
     decide_action,
     load_actions,
     load_registry,
+    names_agent,
     outcome_counts,
     parse_actions,
     parse_registry,
@@ -118,6 +119,23 @@ class Registry(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, text)
+
+    def test_the_accountable_role_is_no_agent_however_it_is_written(self) -> None:
+        def answer(role: str) -> Any:
+            return lambda payload: payload["agents"][0].update(accountable_role=role)
+
+        for role in ("\u200bagent-boss", "Agent_Boss", "agent_dpa_checker", "Lead of agent intake helper"):
+            with self.subTest(role=role):
+                [problem] = registry_problems(answer(role))
+                self.assertIn("(agent-contract-drafter): accountable_role: expected the role of a person", problem)
+        # The ids of the file are what counts, and an id that is none is no name of an agent.
+        for role in ("Head of Legal (agents)", "Agent Desk Lead", "Contract Drafter"):
+            payload = copy.deepcopy(REGISTRY)
+            answer(role)(payload)
+            with self.subTest(role=role):
+                self.assertEqual(parse_registry(payload, "r").agents[0].accountable_role, role)
+        [problem] = registry_problems(lambda payload: payload["agents"][3].update(agent_id="legal"))
+        self.assertIn("agent 4 (legal): agent_id: expected agent-", problem)
 
     def test_a_file_of_another_form_is_refused(self) -> None:
         for payload in ([], {"schema": "other", "name": "N", "agents": []}, {"schema": REGISTRY["schema"]},
@@ -225,6 +243,95 @@ class Outcomes(unittest.TestCase):
                 outcome, reasons = self.outcome(approval=approval)
                 self.assertEqual(outcome, "awaiting_approval")
                 self.assertIn(reason, reasons)
+
+    def test_an_approval_in_the_name_of_an_agent_does_not_count_however_it_is_written(self) -> None:
+        for name in (
+            "agent-contract-drafter",
+            "AGENT-CONTRACT-DRAFTER",
+            "agent_contract_drafter",
+            "Agent Contract Drafter",
+            "agent-contract-drafter.",
+            "agent-contract-drafter (Reviewer)",
+            "Approved by agent-contract-drafter",
+            "[agent / contract: drafter]",
+            "Agent Old Summariser",  # suspended, and an agent all the same
+            "agent-contract-drafter\u200b",
+            "agent-con\u00adtract-dra\u2060fter",
+            "agent\u2011contract\u2011drafter",
+            "agent\u2800contract\u3164dra\u200bfter",  # blanks that are no white space
+            "for agent-contract-dra\u3164fter",
+            # What nobody sees can also stand where the hyphens of the id are.
+            "agent\u200bcontract\u200bdrafter",
+            "agent\u2060contract\ufeffdrafter",
+            "agent\u00adcontract\u00addrafter",
+            "Approved by agent\x0bcontract\x0cdrafter",
+            "agent\x85contract\x1cdrafter",
+            "for\u200bagent-contract-drafter\u200bKim",
+            # Written together, or split elsewhere than the id is.
+            "AgentContractDrafter",
+            "agentContractDrafter",
+            "AGENTCONTRACTDRAFTER",
+            "Agent ContractDrafter",
+            "ApprovedByAgentContractDrafter",
+            "agent con-tract drafter",
+            "agent contract drafter\u2122",
+            # Underlined, struck through and in a circle.
+            "a\u0332gent-contract-drafter",
+            "agent contract drafte\u0336r",
+            "agent contract dr\u20ddafter\u0338",
+            "\uff21\uff27\uff25\uff2e\uff34-contract-drafter",
+            # No agent of the registry, and the form of an id.
+            "agent-somebody-else for Kim",
+            "\u200bagent_somebody_else",
+            "agent\u2212somebody",
+            "agent\u2014somebody",
+            "agent\u301csomebody",
+            "agent\u3030somebody",
+            "agent\u30a0somebody",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.outcome(approval={"approved_by": name}),
+                    ("awaiting_approval", "an agent cannot approve; the approval names one"),
+                )
+
+    def test_a_person_whose_name_only_resembles_one_can_approve(self) -> None:
+        for name in (
+            "Approver A (synthetic)",
+            "Agent Smith",
+            "Kim Agent, legal, contract drafter",
+            "Agent Contract Drafters",
+            "Reagent Contract Drafter",
+            "Agent Contract, Senior Drafter",
+            "contract-drafter",
+            "Non-agent-somebody",
+            "Agent",
+            "Contract Drafter, Agent",
+            # The stated limits: a Cyrillic letter that looks like a Latin one, and an id that is
+            # joined to another word.
+            "\u0430gent-contract-drafter",
+            "agentcontractdrafterbot",
+            "reagentcontractdrafter",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.outcome(approval={"approved_by": name}), ("approved", ""))
+
+    def test_a_digit_belongs_to_the_words_of_an_id(self) -> None:
+        for name in ("Approved by agent 2 drafter", "Agent2Drafter", "agent 2drafter"):
+            with self.subTest(name=name):
+                self.assertTrue(names_agent(name, ["agent-old", "agent-2-drafter"]))
+        for name in ("Agent Drafter", "Agent 3 Drafter", "Agent 2", "Agent Two Drafter"):
+            with self.subTest(name=name):
+                self.assertFalse(names_agent(name, ["agent-old", "agent-2-drafter"]))
+        self.assertFalse(names_agent("Agent Smith", []))
+        self.assertTrue(names_agent("Agent Smith", ["agent-smith"]))
+
+    def test_a_name_is_read_the_same_in_every_version_of_python(self) -> None:
+        # Unicode 4.0 made U+0221 a letter and U+1D43 a form of the letter a. Later versions add
+        # more of both, and the versions of Python know different ones. None of them counts.
+        self.assertTrue(names_agent("\u0221agent-contract-drafter", ["agent-contract-drafter"]))
+        self.assertFalse(names_agent("\u1d43gent-contract-drafter", ["agent-contract-drafter"]))
+        self.assertFalse(names_agent("\u00e9agent-contract-drafter", ["agent-contract-drafter"]))
 
     def test_a_lower_tier_is_not_enough(self) -> None:
         decision = decide(request("REQ-1002"))
@@ -383,6 +490,36 @@ class Cli(unittest.TestCase):
                     self.assertIn(message, stderr)
             for path in ("-", str(Path(tmp) / "missing.json")):
                 self.assertEqual(run_cli(["agents", "show", "--registry", path])[0], 2)
+
+    def test_a_key_given_twice_is_refused_in_both_files(self) -> None:
+        registry = bundled_path("agent_registry.json").read_text(encoding="utf-8")
+        actions = bundled_path("agent_actions.json").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            file, out = Path(tmp) / "f.json", Path(tmp) / "out"
+            for option, text, old, new, problem in (
+                # Python's reader keeps the last value: the suspended agent would be active.
+                ("--registry", registry, '"status": "suspended"', '"status": "suspended", "status": "active"',
+                 "agent 4: the key 'status' is given more than once"),
+                ("--registry", registry, '"review_clauses": "General Counsel"',
+                 '"review_clauses": "General Counsel", "review_clauses": "Reviewer"',
+                 "agent 2: permissions: the key 'review_clauses' is given more than once"),
+                ("--registry", registry, '"name": ', '"name": "Another", "name": ',
+                 "the key 'name' is given more than once"),
+                ("--actions", actions, '"tier": "Reviewer"', '"tier": "Reviewer", "tier": "Board note"',
+                 "action 1: approval: the key 'tier' is given more than once"),
+            ):
+                self.assertEqual(text.count(old), 1)
+                file.write_text(text.replace(old, new), encoding="utf-8")
+                with self.subTest(problem=problem):
+                    code, stdout, stderr = run_cli(["agents", "log", option, str(file), "--out", str(out)])
+                    self.assertEqual((code, stdout, out.exists()), (2, "", False))
+                    self.assertIn(f"error: {file}: {problem}\n", stderr)
+            # A value is held to the limits also where the last one of its key hides it.
+            deep = '{"a":' * 600 + "1" + "}" * 600
+            file.write_text(f'{{"name": {deep}, "name": 1}}', encoding="utf-8")
+            code, stdout, stderr = run_cli(["agents", "show", "--registry", str(file)])
+            self.assertEqual((code, stdout), (2, ""))
+            self.assertIn(f"error: {file}: nested too deeply to read\n", stderr)
 
     def test_the_markdown_escapes_what_a_file_says(self) -> None:
         payload = copy.deepcopy(REGISTRY)

@@ -30,7 +30,7 @@ like, `description`. Every key of an agent is required:
 | `agent_id` | `agent-` and lower-case letters, digits or single hyphens; unique |
 | `purpose` | What the agent is for |
 | `status` | `active` or `suspended` |
-| `accountable_role` | The role of the person who answers for the agent, not a name |
+| `accountable_role` | The role of the person who answers for the agent, not a name. One that [names an agent](#when-a-name-is-an-agents) is refused |
 | `request_types` | The request types it may handle. One the policy does not route is named in a note |
 | `max_risk` | The highest risk it may handle: `LOW`, `MEDIUM` or `HIGH` |
 | `permissions` | Action to approval tier: `Reviewer`, `Legal Ops Lead`, `General Counsel` or `Board note` |
@@ -39,6 +39,8 @@ The actions a registry can give are `summarise_request`, `list_missing_facts`,
 `review_clauses` and `draft_document`. It can never give `approve_request`,
 `send_externally`, `sign_document`, `change_routing` or `change_policy`: a file that tries is
 refused. Prefix your own keys with `x_`. Every problem is reported at once, with exit status 2.
+A key given twice in one object is refused before anything else is checked, here and in the
+actions file, because a program would read only the last value.
 
 ## The actions file
 
@@ -74,6 +76,16 @@ carries the digest of the registry. The approver's name and note are not copied.
 actions are reported and do not fail the run. The log has the format and the check of the
 [audit trail](AUDIT_TRAIL.md).
 
+### When a name is an agent's
+
+`approved_by` names an agent when it holds the words of a registered `agent_id` in their order
+and next to each other, whatever signs or spaces are between them or none at all, or when it
+starts with `agent-`. Upper case, characters nobody sees and forms such as full-width letters
+make no difference. So `agent_contract_drafter`, `AgentContractDrafter` and "Approved by agent
+contract drafter" name an agent, and "Agent Smith" is a person as long as no `agent-smith` is
+registered. An action approved in the name of an agent is not refused: it waits for the approval
+of a person.
+
 ## In the board pack
 
 `legal-function-os board-pack --agent-log logs/agent-actions.jsonl` counts the requests with an
@@ -94,4 +106,6 @@ every request has a record, and else a lower bound.
 - An approval names neither the agent nor the action. Copied to another action on the same
   request, it counts there too if its tier is high enough.
 - Names, roles and tiers are not authenticated. Whoever can edit the actions file can write an
-  approval into it.
+  approval into it. Letters that only look like those of an `agent_id`, such as Cyrillic ones,
+  are not recognised, and neither is an `agent_id` joined to another word, such as
+  `agentcontractdrafterbot`. An agent's name written like that counts as a person's.

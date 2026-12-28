@@ -23,11 +23,13 @@ from legal_function_os.audit_trail import (
     build_decision_log,
     build_log,
     log_head,
+    problem_line,
     read_verified_log,
     render_log,
     render_verification_markdown,
     verify_log,
 )
+from legal_function_os.bundled import MAX_NESTING
 from legal_function_os.canonical import canonical_digest, canonical_json
 from legal_function_os.cli import main as cli_main
 from legal_function_os.policy import default_policy, parse_policy, policy_digest
@@ -308,13 +310,28 @@ class Tampering(unittest.TestCase):
             ("[]", "expected a JSON object"),
             ("{}", "expected exactly the ten keys of a record: missing schema"),
             ("[" * 100_000, "2: "),
-            ('{"n": ' + "9" * 5000 + "}", "a number in it is too long to read"),
+            ('{"n": ' + "9" * 5000 + "}", "2: has a whole number with too many digits to read"),
             (self.lines[1].replace('"kind"', '"kinds"'), "unknown 'kinds'"),
         ):
             with self.subTest(line=line[:20]):
                 result = self.verify([self.lines[0], line, *self.lines[2:]])
                 self.assertFalse(result["verified"])
                 self.assertIn(reason, said(result))
+
+    def test_how_deep_a_record_can_be_does_not_depend_on_the_version_of_python(self) -> None:
+        # The record and its payload are two levels. Every hash of the log is right.
+        for lists, problems in (
+            (MAX_NESTING - 2, []),
+            (MAX_NESTING - 1, ["line 2: nested too deeply to read"]),
+            (600, ["line 2: nested too deeply to read"]),
+        ):
+            deep: list[Any] = []
+            for _ in range(lists - 1):
+                deep = [deep]
+            entry = {"kind": "note", "request_id": None, "decision_digest": None, "payload": {"x": deep}}
+            text = render_log(build_log("test", default_policy(), [entry]))
+            with self.subTest(lists=lists):
+                self.assertEqual([problem_line(p) for p in verify_log(text)["problems"]], problems)
 
     def test_an_empty_file_does_not_verify(self) -> None:
         for text in ("", "\n \n"):
@@ -340,6 +357,26 @@ class Tampering(unittest.TestCase):
         self.assertIn("Not verified: ", text)
         self.assertIn("(the same)", text)
 
+    def test_a_check_without_the_head_does_not_say_that_the_file_is_the_one_written(self) -> None:
+        last = {**self.records[-1], "payload": {**self.records[-1]["payload"], "binding_approver": "Nobody"}}
+        del last["record_hash"]
+        lines = [*self.lines[:-1], canonical_json({**last, "record_hash": canonical_digest(last)})]
+        limit = (
+            "a changed record passes once the hashes from there to the end are recomputed, and for the "
+            "last record that is one hash."
+        )
+        written = "This check shows whether the file is the one that was written"
+        text = render_verification_markdown(self.verify(lines))
+        self.assertIn("Verified: 25 records.", text)
+        self.assertIn(f"Without an expected head, {limit} Pass `--head`", text)
+        self.assertNotIn("the one that was written", text)
+        text = render_verification_markdown(self.verify(lines, self.head))
+        self.assertIn("Not verified: 1 problem", text)
+        self.assertIn(written, text)
+        text = render_verification_markdown(self.verify(self.lines, self.head))
+        self.assertIn(written, text)
+        self.assertNotIn(limit, text)
+
 
 class Cli(unittest.TestCase):
     def test_export_then_verify_with_the_printed_head(self) -> None:
@@ -356,6 +393,22 @@ class Cli(unittest.TestCase):
             code, stdout, _ = run_cli(["audit-trail", "verify", str(log)])
         self.assertEqual(code, 2)
         self.assertIn("Not verified", stdout)
+
+    def test_the_help_promises_no_more_than_the_commands_do(self) -> None:
+        for argv, expected in (
+            (["audit-trail", "export"], "the routing and who must approve under the rules"),
+            (["audit-trail", "verify"], "some of them only with --head"),
+            (["audit-trail", "verify"], "for the last record that is one hash"),
+            (["board-pack"], "is checked without its head here: run 'audit-trail verify --head' on it first."),
+        ):
+            with self.subTest(argv=argv, expected=expected):
+                code, stdout, _ = run_cli([*argv, "--help"])
+                self.assertEqual(code, 0)
+                # argparse breaks a line at a hyphen as well.
+                text = " ".join(stdout.split()).replace("- ", "-")
+                self.assertIn(expected, text)
+                self.assertNotIn("approval decisions", text)
+                self.assertNotIn("rewritten in full", text)
 
     def test_export_prints_the_log_without_out(self) -> None:
         code, stdout, _ = run_cli(["audit-trail", "export"])

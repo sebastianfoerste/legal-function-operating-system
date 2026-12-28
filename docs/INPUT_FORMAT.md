@@ -289,20 +289,35 @@ headers that look misspelled.
 What happens to a value:
 
 - It is copied as written. `>1M` stays `>1M`, and the review repeats what `validate` says of it.
-  Nothing is read from a title or a description.
+  Nothing is read from a title or a description. Only the form can differ: white space at either
+  end is cut, every line break is a line feed, and a JSON number can be spelled another way, such
+  as `1.1` for `1.10`.
+- A character that cannot be kept becomes U+FFFD, and the review lists each value with one. That
+  is a NUL, half of a character (an unpaired surrogate) in a JSON export, and a byte that has no
+  character in Windows-1252. In the name of a column it is replaced too, and a note says so. A
+  value that would be copied, or the name of an `x_` column, of more than 131,072 characters is
+  refused.
 - A field that is given in two different ways, or as a list, is copied nowhere and listed as
-  ambiguous. A date that is not written `YYYY-MM-DD` is copied and listed: `03/04/2026` can be
-  March or April.
+  ambiguous with every value. Two columns can do that, and so can a key that a JSON object
+  repeats.
+- A date is a real day written `YYYY-MM-DD`. A complete time can follow it after a `T` or a
+  space: hours and minutes, then if given the seconds with a fraction, and `Z` or an offset, as
+  in `2026-12-01T09:12:00.5+01:00`. Any other value in a date field is copied and listed:
+  `03/04/2026` can be March or April.
 - A decision field the export does not state is written as `TO CHECK`. An empty cell would take
   the default (false or none), which can lower the risk without a word. `validate` and `triage`
   refuse `TO CHECK` in every such field but `type`, where it is a warning, as an unknown type
   is: fill `type` before triage. A missing title stays empty, which both refuse.
-- `sla_breached` is set by legal. It is copied from no column and never marked, and the review
-  names it only where the export has such a column. Where a service level was missed, add a
-  column `sla_breached` with `yes` to the request file by hand. Without it the decision has no
+- `sla_breached` is set by legal. It is copied from no column and never marked, which
+  `import-review.md` says for every export. Where a service level was missed, add a column
+  `sla_breached` with `yes` to the request file by hand. Without it the decision has no
   escalation for the missed level.
 - A cell that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, because a spreadsheet
   would run it as a formula. The review names it.
+- The review also names a value in which one of the four follows a semicolon or a tab, or `=` or
+  `@` follows a line break. A spreadsheet that splits the file at semicolons, as Excel does in a
+  German locale, starts a new cell there. The value is copied as it is, so open the request file
+  as comma-separated.
 - Requests are numbered `REQ-DRAFT-1` and so on; legal gives the register number.
 
 The review and the request file repeat what the export holds, so take personal data out of the

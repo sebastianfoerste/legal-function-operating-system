@@ -142,11 +142,14 @@ as from a shell variable that is not set) is refused by both with exit status 2.
 What is not known is said to be unknown and never counted as zero. A figure without its source
 reads "not measured", and attainment is over the measured requests, with the others counted
 beside it. A request without an approved agent action on record is unknown, so the share is a
-lower bound unless every request has one. The section holds no monetary figure. The SLA breaches
-in the executive summary are the requests flagged `sla_breached` in the request log and can
-differ from the attainment measured from the ledger. In the JSON, `value_report` is `null`
-without a source. [`examples/board-pack-with-outcomes/`](../examples/board-pack-with-outcomes/board-pack.md)
-shows the section.
+lower bound, rounded down, unless every request has one. `board-pack` checks the agent log
+without its head, so a changed record can pass ([when](AUDIT_TRAIL.md#what-verify-finds)): run
+`audit-trail verify LOG --head DIGEST` on it first. The section holds no monetary figure. The
+SLA breaches in the executive summary are the requests flagged `sla_breached` in the request log
+and can differ from the attainment measured from the ledger. In the JSON, `value_report` is
+`null` without a source.
+[`examples/board-pack-with-outcomes/`](../examples/board-pack-with-outcomes/board-pack.md) shows
+the section.
 
 ### All-in-one mode
 
@@ -166,11 +169,11 @@ original flags still work in that mode and are what `make demo` uses:
 | `--shared-space-output PATH` with optional `--approvals PATH` | Requester status JSON, each entry released only by a [share approval](#share-approvals) that covers it |
 | `--fail-on-breach` | Exit status 1 when an SLA is breached |
 
-Every folder an output needs is created. An input file that cannot be read, or an output that
-cannot be written as far as that shows beforehand (a file where a folder is needed, a folder
-where a file is, no permission to create it), stops the command before it prints the pack or
-writes anything. What shows only while writing ends with exit status 2 as well, and what was
-written until then stays.
+Every folder an output needs is created. An input file that cannot be read, a wrong value in the
+ledger or the configuration of the outcome control tower, or an output that cannot be written as
+far as that shows beforehand (a file where a folder is needed, a folder where a file is, no
+permission to create it), stops the command before it prints the pack or writes anything. What
+shows only while writing ends with exit status 2 as well, and what was written until then stays.
 
 ### Exit status
 
