@@ -10,6 +10,7 @@ landscape states from it, so a matrix change that the prose does not follow fail
 import ast
 import contextlib
 import csv
+import dataclasses
 import io
 import json
 import os
@@ -25,11 +26,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from legal_function_os import BoardPack, Decision
 from legal_function_os import outcome_control_tower as tower
 from legal_function_os.bundled import bundled_path
 from legal_function_os.cli import PROG
 from legal_function_os.cli import main as cli_main
-from legal_function_os.policy import default_policy
+from legal_function_os.policy import PolicyError, default_policy, parse_policy
 from legal_function_os.policy_init import run_interview
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -5396,6 +5398,47 @@ SHARE_DIGEST_ENTRY = (
     f"`{SHARE_DIGEST_REFUSAL}`. One that is left out, `null` or empty counts as no digest "
     "recorded. v0.4.0 did not read this key."
 )
+# The entries of #87, which stand on top of Added in this order: how each begins, and a sentence
+# of it. All but the last name what `make demo` writes, which scripts/check_generated.py compares.
+ENTRIES_OF_87 = (
+    (
+        "- Audit trail ([docs/AUDIT_TRAIL.md](docs/AUDIT_TRAIL.md)). ",
+        "`make demo` writes `examples/audit-trail.jsonl`.",
+    ),
+    (
+        "- `legal-function-os request-import` turns an export of a form or ticketing tool ",
+        "`make demo` writes `examples/imported-requests.csv` and its review, "
+        "`examples/import-review.md` and `.json`.",
+    ),
+    (
+        "- Agent registry ([docs/AGENT_REGISTRY.md](docs/AGENT_REGISTRY.md)). ",
+        "`make demo` writes `examples/agent-registry.md` and `.json`, and "
+        "`examples/agent-actions.jsonl`.",
+    ),
+    (
+        "- Board pack: `board-pack --events PATH --config PATH` adds throughput ",
+        "`make demo` writes a pack with the section to `examples/board-pack-with-outcomes/`.",
+    ),
+    (
+        "- [docs/DPA_OVERLAP.md](docs/DPA_OVERLAP.md) records where the DPA clause review here ",
+        "No rule changes, and `tests/test_dpa_overlap.py` holds the note against the playbook.",
+    ),
+)
+# What a request type above U+FFFF meets, by the place that says it.
+TYPES_ABOVE_FFFF = {
+    "CHANGELOG.md": "a request type with a character above U+FFFF as a key of `routing.by_type`, or "
+    "a service level above 9007199254740991. Such a request type in `risk.elevated_types` is "
+    "accepted.",
+    "docs/CUSTOMIZE.md": "no request type with a character above U+FFFF (an emoji, for example) as "
+    "a key of `routing.by_type` and no whole number beyond 9007199254740991. Such a request type "
+    "in `risk.elevated_types` is accepted.",
+}
+PYTHON_CALLERS = (
+    "For Python callers, `Decision` gains the required field `decision_digest`, and `BoardPack` "
+    "gains `policy`, `policy_digest`, `share_approvals` and `value_report`, so code that builds "
+    "one of them itself ends in a `TypeError` until it gives them; `decide()` and "
+    "`build_board_pack()` fill them."
+)
 # The entries of the same day on files a command cannot read and outputs it cannot write.
 FILE_ENTRIES = (
     "One that could not be opened, was not UTF-8 text or was not valid JSON stopped it with exit "
@@ -5531,6 +5574,41 @@ class DigestRecordTest(unittest.TestCase):
                 with self.subTest(digest=digest):
                     self.assertEqual(_all_in_one(arguments), expected)
                     self.assertEqual(space.exists(), expected[0] == 0)
+
+    def test_the_entries_of_87_stand_on_top_of_added(self) -> None:
+        added = _changelog_section("0.5.0").split("### Added", 1)[1].split("\n### ", 1)[0]
+        entries = added.strip().splitlines()
+        for entry, (opening, sentence) in zip(entries, ENTRIES_OF_87, strict=False):
+            with self.subTest(opening):
+                self.assertTrue(entry.startswith(opening), entry[:80])
+                self.assertEqual(entry.count(sentence), 1)
+        self.assertGreater(len(entries), len(ENTRIES_OF_87))
+
+    def test_a_type_above_ffff_is_refused_in_the_routing_table_only(self) -> None:
+        for name, sentence in TYPES_ABOVE_FFFF.items():
+            text = (ROOT / name).read_text(encoding="utf-8")
+            text = _changelog_section("0.5.0") if name == "CHANGELOG.md" else text
+            with self.subTest(name):
+                self.assertEqual(_flat(text).count(sentence), 1)
+        policy = json.loads(bundled_path("default_policy.json").read_text(encoding="utf-8"))
+        policy["risk"]["elevated_types"].append("\U0001f600")
+        self.assertIn("\U0001f600", parse_policy(policy).elevated_types)
+        policy["routing"]["by_type"]["\U0001f600"] = "Privacy"
+        with self.assertRaisesRegex(PolicyError, "routing.by_type.*above U\\+FFFF"):
+            parse_policy(policy)
+
+    def test_the_changelog_names_the_new_required_fields(self) -> None:
+        self.assertEqual(_changelog_section("0.5.0").count(PYTHON_CALLERS), 1)
+        for exported, names in (
+            (Decision, {"decision_digest"}),
+            (BoardPack, {"policy", "policy_digest", "share_approvals", "value_report"}),
+        ):
+            required = {
+                field.name
+                for field in dataclasses.fields(exported)
+                if field.default is dataclasses.MISSING
+            }
+            self.assertLessEqual(names, required, exported.__name__)
 
     def test_the_one_note_ends_the_record(self) -> None:
         self.assertEqual(re.findall(r"^Note \((.+?)\):", self.text, re.M), ["2026-12-24"])
