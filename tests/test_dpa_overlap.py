@@ -73,7 +73,7 @@ IN_BOTH_TABLES = {"subprocessor.flowdown"}
 
 RULE_ID = re.compile(r"[a-z0-9_]+(\.[a-z0-9_<>]+)+")
 CODE = re.compile(r"`([^`]*)`")
-# An installer command, as tests/test_install_docs.py reads one, and the two package names.
+# An installer command, and the two package names.
 INSTALLER = re.compile(
     r"\b(?:pip3?|pipx|pipenv|poetry|pdm|conda)\b[^\n]*\b(?:install|add)\b"
     r"|\buv\s+(?:pip\s+install|tool\s+install|add)\b"
@@ -194,7 +194,7 @@ class NoteTextTest(unittest.TestCase):
         self.assertIn("The repository owner reviews the mapping.", FLAT)
 
     def test_note_installs_neither_package_by_name(self) -> None:
-        # Neither package is claimed to be on PyPI. The scan fires on each such command.
+        # The note maps identifiers and gives no install command. The scan fires on each such command.
         for command in (
             "pip install dpa-review",
             "uv add dpa_review",

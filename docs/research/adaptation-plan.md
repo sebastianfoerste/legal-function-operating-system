@@ -858,6 +858,12 @@ playbook position next to each change, and the evidence next to each resolution.
    `tests/test_install_docs.py` belong to that later release pull request, which precedes
    the publication. Release 0.4.0 keeps both: the README still says "not on PyPI yet", and
    the test stays and now also reads the release notes under `docs/releases/`.
+
+   Note (2026-12-28): the owner asked for the publication on PyPI on this day, after
+   release 0.5.0 had been published on GitHub. Release 0.5.1 is the release for it. Its
+   pull request meets the first two conditions: the README works as the PyPI page, and
+   `tests/test_install_docs.py` and the git-only wording are removed. The last four
+   conditions still have to be met before the upload.
 10. **Visual migration of committed reviewer artifacts** (D4), with print rules (D3).
     **Decided on 2026-11-18**, as recommended at the owner's request:
     - All five renderers moved to the shared tokens, one renderer per commit: the control

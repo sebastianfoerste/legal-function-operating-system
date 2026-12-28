@@ -46,7 +46,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.13 is the version the plugin's .mcp.json pins; 3.15 is the newest supported.
+        # 3.15 is the newest supported and the version the plugin's .mcp.json pins; 3.13 is what
+        # plugin installs up to 0.5.0 pin.
         python-version: ["3.13", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

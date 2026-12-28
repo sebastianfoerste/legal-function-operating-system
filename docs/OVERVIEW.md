@@ -52,9 +52,9 @@ LLM legal skills describe escalation and approval rules in prose. This repo ship
 /plugin marketplace add sebastianfoerste/legal-function-operating-system
 /plugin install legal-function-os@legal-function-os
 
-# Any MCP client (stdio). The plugin's .mcp.json pins Python 3.13; the extra itself
+# Any MCP client (stdio). The plugin's .mcp.json pins Python 3.15; the extra itself
 # runs on Python 3.10 to 3.15 (tested with mcp 1.30.0).
-uvx --python 3.13 --from "legal-function-os[mcp] @ git+https://github.com/sebastianfoerste/legal-function-operating-system" legal-function-os-mcp
+uvx --python 3.15 --from "legal-function-os[mcp]" legal-function-os-mcp
 ```
 
 Tools (all read-only): `triage_requests`, `board_pack`, `dpa_review`, `legal_request_schema`. Input that breaks the request contract is rejected rather than decided. `triage_requests` and `board_pack` name the policy they applied and its digest. The core package stays standard-library-only; `mcp` is an optional extra (`mcp>=1.30,<2`, [ADR 0002](adr/0002-mcp-2x-path.md)). The approval chain comes from `triage_requests`; there is no separate approval-matrix tool. When an agent prepares the `dpa_review` input, it maps the agreement's clauses to the playbook keys first, and the result depends on that mapping, which a human has to check. The [CLI reference](CLI.md#legal-function-os-mcp) has the command.

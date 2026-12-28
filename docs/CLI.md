@@ -210,8 +210,8 @@ does not choose what the process reads. Your own policy applies either to every 
 standard error then), or per call as an inline `policy` object in the format
 `legal-function-os init` writes; an inline policy wins, and one that cannot be applied is
 rejected like any other bad input. It needs the optional extra, which is pinned to
-`mcp>=1.30,<2`; [ADR 0002](adr/0002-mcp-2x-path.md) records why. The package is not on
-PyPI: in a clone, install the extra with `pip install -e ".[mcp]"`; without a clone, run
+`mcp>=1.30,<2`; [ADR 0002](adr/0002-mcp-2x-path.md) records why. Install it
+with `pip install "legal-function-os[mcp]"`, or in a clone with `pip install -e ".[mcp]"`, or run
 the server with the `uvx` command in the [README](../README.md#mcp-server-and-claude-code-plugin).
 
 ## Related

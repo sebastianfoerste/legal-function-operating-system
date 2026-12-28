@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-28
+
+### Added
+
+- The package is prepared for PyPI as `legal-function-os`. The README, `docs/OVERVIEW.md`, `docs/CLI.md` and the message of `legal-function-os-mcp` without its extra give the install by name, and every link and image of the README is absolute, so it also works as the PyPI page. `tests/test_install_docs.py`, which kept an install by name out while the package was not on PyPI, is removed as owner decision 9 provides, and `tests/test_pypi_readme.py` holds the links and the command.
+
+### Changed
+
+- The plugin runs the MCP server on Python 3.15 instead of 3.13. `uvx` needs a uv release that knows Python 3.15; run `uv self update` where it does not find it. The plugin still installs the server from git.
+- The workflows for the site, the dependency audit and the release build run on Python 3.15. The package still supports Python 3.10 to 3.15, and no rule, output or format changes.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added
@@ -254,7 +265,8 @@ All notable changes to this project are recorded here. The format follows
 
 - The deterministic pipeline: intake, risk, priority, routing, SLA, approval matrix, external-counsel decision, escalation and board-pack export.
 
-[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.2.0...v0.3.0
