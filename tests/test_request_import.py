@@ -12,6 +12,7 @@ import contextlib
 import csv
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -291,7 +292,55 @@ class Ambiguous(unittest.TestCase):
             with self.subTest(text=text):
                 row, entry = self.one(description=text)
                 self.assertEqual(row["description"], "'" + text)
-                self.assertIn("as a formula", entry["ambiguous"][0]["reason"])
+                [listed] = entry["ambiguous"]
+                self.assertIn("as a formula; written with an apostrophe", listed["reason"])
+
+    def test_a_formula_behind_a_semicolon_is_named_and_nothing_is_changed(self) -> None:
+        for text in (
+            "ok;=1+1", "ok; +1", "ok;-1", "ok;  @SUM(A1)", 'ok;"=1+1"', 'ok; ""=1+1', "a\tb\t=1", "a\t-1", "a;b;c;=1",
+            "a\n=1+1", 'a\r\n "=1+1"', "a\r@b",
+        ):
+            with self.subTest(text=text):
+                row, entry = self.one(description=text)
+                written = text.replace("\r\n", "\n").replace("\r", "\n")
+                self.assertEqual(row["description"], written)
+                [listed] = entry["ambiguous"]
+                self.assertEqual((listed["field"], listed["column"], listed["value"], listed["copied"]),
+                                 ("description", "description", written, True))
+                self.assertIn("would run a part of it as a formula", listed["reason"])
+        for text in (
+            "line one\n- item\n- item", "a\n+49 30 0000", "a; b", "a;b=1", "a;b;", "a ;, -1", "a-b @ c = d + e", "a\n\nb",
+            "a, =1", "a;'=1", "a: -1", "a;\n- item",
+        ):
+            with self.subTest(text=text):
+                row, entry = self.one(description=text)
+                self.assertEqual((row["description"], entry["ambiguous"]), (text, []))
+
+    def test_a_formula_at_the_start_and_inside_is_named_twice(self) -> None:
+        row, entry = self.one(description="=1;=2")
+        self.assertEqual(row["description"], "'=1;=2")
+        self.assertEqual([e["value"] for e in entry["ambiguous"]], ["=1;=2", "=1;=2"])
+        self.assertIn("a part of it", entry["ambiguous"][0]["reason"])
+        self.assertIn("written with an apostrophe", entry["ambiguous"][1]["reason"])
+
+    def test_a_formula_in_the_name_of_an_own_column_is_noted(self) -> None:
+        notes = of({"title": "T", "x_a;=1+1": "v", "x_b;c": "w"}, {"title": "U", "x_a;=1+1": "v"})["review"]["notes"]
+        self.assertEqual(notes, [
+            "a spreadsheet that splits at semicolons would run a part of the column name x_a;=1+1 as a formula"
+        ])
+
+    def test_the_cells_that_such_a_spreadsheet_sees_are_all_named(self) -> None:
+        # The request file as a reader sees it that splits at semicolons or tabs and ends a row
+        # at every line break: a cell that starts a formula stands in a value that is listed.
+        for character, starts in ((";", "=+-@"), ("\t", "=+-@"), ("\n", "=@")):
+            for start in starts:
+                for before in ("", " ", '"', ' "', '" '):
+                    text = f"a{character}{before}{start}1"
+                    with self.subTest(text=text):
+                        result = of({"title": "T", "description": text})
+                        cells = [cell.strip(' "') for cell in re.split(r"[;\t\n]", result["csv"])]
+                        self.assertTrue(any(cell.startswith(start) for cell in cells))
+                        self.assertEqual(len(result["review"]["requests"][0]["ambiguous"]), 1)
 
 
 class Reading(unittest.TestCase):

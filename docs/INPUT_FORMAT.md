@@ -309,6 +309,10 @@ What happens to a value:
   is: fill `type` before triage. A missing title stays empty, which both refuse.
 - A cell that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, because a spreadsheet
   would run it as a formula. The review names it.
+- The review also names a value in which one of the four follows a semicolon or a tab, or `=` or
+  `@` follows a line break. A spreadsheet that splits the file at semicolons, as Excel does in a
+  German locale, starts a new cell there. The value is copied as it is, so open the request file
+  as comma-separated.
 - Requests are numbered `REQ-DRAFT-1` and so on; legal gives the register number.
 
 The review and the request file repeat what the export holds, so take personal data out of the

@@ -133,6 +133,11 @@ _ISO_DATE = re.compile(
 # A spreadsheet runs a cell that starts with one of these as a formula, and the export holds
 # what anyone typed into a form.
 FORMULA_START = ("=", "+", "-", "@")
+# A spreadsheet that splits the file at semicolons, as a German Excel does, starts a new cell
+# inside a value: after each semicolon, and after a line break, because the quotation marks of
+# the file do not hold for it. One that splits at tabs does it after a tab. A line of a list
+# often starts with a hyphen, so after a line break only "=" and "@" count.
+_FORMULA_INSIDE = re.compile(r"""[;\t][ "]*[=+\-@]|\n[ "]*[=@]""")
 MARKDOWN_VALUE_LENGTH = 200
 # A NUL, at which the CSV reader of some Python versions stops, and half of a character (an
 # unpaired surrogate), which is no text and cannot be written.
@@ -358,6 +363,12 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
             continue
         if name in DATE_FIELDS and not _is_iso_date(text):
             doubt(name, column, text, "not a date written YYYY-MM-DD; check the day and the month", True)
+        if _FORMULA_INSIDE.search(text):
+            doubt(
+                name, column, text,
+                "a spreadsheet that splits at semicolons or tabs would run a part of it as a formula; "
+                "that part is copied as it is", True,
+            )
         if text.startswith(FORMULA_START):
             doubt(
                 name, column, text,
@@ -447,6 +458,11 @@ def build_request_import(export: Export, policy: Policy | None = None) -> dict[s
         name, reason = field_of(column)
         columns.append({"column": column, "field": name, "reason": reason})
     notes = [_kept(note) for note in export.notes]
+    notes += [
+        f"a spreadsheet that splits at semicolons would run a part of the column name {_cut(name)} as a formula"
+        for name in names
+        if _FORMULA_INSIDE.search(name)
+    ]
     skipped = len(export.items) - len(filled)
     if skipped:
         notes.append(f"{_plural(skipped, 'row')} without a value skipped")
