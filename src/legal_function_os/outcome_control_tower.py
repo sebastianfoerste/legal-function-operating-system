@@ -134,11 +134,11 @@ class ServiceCalendar:
             ZoneInfo(timezone)
         except Exception as exc:
             raise ValueError(f"unknown calendar timezone: {timezone}") from exc
-        start = payload.get("workday_start", "09:00")
-        end = payload.get("workday_end", "18:00")
+        start = str(payload.get("workday_start", "09:00"))
+        end = str(payload.get("workday_end", "18:00"))
         try:
             in_order = time.fromisoformat(start) < time.fromisoformat(end)
-        except (TypeError, ValueError) as exc:  # a TypeError also where one of them has an offset
+        except (TypeError, ValueError) as exc:  # a TypeError where only one of them has an offset
             raise ValueError("workday_start and workday_end must use HH:MM") from exc
         if not in_order:
             raise ValueError("workday_end must be after workday_start")

@@ -14,7 +14,7 @@ import codecs
 import json
 import os
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -92,13 +92,17 @@ class JsonObject(dict[str, Any]):
         return self._pairs
 
 
-def parse_json(text: str, every_pair: bool = False) -> Any:
-    """The value of a JSON text, with ``every_pair`` its objects as JsonObject. Raises
-    json.JSONDecodeError when the syntax is wrong and JsonLimitError when it is right and the
-    text is not read all the same."""
+def parse_json(
+    text: str, every_pair: bool = False, parse_float: Callable[[str], Any] | None = None
+) -> Any:
+    """The value of a JSON text, with ``every_pair`` its objects as JsonObject. ``parse_float``
+    is the one of ``json.loads``. Raises json.JSONDecodeError when the syntax is wrong and
+    JsonLimitError when it is right and the text is not read all the same."""
 
     try:
-        value = json.loads(text, object_pairs_hook=JsonObject if every_pair else None)
+        value = json.loads(
+            text, object_pairs_hook=JsonObject if every_pair else None, parse_float=parse_float
+        )
     except json.JSONDecodeError:
         raise
     except RecursionError:

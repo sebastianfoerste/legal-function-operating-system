@@ -33,12 +33,13 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
 from legal_function_os.intake import CSV_SUFFIXES, SPREADSHEET_SUFFIXES, read_csv_text
-from legal_function_os.intake_csv import DELIMITERS, _delimiter, parse_csv
+from legal_function_os.intake_csv import _delimiter, parse_csv
 from legal_function_os.intake_page import ALWAYS_ASKED, NOT_ASKED, clean_text
 from legal_function_os.policy import Policy, default_policy
 from legal_function_os.validation import (
@@ -192,15 +193,13 @@ def _csv_export(text: str, source: str, notes: list[str]) -> Export:
     first = next(iter(text.splitlines()), "")
     if not first.strip():
         raise ImportFormatError(source, ["the first row must name the columns, for example Title,Description"])
-    counts = {delimiter: first.count(delimiter) for delimiter in DELIMITERS}
-    delimiter = max(DELIMITERS, key=lambda each: counts[each])
     # A text that was read as Windows-1252, which its note says, holds U+FFFD only where that
     # code page has no character for a byte.
     for lost in ("\x00", "\ufffd") if notes else ("\x00",):
         text = text.replace(lost, _LOST)
     try:
         # strict: a quotation mark in the wrong place is an error, not a shifted value.
-        rows = list(csv.reader(io.StringIO(text), delimiter=delimiter, strict=True))
+        rows = list(csv.reader(io.StringIO(text), delimiter=_delimiter(first), strict=True))
     except csv.Error as exc:
         raise ImportFormatError(source, [f"not a usable table: {exc}"]) from None
     header = [clean_text(cell) or f"(column {number}, no header)" for number, cell in enumerate(rows[0], 1)]
@@ -218,9 +217,19 @@ def _csv_export(text: str, source: str, notes: list[str]) -> Export:
     return Export(source, tuple(header), tuple(items), (*notes, *_renamed(rows[0])))
 
 
+def _number(text: str) -> float | str:
+    """A JSON number with a point or an exponent, or its text where a float is another number."""
+
+    value = float(text)
+    try:
+        return value if Decimal(repr(value)) == Decimal(text) else text
+    except InvalidOperation:  # an exponent that is too large for a Decimal too
+        return text
+
+
 def _json_export(text: str, source: str) -> Export:
     try:
-        payload = parse_json(text, every_pair=True)
+        payload = parse_json(text, every_pair=True, parse_float=_number)
     except json.JSONDecodeError as exc:
         raise ImportFormatError(source, [f"not valid JSON: {exc}"]) from None
     except JsonLimitError as exc:
@@ -357,7 +366,12 @@ def _import_item(position: int, item: Item) -> tuple[dict[str, str], dict[str, A
             doubt(name, column, text, "looks like the address of a person; give the role or team", False)
             continue
         if name in DATE_FIELDS and not _is_iso_date(text):
-            doubt(name, column, text, "not a date written YYYY-MM-DD; check the day and the month", True)
+            wrong = (
+                "what follows the date is not a complete time; check it"
+                if _is_iso_date(text[:10])
+                else "not a date written YYYY-MM-DD; check the day and the month"
+            )
+            doubt(name, column, text, wrong, True)
         if _FORMULA_INSIDE.search(text):
             doubt(
                 name, column, text,
@@ -512,6 +526,13 @@ def _shown(value: Any) -> str:
     return in_markdown(_cut(" ".join(str(value).split()))).replace("|", "\\|")
 
 
+def _field(name: str) -> str:
+    """The name of a field as code, or as text where a character of it would end the code or
+    the cell, as the name of an own x_ column can."""
+
+    return _shown(name) if "`" in name or "|" in name else f"`{name}`"
+
+
 def _table(header: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     return [*lines, *("| " + " | ".join(row) + " |" for row in rows), ""]
@@ -528,7 +549,7 @@ def _request_section(entry: dict[str, Any]) -> list[str]:
         lines += _table(
             ("Field", "Column", "Value", "Why", "In the request file"),
             [
-                (f"`{each['field']}`", _shown(each["column"]), _shown(each["value"]), each["reason"],
+                (_field(each["field"]), _shown(each["column"]), _shown(each["value"]), each["reason"],
                  "yes" if each["copied"] else "no")
                 for each in entry["ambiguous"]
             ],
@@ -547,7 +568,7 @@ def _request_section(entry: dict[str, Any]) -> list[str]:
     return lines + _table(
         ("Field", "Column", "Value"),
         [
-            (f"`{e['field']}`", _shown(e["column"]),
+            (_field(e["field"]), _shown(e["column"]),
              _shown(e["value"]) + (f" (read as {str(e['read_as']).lower()})" if "read_as" in e else ""))
             for e in entry["mapped"]
         ],
@@ -572,7 +593,7 @@ def render_review_markdown(review: dict[str, Any]) -> str:
     lines += _table(
         ("Column", "Request field", "Why not"),
         [
-            (_shown(c["column"]), f"`{c['field']}`" if c["field"] else "none", _shown(c["reason"] or ""))
+            (_shown(c["column"]), _field(c["field"]) if c["field"] else "none", _shown(c["reason"] or ""))
             for c in review["columns"]
         ],
     )

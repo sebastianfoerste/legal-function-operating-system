@@ -295,7 +295,8 @@ What happens to a value:
 - A character that cannot be kept becomes U+FFFD, and the review lists each value with one. That
   is a NUL, half of a character (an unpaired surrogate) in a JSON export, and a byte that has no
   character in Windows-1252. In the name of a column it is replaced too, and a note says so. A
-  value or the name of an `x_` column of more than 131,072 characters is refused.
+  value that would be copied, or the name of an `x_` column, of more than 131,072 characters is
+  refused.
 - A field that is given in two different ways, or as a list, is copied nowhere and listed as
   ambiguous with every value. Two columns can do that, and so can a key that a JSON object
   repeats.

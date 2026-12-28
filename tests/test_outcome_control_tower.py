@@ -348,6 +348,7 @@ class OutcomeControlTowerTests(unittest.TestCase):
             (RATE, "145"), (RATE, 145.0), (EXTERNAL, "475.0"), (f"{MINUTES}.dpa", 360.9),
             ("stalled_after_business_hours", "16"), ("stalled_after_business_hours", 16.5),
             ("calendar.working_weekdays", ["0", 1.0, 2, 3, 4, 4]),
+            ("calendar.workday_end", "18"), ("calendar.workday_end", 18),
         ):
             with self.subTest(place=place, value=value):
                 tower = build_outcome_control_tower(
@@ -355,6 +356,13 @@ class OutcomeControlTowerTests(unittest.TestCase):
                 )
                 for key in ("requests", "queue_calibration", "kpi_tiles", "executive_summary"):
                     self.assertEqual(tower[key], plain[key])
+        # A whole hour can be given as a number.
+        [ten, *others] = [
+            build_outcome_control_tower(self.requests, self.ledger, changed(self.config, "calendar.workday_start", start))
+            for start in ("10:00", "10", 10)
+        ]
+        self.assertNotEqual(ten["requests"], plain["requests"])
+        self.assertEqual([tower["requests"] for tower in others], [ten["requests"]] * 2)
         # The ends of the range.
         for place, value in (
             (RATE, 0), (RATE, 10**9), (EXTERNAL, -0.0), (EXTERNAL, 10**9), (f"{MINUTES}.dpa", 10**9),

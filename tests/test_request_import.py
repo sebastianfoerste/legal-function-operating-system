@@ -262,7 +262,13 @@ class Ambiguous(unittest.TestCase):
             with self.subTest(text=text):
                 row, entry = self.one(received_date=text)
                 self.assertEqual(row["x_received_date"], text)
-                self.assertEqual([(e["field"], e["copied"]) for e in entry["ambiguous"]], [("x_received_date", True)])
+                [listed] = entry["ambiguous"]
+                self.assertEqual((listed["field"], listed["copied"]), ("x_received_date", True))
+                # The reason names the part that is wrong.
+                self.assertEqual(listed["reason"], (
+                    "what follows the date is not a complete time; check it" if text.startswith("2026-04-03")
+                    else "not a date written YYYY-MM-DD; check the day and the month"
+                ))
         for text in (
             "2026-04-03", "2028-02-29", "2026-04-03T09:12:00Z", "2026-04-03 09:12", "2026-04-03T00:00", "2026-04-03 23:59:59",
             "2026-04-03T09:12Z", "2026-04-03T09:12:00.123456789+01:00", "2026-04-03T09:12:00,5-23:59",
@@ -286,6 +292,20 @@ class Ambiguous(unittest.TestCase):
         row, entry = self.one(personal_data=True, non_eea_transfer=False, id=77)
         self.assertEqual((row["personal_data"], row["non_eea_transfer"], row["x_source_reference"]), ("true", "false", "77"))
         self.assertIs(next(e for e in entry["mapped"] if e["field"] == "personal_data")["read_as"], True)
+
+    def test_a_number_that_a_float_does_not_hold_is_copied_as_its_text(self) -> None:
+        for number, copied in (
+            ("1E400", "1E400"), ("1e-400", "1e-400"), ("12345678901234567.89", "12345678901234567.89"),
+            ("0.12345678901234567890123", "0.12345678901234567890123"), ("1e99999999999999999999", "1e99999999999999999999"),
+            # The same number in the spelling of Python.
+            ("1.10", "1.1"), ("1E2", "100.0"), ("0.1", "0.1"), ("5e-324", "5e-324"), ("0.0", "0.0"),
+            ("9007199254740993", "9007199254740993"),
+        ):
+            with self.subTest(number=number):
+                result = imported(f'[{{"title": "T", "x_n": {number}, "status": [{number}]}}]', "e.json")
+                [entry] = result["review"]["requests"]
+                self.assertEqual((rows(result)[0]["x_n"], entry["ambiguous"]), (copied, []))
+                self.assertEqual(entry["unmapped"][0]["value"].strip('["]'), copied)
 
     def test_a_cell_a_spreadsheet_would_run_is_written_with_an_apostrophe(self) -> None:
         for text in ('=HYPERLINK("https://example.com")', "+1", "-1", "@SUM(A1)"):
@@ -476,6 +496,19 @@ class Report(unittest.TestCase):
         self.assertIn("\\<b>\\*ok\\*\\</b>", text)
         self.assertIn("… (500 characters)", text)
 
+    def test_the_name_of_an_own_column_cannot_add_a_cell_or_end_the_code(self) -> None:
+        text = render_review_markdown(of({"title": "T", "x_a|b": "v", "x_c|d": ["w"], "x_e`<b>f": "u", "x_g": "t"})["review"])
+        for line in (
+            "| x_a\\|b | x_a\\|b |  |",
+            "| x_c\\|d | x_c\\|d |  |",
+            "| x_c\\|d | x_c\\|d | \\[\"w\"\\] | a list or an object, not one value | no |",
+            "| x_a\\|b | x_a\\|b | v |",
+            "| x_e\\`\\<b>f | x_e\\`\\<b>f | u |",
+            "| `x_g` | x_g | t |",
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, text.splitlines())
+
     def test_every_review_says_that_sla_breached_is_set_by_hand(self) -> None:
         for content in ("Title\nT\n", "Title,SLA breached\nT,yes\n", "Title\n"):
             with self.subTest(content):
@@ -537,7 +570,7 @@ class Boundary(unittest.TestCase):
                 imported_names.add((node.module or "").split(".")[0])
         self.assertLessEqual(
             imported_names,
-            {"__future__", "csv", "io", "json", "re", "dataclasses", "datetime", "pathlib", "typing",
+            {"__future__", "csv", "io", "json", "re", "dataclasses", "datetime", "decimal", "pathlib", "typing",
              "legal_function_os"},
         )
 
