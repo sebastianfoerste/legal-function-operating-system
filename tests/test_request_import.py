@@ -476,6 +476,22 @@ class Report(unittest.TestCase):
         self.assertIn("\\<b>\\*ok\\*\\</b>", text)
         self.assertIn("… (500 characters)", text)
 
+    def test_every_review_says_that_sla_breached_is_set_by_hand(self) -> None:
+        for content in ("Title\nT\n", "Title,SLA breached\nT,yes\n", "Title\n"):
+            with self.subTest(content):
+                result = imported(content)
+                [line] = [line for line in render_review_markdown(result["review"]).splitlines() if "`sla_breached`" in line]
+                self.assertIn("`sla_breached` is not taken from an export; legal sets it by hand", line)
+                self.assertNotIn("sla_breached", result["csv"])
+        # What the line says to do is what the decision needs.
+        header, first = build_request_import(load_export())["csv"].splitlines()[:2]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.csv"
+            path.write_text(f"{header},sla_breached\n{first},yes\n{first.replace('-1', '-9', 1)},\n", encoding="utf-8")
+            missed, met = (decide(request) for request in load_requests(str(path)).requests)
+        self.assertEqual(met.escalations, [])
+        self.assertEqual(len(missed.escalations), 1)
+
     def test_the_same_export_gives_the_same_bytes(self) -> None:
         self.assertEqual(build_request_import(load_export()), build_request_import(load_export()))
 
@@ -499,8 +515,10 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out, long = Path(tmp) / "out", Path(tmp) / "long.json"
             long.write_text(json.dumps([{"title": "T" * (csv.field_size_limit() + 1)}]), encoding="utf-8")
-            for argument, message in (("-", "standard input is not read"), (str(Path(tmp) / "no.csv"), "cannot read"),
-                                      (str(Path(tmp) / "no.json"), "cannot read the file"),
+            missing = [str(Path(tmp) / name) for name in ("no.csv", "no.json")]
+            for argument, message in (("-", "standard input is not read"),
+                                      # The file is named once.
+                                      *((path, f"error: {path}: cannot read the file: No such file") for path in missing),
                                       (str(long), "item 1: title: ")):
                 with self.subTest(argument=argument):
                     code, stdout, stderr = run_cli(["request-import", "--input", argument, "--out", str(out)])

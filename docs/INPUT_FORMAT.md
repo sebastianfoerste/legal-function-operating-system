@@ -307,6 +307,10 @@ What happens to a value:
   the default (false or none), which can lower the risk without a word. `validate` and `triage`
   refuse `TO CHECK` in every such field but `type`, where it is a warning, as an unknown type
   is: fill `type` before triage. A missing title stays empty, which both refuse.
+- `sla_breached` is set by legal. It is copied from no column and never marked, which
+  `import-review.md` says for every export. Where a service level was missed, add a column
+  `sla_breached` with `yes` to the request file by hand. Without it the decision has no
+  escalation for the missed level.
 - A cell that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, because a spreadsheet
   would run it as a formula. The review names it.
 - The review also names a value in which one of the four follows a semicolon or a tab, or `=` or

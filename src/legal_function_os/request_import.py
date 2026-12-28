@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
-from legal_function_os.intake import CSV_SUFFIXES, SPREADSHEET_SUFFIXES, InputError, read_csv_text
+from legal_function_os.intake import CSV_SUFFIXES, SPREADSHEET_SUFFIXES, read_csv_text
 from legal_function_os.intake_csv import DELIMITERS, _delimiter, parse_csv
 from legal_function_os.intake_page import ALWAYS_ASKED, NOT_ASKED, clean_text
 from legal_function_os.policy import Policy, default_policy
@@ -255,19 +255,14 @@ def load_export(path: str | None = None) -> Export:
         return _csv_export(text, BUNDLED_SOURCE, [])
     if path.lower().endswith(SPREADSHEET_SUFFIXES):
         raise ImportFormatError(path, ["this is a spreadsheet workbook; save the sheet as CSV and pass the .csv file"])
-    if path.lower().endswith(CSV_SUFFIXES):
-        try:
-            text, notes = read_csv_text(path)
-        except InputError as exc:
-            raise ImportFormatError(path, [str(exc)]) from None
-        return _csv_export(text, path, notes)
+    table = path.lower().endswith(CSV_SUFFIXES)
     try:
-        text = read_utf8(path)
+        text, notes = read_csv_text(path) if table else (read_utf8(path), [])
     except OSError as exc:
         raise ImportFormatError(path, [f"cannot read the file: {exc.strerror or exc}"]) from None
     except UnicodeDecodeError as exc:
         raise ImportFormatError(path, [f"cannot read the file: {not_utf8(exc)}"]) from None
-    return _json_export(text, path)
+    return _csv_export(text, path, notes) if table else _json_export(text, path)
 
 
 # --- Mapping -----------------------------------------------------------------
@@ -591,9 +586,12 @@ def render_review_markdown(review: dict[str, Any]) -> str:
         "the default (false or none), which can lower the risk.",
         "2. Fill `type` as well. `validate` only warns about a type it does not know, and `triage` "
         "then decides without the type's own rules, which can lower the risk.",
-        "3. Go through the ambiguous values and the ones that were not mapped.",
-        f"4. Give each request a register number in place of its `{DRAFT_PREFIX}` id.",
-        "5. Save the file under another name, because another import overwrites it. Then run "
+        "3. `sla_breached` is not taken from an export; legal sets it by hand. Where a service level "
+        "was missed, add a column `sla_breached` with `yes`. Without it the decision has no "
+        "escalation for the missed level.",
+        "4. Go through the ambiguous values and the ones that were not mapped.",
+        f"5. Give each request a register number in place of its `{DRAFT_PREFIX}` id.",
+        "6. Save the file under another name, because another import overwrites it. Then run "
         "`legal-function-os validate`, then `triage`.",
     ]
     return "\n".join(lines) + "\n"
