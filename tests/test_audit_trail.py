@@ -1,8 +1,8 @@
 """The audit trail: a hash-chained log of what the rules decided, and its check.
 
 The log copies the decisions of ``decide`` and adds nothing to them. Its check has to find
-a record that was changed, removed, added or moved, and, with the noted head, a log that
-was rewritten in full with every hash recomputed.
+a record that was changed, removed, added or moved, and, with the noted head, a log whose
+hashes were recomputed from the change to the end.
 """
 
 from __future__ import annotations
@@ -243,9 +243,61 @@ class Tampering(unittest.TestCase):
         self.assertFalse(result["verified"])
         self.assertIn("is not the expected head", said(result))
 
+    def test_hashes_recomputed_from_a_change_to_the_end_are_found_only_by_the_noted_head(self) -> None:
+        # Nothing before the change differs. For the last record it is one line with one hash.
+        for index in range(1, len(self.records)):
+            records = [*self.records]
+            records[index] = {**records[index], "payload": {**records[index]["payload"], "added": True}}
+            lines = [canonical_json(record) for record in rechain(records)]
+            with self.subTest(line=index + 1):
+                self.assertEqual(lines[:index], self.lines[:index])
+                self.assertTrue(self.verify(lines)["verified"])
+                self.assertIn("is not the expected head", said(self.verify(lines, self.head)))
+
+    def test_a_log_of_another_form_is_found_although_every_hash_is_right(self) -> None:
+        # Each has one fault. The hashes and the sequence of all records are right.
+        first, second, *_, last = self.records
+        payload = first["payload"]
+        for name, records, expected in (
+            ("added at the end", [*self.records, last], "1: payload.record_count: the header counts 25 records"),
+            ("no header", self.records[1:], "1: kind: the first record is not the header"),
+            ("a second header", [first, {**second, "kind": "header"}, *self.records[2:]],
+             "2: kind: a header is the first record of a log and stands nowhere else"),
+            ("no count", [{**first, "payload": {**payload, "record_count": "25"}}, *self.records[1:]],
+             "1: payload.record_count: expected a whole number"),
+            ("another schema", [first, {**second, "schema": "another.v1"}, *self.records[2:]], "2: schema: expected"),
+            ("an id that is no text", [first, {**second, "request_id": 7}, *self.records[2:]],
+             "2: request_id: expected a string or null, got 7"),
+        ):
+            numbered = [{**record, "sequence": number} for number, record in enumerate(records, start=1)]
+            with self.subTest(name):
+                result = self.verify([canonical_json(record) for record in rechain(numbered)])
+                self.assertEqual(len(result["problems"]), 1, said(result))
+                self.assertIn(expected, said(result))
+
+    def test_the_first_record_names_no_record_before_it_and_counts_from_one(self) -> None:
+        for change, expected in (
+            ({"previous_hash": self.head}, "1: previous_hash: expected null in the first record"),
+            ({"sequence": True}, "1: sequence: expected 1, got a boolean"),
+        ):
+            content = {**self.records[0], **change}
+            del content["record_hash"]
+            line = canonical_json({**content, "record_hash": canonical_digest(content)})
+            with self.subTest(expected):
+                self.assertIn(expected, said(self.verify([line, *self.lines[1:]])))
+
+    def test_a_record_that_cannot_be_read_leaves_what_follows_unchecked_and_no_head(self) -> None:
+        result = self.verify([*self.lines[:2], "{", *self.lines[3:]])
+        self.assertIn("4: previous_hash: not checked", said(result))
+        result = self.verify([*self.lines[:-1], "{"], self.head)
+        self.assertIsNone(result["head"])
+        self.assertIn("25: the last record could not be read, so the log has no head", said(result))
+
     def test_another_spelling_of_the_same_record_is_found(self) -> None:
         spaced = json.dumps(self.records[1], sort_keys=True, ensure_ascii=False)
-        self.assertIn("2: not the canonical text", said(self.verify([self.lines[0], spaced, *self.lines[2:]])))
+        for line in (spaced, self.lines[1] + " "):
+            result = self.verify([self.lines[0], line, *self.lines[2:]])
+            self.assertIn("2: not the canonical text", said(result))
         # A repeated key: a reader that keeps the first one sees another value.
         doubled = self.lines[1].replace('"kind":"intake"', '"kind":"forged","kind":"intake"')
         self.assertIn("2: not the canonical text", said(self.verify([self.lines[0], doubled, *self.lines[2:]])))

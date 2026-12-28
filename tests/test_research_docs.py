@@ -5424,6 +5424,56 @@ ENTRIES_OF_87 = (
         "No rule changes, and `tests/test_dpa_overlap.py` holds the note against the playbook.",
     ),
 )
+# What the reviews of the prepared release 0.5.0 corrected: a sentence for each limit a user
+# meets, by the place that says it. tests/test_audit_trail.py, tests/test_request_import.py,
+# tests/test_agent_registry.py and tests/test_digests.py hold the behaviour.
+RELEASE_0_5_0_LIMITS = (
+    (
+        "docs/releases/v0.5.0.md",
+        "Run `legal-function-os triage` with the `--input` and the `--policy` of the command that "
+        "reads the approvals; without `--input` it prints the digests of the bundled sample requests.",
+    ),
+    (
+        "docs/CLI.md",
+        "Run `triage` with the same `--input` and `--policy` as the command that reads the approvals, "
+        "because the digest covers the request and the whole policy, even its description.",
+    ),
+    (
+        "docs/releases/v0.5.0.md",
+        "It covers the decision, the deadline, the open question to the business, the whole policy "
+        "and the version of the rules.",
+    ),
+    ("CHANGELOG.md", "any change to a value of the policy, even its description, ends every share approval."),
+    (
+        "docs/releases/v0.5.0.md",
+        "without it, a changed record passes once the hashes from there to the end are recomputed, "
+        "and for the last record that is one hash",
+    ),
+    (
+        "CHANGELOG.md",
+        "Where the hashes from the changed record to the end were recomputed, which for the last "
+        "record is one hash, it finds the change only with `--head`,",
+    ),
+    (
+        "docs/AUDIT_TRAIL.md",
+        "Whoever can edit the file can recompute the hashes from the changed record to the end, and "
+        "without `--head` such a log verifies. For the last record that is one hash.",
+    ),
+    (
+        "docs/releases/v0.5.0.md",
+        "The flag for a missed service level, `sla_breached`, is neither copied nor marked, so add it "
+        "by hand",
+    ),
+    ("CHANGELOG.md", "is set by legal: it is neither copied nor marked, so add it by hand."),
+    ("docs/INPUT_FORMAT.md", "`sla_breached` is set by legal. It is copied from no column and never marked,"),
+    ("docs/releases/v0.5.0.md", "Neither a digest nor a log shows who approved:"),
+    ("CHANGELOG.md", "It is no record that a person approved."),
+    (
+        "docs/AGENT_REGISTRY.md",
+        "A change to the description, the counterparty, the facts or the deadline does not end the "
+        "approval.",
+    ),
+)
 # What a request type above U+FFFF meets, by the place that says it.
 TYPES_ABOVE_FFFF = {
     "CHANGELOG.md": "a request type with a character above U+FFFF as a key of `routing.by_type`, or "
@@ -5574,6 +5624,13 @@ class DigestRecordTest(unittest.TestCase):
                 with self.subTest(digest=digest):
                     self.assertEqual(_all_in_one(arguments), expected)
                     self.assertEqual(space.exists(), expected[0] == 0)
+
+    def test_the_texts_of_the_release_name_the_limits_a_user_meets(self) -> None:
+        for name, sentence in RELEASE_0_5_0_LIMITS:
+            text = (ROOT / name).read_text(encoding="utf-8")
+            text = _changelog_section("0.5.0") if name == "CHANGELOG.md" else text
+            with self.subTest(name, sentence=sentence):
+                self.assertEqual(_flat(text).count(sentence), 1)
 
     def test_the_entries_of_87_stand_on_top_of_added(self) -> None:
         added = _changelog_section("0.5.0").split("### Added", 1)[1].split("\n### ", 1)[0]

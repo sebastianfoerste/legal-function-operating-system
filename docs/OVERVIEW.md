@@ -100,8 +100,9 @@ By [@sebastianfoerste](https://github.com/sebastianfoerste):
     which value differs or when it changed. They are not signatures: whoever can edit a file
     can write a name and copy a digest
     ([ADR 0016](adr/0016-digests-and-share-approvals.md)).
-13. The hashes of the audit trail are not signatures either. A log that was rewritten in full
-    verifies unless its head was noted elsewhere ([AUDIT_TRAIL.md](AUDIT_TRAIL.md)).
+13. The hashes of the audit trail are not signatures either. A log whose hashes were recomputed
+    from a changed record to the end verifies unless its head was noted elsewhere and is given
+    to the check ([AUDIT_TRAIL.md](AUDIT_TRAIL.md)).
 14. The agent registry decides about the actions reported to it. It runs and blocks no agent,
     sees no output and authenticates nobody ([AGENT_REGISTRY.md](AGENT_REGISTRY.md)). The
     AI-assisted share in the board pack is therefore a lower bound.

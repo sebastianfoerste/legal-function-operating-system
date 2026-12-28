@@ -67,7 +67,7 @@ Leave `approval` out until a person has approved.
 | --- | --- |
 | `refused` | The agent is not registered or suspended, was not given the action, or does not handle the type; the risk is above its highest; or the request is not in the input. An approval does not lift a refusal |
 | `awaiting_approval` | Within its limits, but no approval counts yet: none is recorded, its tier is too low, the name or a note of at least 20 visible characters is missing, it names an agent, or its `decision_digest` is not the current one |
-| `approved` | A person at the tier of the permission or a higher one approved it for the request as it is now |
+| `approved` | The file records the approval of a person at the tier of the permission or a higher one, with the current `decision_digest` of the request |
 
 Every action gets one record with its outcome, all reasons and the tier it needs. The header
 carries the digest of the registry. The approver's name and note are not copied. Refused
@@ -85,7 +85,13 @@ every request has a record, and else a lower bound.
 
 - It runs no agent, calls no model and blocks nothing at run time. It decides about actions
   that were reported to it, and it cannot see one nobody reported.
-- It does not see an agent's output. An approval covers the action for the request in its
-  current state, not a particular text.
+- It does not see an agent's output. An approval covers the action for the request, not a
+  particular text.
+- An approval ends when its `decision_digest` is no longer the current one. That digest covers
+  the nine fields the rules read ([ADR 0016](adr/0016-digests-and-share-approvals.md)), the
+  policy and the version of the rules. A change to the description, the counterparty, the facts
+  or the deadline does not end the approval.
+- An approval names neither the agent nor the action. Copied to another action on the same
+  request, it counts there too if its tier is high enough.
 - Names, roles and tiers are not authenticated. Whoever can edit the actions file can write an
   approval into it.
