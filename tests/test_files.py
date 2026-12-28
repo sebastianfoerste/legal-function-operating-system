@@ -118,7 +118,10 @@ class ReadingTests(unittest.TestCase):
             ("[1, null]", []),
             ('{"a": 1, "a": 1}', ["the key 'a'"]),
             ('{"a": 1, "a": 2, "a": 3}', ["the key 'a'"]),
-            ('[[], [{"a": {"b": 1, "c": 2, "b": 3}}]]', ["[1][0].a: the key 'b'"]),
+            ('[[], [{"a": {"b": 1, "c": 2, "b": 3}}]]', ["entry 2 1: a: the key 'b'"]),
+            # Counted from 1 and named after the list, as the other messages on such a file do.
+            ('{"agents": [{}, {"id": 1, "id": 2, "types": [{"a": {"b": 1, "b": 2}}]}]}',
+             ["agent 2: the key 'id'", "agent 2: type 1: a: the key 'b'"]),
             ('{"a": {"b": 1, "b": 2}, "c": 1, "\\u0063": {"": 1, "": 2}}',
              ["the key 'c'", "a: the key 'b'", "c: the key ''"]),
         ):

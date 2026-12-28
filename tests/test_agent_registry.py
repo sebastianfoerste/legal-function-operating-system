@@ -260,12 +260,34 @@ class Outcomes(unittest.TestCase):
             "agent\u2011contract\u2011drafter",
             "agent\u2800contract\u3164dra\u200bfter",  # blanks that are no white space
             "for agent-contract-dra\u3164fter",
+            # What nobody sees can also stand where the hyphens of the id are.
+            "agent\u200bcontract\u200bdrafter",
+            "agent\u2060contract\ufeffdrafter",
+            "agent\u00adcontract\u00addrafter",
+            "Approved by agent\x0bcontract\x0cdrafter",
+            "agent\x85contract\x1cdrafter",
+            "for\u200bagent-contract-drafter\u200bKim",
+            # Written together, or split elsewhere than the id is.
+            "AgentContractDrafter",
+            "agentContractDrafter",
+            "AGENTCONTRACTDRAFTER",
+            "Agent ContractDrafter",
+            "ApprovedByAgentContractDrafter",
+            "agent con-tract drafter",
+            "agent contract drafter\u2122",
+            # Underlined, struck through and in a circle.
+            "a\u0332gent-contract-drafter",
+            "agent contract drafte\u0336r",
+            "agent contract dr\u20ddafter\u0338",
             "\uff21\uff27\uff25\uff2e\uff34-contract-drafter",
             # No agent of the registry, and the form of an id.
             "agent-somebody-else for Kim",
             "\u200bagent_somebody_else",
             "agent\u2212somebody",
             "agent\u2014somebody",
+            "agent\u301csomebody",
+            "agent\u3030somebody",
+            "agent\u30a0somebody",
         ):
             with self.subTest(name=name):
                 self.assertEqual(
@@ -283,11 +305,26 @@ class Outcomes(unittest.TestCase):
             "Agent Contract, Senior Drafter",
             "contract-drafter",
             "Non-agent-somebody",
-            # The stated limit: a Cyrillic letter that looks like a Latin one.
+            "Agent",
+            "Contract Drafter, Agent",
+            # The stated limits: a Cyrillic letter that looks like a Latin one, and an id that is
+            # joined to another word.
             "\u0430gent-contract-drafter",
+            "agentcontractdrafterbot",
+            "reagentcontractdrafter",
         ):
             with self.subTest(name=name):
                 self.assertEqual(self.outcome(approval={"approved_by": name}), ("approved", ""))
+
+    def test_a_digit_belongs_to_the_words_of_an_id(self) -> None:
+        for name in ("Approved by agent 2 drafter", "Agent2Drafter", "agent 2drafter"):
+            with self.subTest(name=name):
+                self.assertTrue(names_agent(name, ["agent-old", "agent-2-drafter"]))
+        for name in ("Agent Drafter", "Agent 3 Drafter", "Agent 2", "Agent Two Drafter"):
+            with self.subTest(name=name):
+                self.assertFalse(names_agent(name, ["agent-old", "agent-2-drafter"]))
+        self.assertFalse(names_agent("Agent Smith", []))
+        self.assertTrue(names_agent("Agent Smith", ["agent-smith"]))
 
     def test_a_name_is_read_the_same_in_every_version_of_python(self) -> None:
         # Unicode 4.0 made U+0221 a letter and U+1D43 a form of the letter a. Later versions add
@@ -453,14 +490,14 @@ class Cli(unittest.TestCase):
             for option, text, old, new, problem in (
                 # Python's reader keeps the last value: the suspended agent would be active.
                 ("--registry", registry, '"status": "suspended"', '"status": "suspended", "status": "active"',
-                 "agents[3]: the key 'status' is given more than once"),
+                 "agent 4: the key 'status' is given more than once"),
                 ("--registry", registry, '"review_clauses": "General Counsel"',
                  '"review_clauses": "General Counsel", "review_clauses": "Reviewer"',
-                 "agents[1].permissions: the key 'review_clauses' is given more than once"),
+                 "agent 2: permissions: the key 'review_clauses' is given more than once"),
                 ("--registry", registry, '"name": ', '"name": "Another", "name": ',
                  "the key 'name' is given more than once"),
                 ("--actions", actions, '"tier": "Reviewer"', '"tier": "Reviewer", "tier": "Board note"',
-                 "actions[0].approval: the key 'tier' is given more than once"),
+                 "action 1: approval: the key 'tier' is given more than once"),
             ):
                 self.assertEqual(text.count(old), 1)
                 file.write_text(text.replace(old, new), encoding="utf-8")

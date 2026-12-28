@@ -111,20 +111,21 @@ def parse_json(text: str, every_pair: bool = False) -> Any:
 
 def repeated_keys(text: str) -> list[str]:
     """Each key that an object of a JSON text gives more than once, with the place of the
-    object, as problems to print. Raises what ``parse_json`` raises."""
+    object, as problems to print. The entries of a list are counted from 1 and named after it:
+    ``agent 2`` is the second one of ``agents``. Raises what ``parse_json`` raises."""
 
     problems: list[str] = []
 
     def look(value: Any, where: str) -> None:
         if isinstance(value, list):
-            for index, inner in enumerate(value):
-                look(inner, f"{where}[{index}]")
+            for number, inner in enumerate(value, start=1):
+                look(inner, f"{where.removesuffix('s') or 'entry'} {number}")
         elif isinstance(value, dict):
             place = f"{where}: " if where else ""
             counts = Counter(key for key, _inner in value.items())
             problems.extend(f"{place}the key {key!r} is given more than once" for key in value if counts[key] > 1)
             for key in value:
-                look(value[key], f"{where}.{key}" if where else key)
+                look(value[key], f"{place}{key}")
 
     look(parse_json(text, every_pair=True), "")
     return problems

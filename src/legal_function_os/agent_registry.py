@@ -96,9 +96,8 @@ _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 # The tables of Unicode 3.2, which every version of Python carries beside its own, so that a
 # name is read the same way in each.
 _UNICODE = unicodedata.ucd_3_2_0
-# The characters of NOT_SEEN that are drawn as a blank and so look like a space: Hangul
-# fillers and an empty Braille pattern.
-_BLANK = re.compile("[\u115f\u1160\u2800]")
+# Where a word starts in a name such as AgentContractDrafter.
+_CAPITAL = re.compile("(?<=[a-z0-9])(?=[A-Z])")
 # The underscore and the dashes of Unicode, without those that NFKC turns into one of these.
 _DASHES = re.compile(
     "[_\u058a\u05be\u1400\u1806\u2010-\u2015\u2053\u2212\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d"
@@ -174,28 +173,35 @@ def registry_digest(registry: AgentRegistry) -> str:
 # --- Names -------------------------------------------------------------------
 
 
-def _words(text: str) -> str:
-    """The words of ``text`` in small letters, with a hyphen before, between and after them."""
+def _words(text: str) -> list[str]:
+    """The words of ``text`` in small letters. Whatever is no letter and no digit ends a word."""
 
-    seen = NOT_SEEN.sub("", text)
-    kept = "".join(char if _UNICODE.category(char)[0] in "LN" else " " for char in seen)
-    return f"-{'-'.join(kept.casefold().split())}-"
+    parted = _CAPITAL.sub(" ", NOT_SEEN.sub(" ", text))
+    kept = "".join(char if _UNICODE.category(char)[0] in "LN" else " " for char in parted)
+    return kept.casefold().split()
 
 
 def names_agent(name: str, agent_ids: Iterable[str]) -> bool:
     """Whether ``name`` is the name of an agent and so not the one of a person.
 
-    It is when the words of one of ``agent_ids`` stand in it in their order and next to each
-    other, whatever is between them, or when it starts with ``agent-``. Letter case, the
-    characters nobody sees and forms such as full-width letters make no difference. A letter
-    that only looks like another one, such as a Cyrillic one, is not recognised.
+    It is when some of its words, next to each other and written together, are one of
+    ``agent_ids`` without its hyphens, or when it starts with ``agent-``. So a sign, a space or
+    a character nobody sees between the letters of an id makes no difference, and neither do
+    letter case and forms such as full-width letters. Not recognised are a letter that only
+    looks like another one, such as a Cyrillic one, and an id that is joined to another word.
     """
 
     folded = _UNICODE.normalize("NFKC", name)
     if _DASHES.sub("-", NOT_SEEN.sub("", folded)).casefold().strip().startswith("agent-"):
         return True
-    readings = (_words(folded), _words(_BLANK.sub(" ", folded)))
-    return any(f"-{agent_id}-" in reading for agent_id in agent_ids for reading in readings)
+    words = _words(folded)
+    ids = {agent_id.replace("-", "") for agent_id in agent_ids}
+    longest = max(map(len, ids), default=0)  # an id has no more words than letters
+    return any(
+        "".join(words[start:end]) in ids
+        for start in range(len(words))
+        for end in range(start + 1, min(start + longest, len(words)) + 1)
+    )
 
 
 # --- Reading -----------------------------------------------------------------

@@ -79,11 +79,12 @@ actions are reported and do not fail the run. The log has the format and the che
 ### When a name is an agent's
 
 `approved_by` names an agent when it holds the words of a registered `agent_id` in their order
-and next to each other, whatever signs or spaces are between them, or when it starts with
-`agent-`. Upper case, characters nobody sees and forms such as full-width letters make no
-difference. So `agent_contract_drafter` and "Approved by agent contract drafter" name an agent,
-and "Agent Smith" is a person as long as no `agent-smith` is registered. An action approved in
-the name of an agent is not refused: it waits for the approval of a person.
+and next to each other, whatever signs or spaces are between them or none at all, or when it
+starts with `agent-`. Upper case, characters nobody sees and forms such as full-width letters
+make no difference. So `agent_contract_drafter`, `AgentContractDrafter` and "Approved by agent
+contract drafter" name an agent, and "Agent Smith" is a person as long as no `agent-smith` is
+registered. An action approved in the name of an agent is not refused: it waits for the approval
+of a person.
 
 ## In the board pack
 
@@ -100,4 +101,5 @@ every request has a record, and else a lower bound.
   current state, not a particular text.
 - Names, roles and tiers are not authenticated. Whoever can edit the actions file can write an
   approval into it. Letters that only look like those of an `agent_id`, such as Cyrillic ones,
-  are not recognised, so an agent's name written with them counts as a person's.
+  are not recognised, and neither is an `agent_id` joined to another word, such as
+  `agentcontractdrafterbot`. An agent's name written like that counts as a person's.
