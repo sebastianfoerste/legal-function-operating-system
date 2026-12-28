@@ -7,18 +7,91 @@ import unittest
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 from legal_function_os.cli import main as cli_main
 from legal_function_os.design_tokens import PRINT_CSS, TOKENS_CSS
 from legal_function_os.outcome_control_tower import (
     ServiceCalendar,
+    _parse_utc,
     build_outcome_control_tower,
     kpi_status_text,
     render_outcome_html,
     render_outcome_markdown,
 )
+from tests.test_policy import run_cli
 
 ROOT = Path(__file__).resolve().parents[1]
+RATES = "value_assumptions.internal_role_hourly_cost_eur"
+RATE = f"{RATES}.Legal Counsel"
+EXTERNAL = "value_assumptions.external_reference_hourly_rate_eur"
+MINUTES = "value_assumptions.baseline_effort_minutes_by_request_type"
+UP_TO = "must be a number from 0 to 1,000,000,000"
+HALF = "contains an unpaired surrogate, which is not a character"
+CLOCK = "workday_start and workday_end must use HH:MM"
+ZERO_TO_SIX = "working_weekdays must be a number from 0 to 6"
+# Where a wrong value stands in the config, or in the ledger, and what is said of it.
+WRONG_CONFIG: tuple[tuple[str, Any, str], ...] = (
+    ("calendar", [], "calendar must be a JSON object"),
+    ("calendar", None, "calendar must be a JSON object"),
+    ("calendar.workday_start", 9, CLOCK),
+    ("calendar.workday_start", "9am", CLOCK),
+    ("calendar.workday_end", "18:00+01:00", CLOCK),
+    ("calendar.workday_end", "09:00", "workday_end must be after workday_start"),
+    ("calendar.working_weekdays", 5, "working_weekdays must be a JSON array"),
+    ("calendar.working_weekdays", [], "working_weekdays must contain values from 0 to 6"),
+    ("calendar.working_weekdays", [0, None], ZERO_TO_SIX),
+    ("calendar.working_weekdays", [float("inf")], ZERO_TO_SIX),
+    ("calendar.working_weekdays", [7], ZERO_TO_SIX),
+    ("calendar.excluded_dates", None, "excluded_dates must be a JSON array"),
+    ("stalled_after_business_hours", float("inf"), "stalled_after_business_hours must be a number from 1 to"),
+    ("stalled_after_business_hours", [16], "stalled_after_business_hours must be a number from 1 to"),
+    ("stalled_after_business_hours", 0, "stalled_after_business_hours must be a number from 1 to"),
+    ("value_assumptions", ["currency"], "value_assumptions must be a JSON object"),
+    ("value_assumptions.currency", "\ud800", f"value_assumptions.currency {HALF}"),
+    (RATES, [], f"{RATES} must be a JSON object"),
+    (RATES, None, f"{RATES} must be a JSON object"),
+    (RATES, {"Privacy Counsel": 1}, "non-negative rates including default_internal_role"),
+    (RATE, None, f"{RATE} {UP_TO}"),
+    (RATE, [145], f"{RATE} {UP_TO}"),
+    (RATE, True, f"{RATE} {UP_TO}"),
+    (RATE, -1, f"{RATE} {UP_TO}"),
+    (RATE, 10**400, f"{RATE} {UP_TO}"),
+    (RATE, float("nan"), f"{RATE} {UP_TO}"),
+    (RATE, "Infinity", f"{RATE} {UP_TO}"),
+    (EXTERNAL, 10**400, f"{EXTERNAL} {UP_TO}"),
+    (EXTERNAL, 10**9 + 1, f"{EXTERNAL} {UP_TO}"),
+    (EXTERNAL, {}, f"{EXTERNAL} {UP_TO}"),
+    (EXTERNAL, -0.5, f"{EXTERNAL} {UP_TO}"),
+    (MINUTES, [], f"{MINUTES} must be a JSON object"),
+    (f"{MINUTES}.dpa", float("inf"), f"{MINUTES}.dpa {UP_TO}"),
+    (f"{MINUTES}.dpa", "six hours", f"{MINUTES}.dpa {UP_TO}"),
+    (f"{MINUTES}.dpa", -1, f"{MINUTES}.dpa {UP_TO}"),
+)
+WRONG_LEDGER: tuple[tuple[str, Any, str], ...] = (
+    ("as_of_utc", "9999-12-31T23:59:59Z", "as_of_utc must lie in the years 1900 to 2999"),
+    ("as_of_utc", 2026, "as_of_utc must be an ISO-8601 timestamp"),
+    ("events", {}, "event ledger must contain at least one event"),
+    ("events.0.occurred_at_utc", "0001-01-01T00:00:00+23:00",
+     "EVT-1001-01.occurred_at_utc must lie in the years 1900 to 2999"),
+    ("events.1.effort_minutes", 10**400, f"event EVT-1001-02 effort_minutes {UP_TO}"),
+    ("events.1.effort_minutes", True, "event EVT-1001-02 effort_minutes must be a non-negative integer"),
+    ("events.1.effort_minutes", 1.5, "event EVT-1001-02 effort_minutes must be a non-negative integer"),
+    ("events.1.note", "\ud800", f"events[1].note {HALF}"),
+)
+
+
+def changed(payload: dict[str, Any], place: str, value: Any) -> dict[str, Any]:
+    """A copy of ``payload`` with ``value`` at a place such as ``events.0.note``."""
+
+    payload = deepcopy(payload)
+    *way, last = (int(step) if step.isdigit() else step for step in place.split("."))
+    inner: Any = payload
+    for step in way:
+        inner = inner[step]
+    inner[last] = value
+    return payload
 
 
 class OutcomeControlTowerTests(unittest.TestCase):
@@ -252,6 +325,86 @@ class OutcomeControlTowerTests(unittest.TestCase):
             if row["first_response_business_hours"] is not None:
                 met = row["first_response_business_hours"] <= row["response_target_business_hours"]
                 self.assertEqual(row["response_sla"], "met" if met else "breached", row["request_id"])
+
+    def test_a_wrong_value_is_refused_with_its_field(self) -> None:
+        for wrong, refused in (
+            (WRONG_CONFIG, lambda place, value: (self.ledger, changed(self.config, place, value))),
+            (WRONG_LEDGER, lambda place, value: (changed(self.ledger, place, value), self.config)),
+        ):
+            for place, value, message in wrong:
+                with self.subTest(place=place, value=str(value)[:20]):
+                    with self.assertRaises(ValueError) as caught:
+                        build_outcome_control_tower(self.requests, *refused(place, value))
+                    self.assertIn(message, str(caught.exception))
+        # Two events of one moment are read in the order of their ids.
+        ledger = changed(self.ledger, "events.1.event_id", 7)
+        ledger["events"][1]["occurred_at_utc"] = ledger["events"][0]["occurred_at_utc"]
+        with self.assertRaisesRegex(ValueError, "REQ-1001 event_id must be text in every event"):
+            build_outcome_control_tower(self.requests, ledger, self.config)
+
+    def test_what_was_read_as_a_number_still_is(self) -> None:
+        plain = build_outcome_control_tower(self.requests, self.ledger, self.config)
+        for place, value in (
+            (RATE, "145"), (RATE, 145.0), (EXTERNAL, "475.0"), (f"{MINUTES}.dpa", 360.9),
+            ("stalled_after_business_hours", "16"), ("stalled_after_business_hours", 16.5),
+            ("calendar.working_weekdays", ["0", 1.0, 2, 3, 4, 4]),
+        ):
+            with self.subTest(place=place, value=value):
+                tower = build_outcome_control_tower(
+                    self.requests, self.ledger, changed(self.config, place, value)
+                )
+                for key in ("requests", "queue_calibration", "kpi_tiles", "executive_summary"):
+                    self.assertEqual(tower[key], plain[key])
+        # The ends of the range.
+        for place, value in (
+            (RATE, 0), (RATE, 10**9), (EXTERNAL, -0.0), (EXTERNAL, 10**9), (f"{MINUTES}.dpa", 10**9),
+            ("stalled_after_business_hours", 1), ("stalled_after_business_hours", 10**9),
+        ):
+            with self.subTest(place=place, value=value):
+                build_outcome_control_tower(self.requests, self.ledger, changed(self.config, place, value))
+        for day, taken in (
+            ("1899-12-31", False), ("1900-01-01", True), ("2999-12-31", True), ("3000-01-01", False)
+        ):
+            with self.subTest(day=day):
+                if taken:
+                    self.assertEqual(_parse_utc(f"{day}T12:00:00Z", "at").date().isoformat(), day)
+                else:
+                    with self.assertRaisesRegex(ValueError, "at must lie in the years"):
+                        _parse_utc(f"{day}T12:00:00Z", "at")
+
+    def test_every_command_refuses_a_wrong_value_before_it_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out, config, ledger = Path(tmp) / "out", Path(tmp) / "config.json", Path(tmp) / "ledger.json"
+
+            def refused(message: str) -> None:
+                files = ["--events", str(ledger), "--config", str(config), "--out", str(out)]
+                old = ["--events-input", str(ledger), "--outcome-config", str(config), "--outcome-output", str(out)]
+                for argv, lead in (
+                    (["board-pack", *files], "error: invalid"),
+                    (["control-tower", *files], "error: invalid"),
+                    ([*old, "--out", str(out)], "Invalid"),
+                ):
+                    with self.subTest(argv[0], message=message):
+                        code, stdout, stderr = run_cli(argv)
+                        self.assertEqual((code, stdout, out.exists()), (2, "", False))
+                        self.assertEqual(stderr, f"{lead} outcome control tower input: {message}\n")
+
+            for place, value, message in (
+                (RATES, [], f"{RATES} must be a JSON object"),
+                (EXTERNAL, 10**400, f"{EXTERNAL} {UP_TO}"),
+                (EXTERNAL, float("inf"), f"{EXTERNAL} {UP_TO}"),
+            ):
+                config.write_text(json.dumps(changed(self.config, place, value)), encoding="utf-8")
+                ledger.write_text(json.dumps(self.ledger), encoding="utf-8")
+                refused(message)
+            config.write_text(json.dumps(self.config), encoding="utf-8")
+            ledger.write_text(json.dumps(changed(self.ledger, "events.1.note", "\ud800")), encoding="utf-8")
+            refused(f"events[1].note {HALF}")
+            # What nobody thought of does not end in a traceback either.
+            ledger.write_text(json.dumps(self.ledger), encoding="utf-8")
+            for error in (AttributeError, OverflowError, ZeroDivisionError, IndexError, TypeError, RecursionError):
+                with mock.patch("legal_function_os.cli.build_outcome_control_tower", side_effect=error("words")):
+                    refused("words")
 
     def test_cli_requires_all_outcome_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

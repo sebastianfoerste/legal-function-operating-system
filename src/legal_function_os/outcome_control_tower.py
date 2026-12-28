@@ -6,13 +6,14 @@ import html
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from legal_function_os.canonical import UNPAIRED_SURROGATE, canonical_problems
 from legal_function_os.capacity_simulator import _effort_points
 from legal_function_os.design_tokens import PRINT_CSS, TOKENS_CSS
 from legal_function_os.policy import Policy
@@ -66,6 +67,10 @@ ALLOWED_TRANSITIONS_V2 = {
 # What a tower output holds for a ledger of each format. The v2 output is the v1 output
 # plus the count of requests closed without completion.
 OUTPUT_SCHEMAS = {LEDGER_SCHEMA: OUTPUT_SCHEMA, LEDGER_SCHEMA_V2: OUTPUT_SCHEMA_V2}
+# A rate, an effort or a threshold above this is a mistake. Far above it a sum has no value.
+MAX_NUMBER = 1_000_000_000
+# The years a time of the ledger can lie in. The last day of the calendar has no next one.
+FIRST_YEAR, LAST_YEAR = 1900, 2999
 
 
 def ledger_schema_for(events: Iterable[Mapping[str, Any]]) -> str:
@@ -80,6 +85,28 @@ def ledger_schema_for(events: Iterable[Mapping[str, Any]]) -> str:
     return LEDGER_SCHEMA
 
 
+def _expect(value: Any, kind: type, field: str) -> Any:
+    """``value`` where it is of the ``kind`` (dict or list), or ValueError with its field."""
+
+    if not isinstance(value, kind):
+        raise ValueError(f"{field} must be a JSON {'object' if kind is dict else 'array'}")
+    return value
+
+
+def _number(
+    value: Any, read: Callable[[Any], Any], field: str, low: int = 0, high: int = MAX_NUMBER
+) -> Any:
+    """``value`` as ``read`` (float or int) gives it, or ValueError with its field."""
+
+    try:
+        number = math.nan if isinstance(value, bool) else read(value)
+    except (TypeError, ValueError, OverflowError):
+        number = math.nan
+    if not low <= number <= high:  # and NaN lies nowhere
+        raise ValueError(f"{field} must be a number from {low} to {high:,}")
+    return number
+
+
 def _parse_utc(value: str, field: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -87,6 +114,8 @@ def _parse_utc(value: str, field: str) -> datetime:
         raise ValueError(f"{field} must be an ISO-8601 timestamp") from exc
     if parsed.tzinfo is None:
         raise ValueError(f"{field} must include a timezone")
+    if not FIRST_YEAR <= parsed.year <= LAST_YEAR:
+        raise ValueError(f"{field} must lie in the years {FIRST_YEAR} to {LAST_YEAR}")
     return parsed
 
 
@@ -105,20 +134,21 @@ class ServiceCalendar:
             ZoneInfo(timezone)
         except Exception as exc:
             raise ValueError(f"unknown calendar timezone: {timezone}") from exc
-        start = str(payload.get("workday_start", "09:00"))
-        end = str(payload.get("workday_end", "18:00"))
+        start = payload.get("workday_start", "09:00")
+        end = payload.get("workday_end", "18:00")
         try:
-            start_time = time.fromisoformat(start)
-            end_time = time.fromisoformat(end)
-        except ValueError as exc:
+            in_order = time.fromisoformat(start) < time.fromisoformat(end)
+        except (TypeError, ValueError) as exc:  # a TypeError also where one of them has an offset
             raise ValueError("workday_start and workday_end must use HH:MM") from exc
-        if end_time <= start_time:
+        if not in_order:
             raise ValueError("workday_end must be after workday_start")
-        weekdays = tuple(int(day) for day in payload.get("working_weekdays", [0, 1, 2, 3, 4]))
-        if not weekdays or any(day < 0 or day > 6 for day in weekdays):
+        days = _expect(payload.get("working_weekdays", [0, 1, 2, 3, 4]), list, "working_weekdays")
+        if not days:
             raise ValueError("working_weekdays must contain values from 0 to 6")
+        weekdays = tuple(_number(day, int, "working_weekdays", 0, 6) for day in days)
+        dates = _expect(payload.get("excluded_dates", []), list, "excluded_dates")
         try:
-            excluded = frozenset(date.fromisoformat(str(item)) for item in payload.get("excluded_dates", []))
+            excluded = frozenset(date.fromisoformat(str(item)) for item in dates)
         except ValueError as exc:
             raise ValueError("excluded_dates must contain ISO dates") from exc
         return cls(timezone, start, end, weekdays, excluded)
@@ -164,9 +194,7 @@ KPI_TARGETS = {
 def _kpi_targets(config: dict[str, Any]) -> dict[str, float | int]:
     """The optional ``kpi_targets`` of the outcome config, checked."""
 
-    targets = config.get("kpi_targets", {})
-    if not isinstance(targets, dict):
-        raise ValueError("kpi_targets must be a JSON object")
+    targets = _expect(config.get("kpi_targets", {}), dict, "kpi_targets")
     unknown = sorted(set(targets) - set(KPI_TARGETS))
     if unknown:
         raise ValueError(f"kpi_targets has an unknown KPI: {', '.join(unknown)}")
@@ -274,7 +302,7 @@ def _validate_inputs(
     if config.get("schema") != CONFIG_SCHEMA:
         raise ValueError(f"outcome config schema must be {CONFIG_SCHEMA}")
     as_of = _parse_utc(str(ledger.get("as_of_utc", "")), "as_of_utc")
-    calendar = ServiceCalendar.from_dict(dict(config.get("calendar", {})))
+    calendar = ServiceCalendar.from_dict(_expect(config.get("calendar", {}), dict, "calendar"))
     if any(not request.get("id") for request in requests):
         raise ValueError("every request requires an ID")
     request_ids = {str(request["id"]) for request in requests}
@@ -283,6 +311,11 @@ def _validate_inputs(
     events = ledger.get("events")
     if not isinstance(events, list) or not events:
         raise ValueError("event ledger must contain at least one event")
+    # The output repeats both parts, and such text cannot be written to a file.
+    for part, copied in (("events", events), ("value_assumptions", config.get("value_assumptions"))):
+        for where, reason in canonical_problems(copied, part):
+            if reason == UNPAIRED_SURROGATE:
+                raise ValueError(f"{where} {reason}")
 
     seen_ids: set[str] = set()
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -319,8 +352,13 @@ def _validate_inputs(
             )
         last_timestamp[request_id] = occurred_at
         effort_minutes = raw.get("effort_minutes", 0)
-        if not isinstance(effort_minutes, int) or effort_minutes < 0:
+        if (
+            isinstance(effort_minutes, bool)
+            or not isinstance(effort_minutes, int)
+            or effort_minutes < 0
+        ):
             raise ValueError(f"event {event_id} effort_minutes must be a non-negative integer")
+        _number(effort_minutes, int, f"event {event_id} effort_minutes")
         event = dict(raw)
         event["_occurred_at"] = occurred_at
         grouped[request_id].append(event)
@@ -330,7 +368,10 @@ def _validate_inputs(
         raise ValueError(f"event ledger is missing requests: {', '.join(missing)}")
 
     for request_id, request_events in grouped.items():
-        request_events.sort(key=lambda event: (event["_occurred_at"], event["event_id"]))
+        try:
+            request_events.sort(key=lambda event: (event["_occurred_at"], event["event_id"]))
+        except TypeError:
+            raise ValueError(f"{request_id} event_id must be text in every event") from None
         state: str | None = None
         waiting = False
         for event in request_events:
@@ -390,21 +431,22 @@ def build_outcome_control_tower(
     v2 = ledger_schema == LEDGER_SCHEMA_V2
     state_types = STATE_EVENTS_V2 if v2 else STATE_EVENTS
     targets = _kpi_targets(config)
-    value = dict(config.get("value_assumptions", {}))
-    role_rates = {str(role): float(rate) for role, rate in value.get("internal_role_hourly_cost_eur", {}).items()}
+    value = dict(_expect(config.get("value_assumptions", {}), dict, "value_assumptions"))
+
+    def by_name(key: str, read: Callable[[Any], Any]) -> dict[str, Any]:
+        field = f"value_assumptions.{key}"
+        listed = _expect(value.get(key, {}), dict, field)
+        return {str(name): _number(each, read, f"{field}.{name}") for name, each in listed.items()}
+
+    role_rates: dict[str, float] = by_name("internal_role_hourly_cost_eur", float)
     default_role = str(value.get("default_internal_role", "Legal Counsel"))
-    if default_role not in role_rates or any(rate < 0 for rate in role_rates.values()):
+    if default_role not in role_rates:
         raise ValueError("value assumptions require non-negative rates including default_internal_role")
-    external_rate = float(value.get("external_reference_hourly_rate_eur", 0))
-    baseline_minutes = {
-        str(request_type): int(minutes)
-        for request_type, minutes in value.get("baseline_effort_minutes_by_request_type", {}).items()
-    }
-    if external_rate < 0 or any(minutes < 0 for minutes in baseline_minutes.values()):
-        raise ValueError("value assumptions must be non-negative")
-    stalled_after = int(config.get("stalled_after_business_hours", 16))
-    if stalled_after < 1:
-        raise ValueError("stalled_after_business_hours must be positive")
+    rate_key = "external_reference_hourly_rate_eur"
+    external_rate = _number(value.get(rate_key, 0), float, f"value_assumptions.{rate_key}")
+    baseline_minutes: dict[str, int] = by_name("baseline_effort_minutes_by_request_type", int)
+    stalled_key = "stalled_after_business_hours"
+    stalled_after = _number(config.get(stalled_key, 16), int, stalled_key, 1)
 
     request_rows: list[dict[str, Any]] = []
     queue_effort: dict[str, dict[str, float]] = defaultdict(

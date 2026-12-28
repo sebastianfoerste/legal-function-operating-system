@@ -223,6 +223,26 @@ def _read_side_input(path: str, what: str) -> Any:
     raise _Failure(2)
 
 
+def _outcome_tower(
+    requests: list[dict[str, Any]],
+    ledger: Any,
+    config: Any,
+    policy: Policy,
+    refusal: str = "error: invalid",
+) -> dict[str, Any]:
+    """The outcome control tower. A ledger or a config it cannot use ends in words.
+
+    The tower names the field of a wrong value itself, in a ValueError. The other errors are
+    for a value that nobody thought of.
+    """
+
+    try:
+        return build_outcome_control_tower(requests, ledger, config, policy)
+    except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError, RecursionError) as exc:
+        print(f"{refusal} outcome control tower input: {exc}", file=sys.stderr)
+        raise _Failure(2) from None
+
+
 def _check_outputs(folders: list[str | None], files: list[str | None] | None = None) -> None:
     """Refuse an output that cannot be written before anything is."""
 
@@ -390,10 +410,7 @@ def _value_report(
     if args.events is not None:
         ledger = _read_json(args.events, "service event ledger")
         config = _read_json(args.config, "outcome configuration")
-        try:
-            tower = build_outcome_control_tower(requests, ledger, config, policy)
-        except (ValueError, KeyError, TypeError) as exc:
-            raise _error(f"invalid outcome control tower input: {exc}") from None
+        tower = _outcome_tower(requests, ledger, config, policy)
     if args.agent_log is not None:
         text = _read_log(args.agent_log, "agent action log")
         try:
@@ -610,10 +627,7 @@ def _control_tower(args: argparse.Namespace) -> int:
     requests, _ = _load_valid_requests(args.input, policy)
     ledger = _read_json(events_path, "service event ledger")
     config = _read_json(config_path, "outcome configuration")
-    try:
-        tower = build_outcome_control_tower(requests, ledger, config, policy)
-    except (ValueError, KeyError, TypeError) as exc:
-        raise _error(f"invalid outcome control tower input: {exc}") from None
+    tower = _outcome_tower(requests, ledger, config, policy)
     if args.out:
         for path in write_outcome_artifacts(tower, Path(args.out)).values():
             print(f"wrote {path}", file=sys.stderr)
@@ -1238,10 +1252,9 @@ def _legacy_main(argv: list[str]) -> int:
     dpa_documents: list[dict[str, Any]] = []
     approvals: dict[str, dict[str, Any]] | None = None
     scenario_payloads: Any = None
-    event_ledger: Any = None
-    outcome_config: Any = None
+    tower: dict[str, Any] | None = None
     outcome_args = (args.events_input, args.outcome_config, args.outcome_output)
-    # Read before anything is written, so a file that cannot be read leaves no outputs.
+    # Before anything is written, so a file that cannot be used leaves no outputs.
     try:
         if args.dpa_input:
             dpa_documents = _load_dpa_documents(args.dpa_input)
@@ -1251,8 +1264,9 @@ def _legacy_main(argv: list[str]) -> int:
         if args.capacity_scenarios and args.capacity_output:
             scenario_payloads = _read_side_input(args.capacity_scenarios, "capacity simulation")
         if all(outcome_args):
-            event_ledger = _read_side_input(args.events_input, "outcome control tower")
-            outcome_config = _read_side_input(args.outcome_config, "outcome control tower")
+            ledger = _read_side_input(args.events_input, "outcome control tower")
+            config = _read_side_input(args.outcome_config, "outcome control tower")
+            tower = _outcome_tower(requests, ledger, config, policy, "Invalid")
         _check_outputs(
             [
                 args.out,
@@ -1323,19 +1337,14 @@ def _legacy_main(argv: list[str]) -> int:
             encoding="utf-8",
         )
 
-    if any(outcome_args):
-        if not all(outcome_args):
-            print(
-                "--events-input, --outcome-config, and --outcome-output must be supplied together.",
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            tower = build_outcome_control_tower(requests, event_ledger, outcome_config, policy)
-            write_outcome_artifacts(tower, Path(args.outcome_output))
-        except (ValueError, KeyError, TypeError) as exc:
-            print(f"Invalid outcome control tower input: {exc}", file=sys.stderr)
-            return 2
+    if tower is not None:
+        write_outcome_artifacts(tower, Path(args.outcome_output))
+    elif any(outcome_args):
+        print(
+            "--events-input, --outcome-config, and --outcome-output must be supplied together.",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.approval_matrix_output:
         write_approval_matrix(

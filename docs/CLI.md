@@ -164,11 +164,11 @@ original flags still work in that mode and are what `make demo` uses:
 | `--shared-space-output PATH` with optional `--approvals PATH` | Requester status JSON, each entry released only by a [share approval](#share-approvals) that covers it |
 | `--fail-on-breach` | Exit status 1 when an SLA is breached |
 
-Every folder an output needs is created. An input file that cannot be read, or an output that
-cannot be written as far as that shows beforehand (a file where a folder is needed, a folder
-where a file is, no permission to create it), stops the command before it prints the pack or
-writes anything. What shows only while writing ends with exit status 2 as well, and what was
-written until then stays.
+Every folder an output needs is created. An input file that cannot be read, a wrong value in the
+ledger or the configuration of the outcome control tower, or an output that cannot be written as
+far as that shows beforehand (a file where a folder is needed, a folder where a file is, no
+permission to create it), stops the command before it prints the pack or writes anything. What
+shows only while writing ends with exit status 2 as well, and what was written until then stays.
 
 ### Exit status
 
