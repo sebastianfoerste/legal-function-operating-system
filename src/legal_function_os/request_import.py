@@ -123,7 +123,13 @@ FILE_FIELDS = (
     RECEIVED,
 )
 DATE_FIELDS = (RECEIVED, "deadline")
-_ISO_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}\S*)?")
+# YYYY-MM-DD, alone or with a complete ISO 8601 time: hours and minutes, seconds and a fraction
+# if given, Z or an offset if given. Python's own reader takes other forms in each version.
+_ISO_DATE = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
+    r"(?:[T ](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:[.,][0-9]+)?)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9])?)?)?"
+)
 # A spreadsheet runs a cell that starts with one of these as a formula, and the export holds
 # what anyone typed into a form.
 FORMULA_START = ("=", "+", "-", "@")
@@ -298,7 +304,7 @@ def _is_iso_date(text: str) -> bool:
     if not match:
         return False
     try:
-        date.fromisoformat(match.group(1))
+        date(*map(int, match.groups()))
     except ValueError:
         return False
     return True

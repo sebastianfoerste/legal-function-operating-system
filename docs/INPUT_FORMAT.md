@@ -298,8 +298,11 @@ What happens to a value:
   value or the name of an `x_` column of more than 131,072 characters is refused.
 - A field that is given in two different ways, or as a list, is copied nowhere and listed as
   ambiguous with every value. Two columns can do that, and so can a key that a JSON object
-  repeats. A date that is not written `YYYY-MM-DD` is copied and listed: `03/04/2026` can be
-  March or April.
+  repeats.
+- A date is a real day written `YYYY-MM-DD`. A complete time can follow it after a `T` or a
+  space: hours and minutes, then if given the seconds with a fraction, and `Z` or an offset, as
+  in `2026-12-01T09:12:00.5+01:00`. Any other value in a date field is copied and listed:
+  `03/04/2026` can be March or April.
 - A decision field the export does not state is written as `TO CHECK`. An empty cell would take
   the default (false or none), which can lower the risk without a word. `validate` and `triage`
   refuse `TO CHECK` in every such field but `type`, where it is a warning, as an unknown type

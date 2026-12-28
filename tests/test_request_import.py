@@ -248,12 +248,25 @@ class Ambiguous(unittest.TestCase):
                 self.assertEqual(len(result["review"]["requests"][0]["ambiguous"]), 2)
 
     def test_a_date_not_written_the_iso_way_is_copied_and_named(self) -> None:
-        for text in ("03/04/2026", "3.4.2026", "2026-02-30", "next week", "20260403"):
+        times = (
+            "T09", "T24:00", "T09:60", "T09:12:60", "T9:12", "T0912", "T09:12:00.", "T09:12.5", "T09:12z", "t09:12",
+            "T09:12+24:00", "T09:12+01:60", "T09:12+1", "T09:12+01:00Z", "T09:12 +01:00", "T09:12 UTC", "  09:12",
+            " 99:99zz", "T09:12 and more", "T09:12Z\nmore", "T",
+        )
+        for text in (
+            "03/04/2026", "3.4.2026", "2026-02-30", "2026-02-29", "2026-00-10", "2026-13-01", "0000-01-01", "next week",
+            "20260403", "2026-W14-5", "2026-4-3", "\uff12\uff10\uff12\uff16-04-03", "2026-02-30T09:12",
+            *(f"2026-04-03{time}" for time in times),
+        ):
             with self.subTest(text=text):
                 row, entry = self.one(received_date=text)
                 self.assertEqual(row["x_received_date"], text)
                 self.assertEqual([(e["field"], e["copied"]) for e in entry["ambiguous"]], [("x_received_date", True)])
-        for text in ("2026-04-03", "2026-04-03T09:12:00Z", "2026-04-03 09:12"):
+        for text in (
+            "2026-04-03", "2028-02-29", "2026-04-03T09:12:00Z", "2026-04-03 09:12", "2026-04-03T00:00", "2026-04-03 23:59:59",
+            "2026-04-03T09:12Z", "2026-04-03T09:12:00.123456789+01:00", "2026-04-03T09:12:00,5-23:59",
+            "2026-04-03T09:12:00.000+0100", "2026-04-03 09:12:00+00",
+        ):
             with self.subTest(text=text):
                 self.assertEqual(self.one(received_date=text)[1]["ambiguous"], [])
 
