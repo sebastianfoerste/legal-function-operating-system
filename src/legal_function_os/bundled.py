@@ -13,6 +13,7 @@ from __future__ import annotations
 import codecs
 import json
 import os
+from collections import Counter
 from collections.abc import Iterable
 from importlib import resources
 from pathlib import Path
@@ -87,6 +88,42 @@ def parse_json(text: str) -> Any:
         raise JsonLimitError(_TOO_LONG) from None
     check_limits(value)
     return value
+
+
+class _Object(dict[str, Any]):
+    """A JSON object that knows which of its keys were given more than once."""
+
+    repeated: tuple[str, ...] = ()
+
+
+def _object(pairs: list[tuple[str, Any]]) -> _Object:
+    item = _Object(pairs)
+    counts = Counter(key for key, _ in pairs)
+    item.repeated = tuple(key for key, count in counts.items() if count > 1)
+    return item
+
+
+def repeated_keys(text: str) -> list[str]:
+    """Each key that an object of a JSON text gives more than once, with the place of the
+    object, as problems to print. For a text that ``parse_json`` reads.
+
+    Python's reader keeps the last of the values and drops the others without a word.
+    """
+
+    problems: list[str] = []
+
+    def look(value: Any, where: str) -> None:
+        if isinstance(value, list):
+            for index, inner in enumerate(value):
+                look(inner, f"{where}[{index}]")
+        elif isinstance(value, _Object):
+            place = f"{where}: " if where else ""
+            problems.extend(f"{place}the key {key!r} is given more than once" for key in value.repeated)
+            for key, inner in value.items():
+                look(inner, f"{where}.{key}" if where else key)
+
+    look(json.loads(text, object_pairs_hook=_object), "")
+    return problems
 
 
 def unwritable(folders: Iterable[str | None], files: Iterable[str | None] = ()) -> str | None:

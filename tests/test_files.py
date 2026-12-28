@@ -19,6 +19,7 @@ from legal_function_os.bundled import (
     bundled_path,
     check_limits,
     parse_json,
+    repeated_keys,
     unwritable,
 )
 from legal_function_os.policy import default_policy
@@ -110,6 +111,20 @@ class ReadingTests(unittest.TestCase):
             with mock.patch.object(bundled.json, "loads", side_effect=raised):
                 with self.assertRaisesRegex(JsonLimitError, words):
                     parse_json("1")
+
+    def test_a_key_given_more_than_once_is_found_with_its_place(self) -> None:
+        for text, places in (
+            ('{"a": 1, "b": [{"a": 1}, {"a": 1}], "c": {"a": 1}}', []),
+            ("[1, null]", []),
+            ('{"a": 1, "a": 1}', ["the key 'a'"]),
+            ('{"a": 1, "a": 2, "a": 3}', ["the key 'a'"]),
+            ('[[], [{"a": {"b": 1, "c": 2, "b": 3}}]]', ["[1][0].a: the key 'b'"]),
+            ('{"a": {"b": 1, "b": 2}, "c": 1, "\\u0063": {"": 1, "": 2}}',
+             ["the key 'c'", "a: the key 'b'", "c: the key ''"]),
+        ):
+            with self.subTest(text):
+                self.assertEqual(repeated_keys(text), [f"{place} is given more than once" for place in places])
+        self.assertEqual(repeated_keys(nested(MAX_NESTING)), [])
 
     def test_every_command_names_the_file_and_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
