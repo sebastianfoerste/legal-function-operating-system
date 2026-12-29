@@ -9,12 +9,14 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from legal_function_os.capacity_simulator import _effort_points
 from legal_function_os.design_tokens import PRINT_CSS, TOKENS_CSS
+from legal_function_os.iso_times import read_clock, read_date, read_moment
 from legal_function_os.json_values import expect, number, whole_characters
 from legal_function_os.policy import Policy
 from legal_function_os.rules import decide
@@ -85,7 +87,7 @@ def ledger_schema_for(events: Iterable[Mapping[str, Any]]) -> str:
 
 def _parse_utc(value: str, field: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = read_moment(value)
     except ValueError as exc:
         raise ValueError(f"{field} must be an ISO-8601 timestamp") from exc
     if parsed.tzinfo is None:
@@ -113,7 +115,7 @@ class ServiceCalendar:
         start = str(payload.get("workday_start", "09:00"))
         end = str(payload.get("workday_end", "18:00"))
         try:
-            in_order = time.fromisoformat(start) < time.fromisoformat(end)
+            in_order = read_clock(start) < read_clock(end)
         except (TypeError, ValueError) as exc:  # a TypeError where only one of them has an offset
             raise ValueError("workday_start and workday_end must use HH:MM") from exc
         if not in_order:
@@ -124,33 +126,33 @@ class ServiceCalendar:
         weekdays = tuple(number(day, int, "working_weekdays", 0, 6) for day in days)
         dates = expect(payload.get("excluded_dates", []), list, "excluded_dates")
         try:
-            excluded = frozenset(date.fromisoformat(str(item)) for item in dates)
+            excluded = frozenset(read_date(str(item)) for item in dates)
         except ValueError as exc:
             raise ValueError("excluded_dates must contain ISO dates") from exc
         return cls(timezone, start, end, weekdays, excluded)
 
+    @cached_property
+    def _workday(self) -> tuple[time, time]:
+        return read_clock(self.workday_start), read_clock(self.workday_end)
+
     @property
     def minutes_per_day(self) -> int:
-        start = datetime.combine(date.min, time.fromisoformat(self.workday_start))
-        end = datetime.combine(date.min, time.fromisoformat(self.workday_end))
+        start, end = (datetime.combine(date.min, clock) for clock in self._workday)
         return int((end - start).total_seconds() // 60)
 
     def business_minutes(self, start: datetime, end: datetime) -> int:
         if end < start:
             raise ValueError("business-time interval ends before it starts")
         zone = ZoneInfo(self.timezone)
+        opens, closes = self._workday
         local_start = start.astimezone(zone)
         local_end = end.astimezone(zone)
         current = local_start.date()
         total_seconds = 0.0
         while current <= local_end.date():
             if current.weekday() in self.working_weekdays and current not in self.excluded_dates:
-                day_start = datetime.combine(
-                    current, time.fromisoformat(self.workday_start), tzinfo=zone
-                )
-                day_end = datetime.combine(
-                    current, time.fromisoformat(self.workday_end), tzinfo=zone
-                )
+                day_start = datetime.combine(current, opens, tzinfo=zone)
+                day_end = datetime.combine(current, closes, tzinfo=zone)
                 overlap_start = max(local_start, day_start)
                 overlap_end = min(local_end, day_end)
                 if overlap_end > overlap_start:
