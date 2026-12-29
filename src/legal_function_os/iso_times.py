@@ -2,8 +2,9 @@
 
 Python's own ``fromisoformat`` takes other forms in each version: 3.10 refuses ``+0100`` and a
 fraction of one digit, and only 3.14 and later take ``24:00``. The functions here take every
-form that at least one of the versions 3.10 to 3.15 takes, with the value it has there, or the
-one of the newest version where two differ. So a file is read under all of them or under none.
+form that at least one of the versions 3.10 to 3.15 takes, with the value it has there. The
+versions differ in one value: 3.11, 3.12 and 3.14 drop an offset of less than a second, and
+here it counts, as in 3.13 and 3.15. So a file is read under all of them or under none.
 Some of the forms are no ISO 8601. ``tests/test_iso_times.py`` lists them with their values.
 """
 

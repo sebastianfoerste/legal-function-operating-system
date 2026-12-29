@@ -38,7 +38,12 @@ class CapacityScenario:
         if not capacities:
             raise ValueError("queue_capacity_points must name at least one queue")
         # The output repeats all three, and such text cannot be written to a file.
-        whole_characters({"name": name, "label": label, "queue_capacity_points": capacities})
+        whole_characters({"name": name, "label": label})
+        queue_points: dict[str, int] = {}
+        for queue, points in capacities.items():
+            field = f"queue_capacity_points.{quoted(printable(str(queue)))}"
+            whole_characters(queue, field)
+            queue_points[str(queue)] = number(points, int, field)
 
         def slots(field: str) -> int:
             return max(0, number(payload.get(field, 0), int, field, -math.inf))
@@ -46,10 +51,7 @@ class CapacityScenario:
         return cls(
             name=name,
             label=label,
-            queue_capacity_points={
-                str(queue): number(points, int, f"queue_capacity_points.{queue}")
-                for queue, points in capacities.items()
-            },
+            queue_capacity_points=queue_points,
             gc_approval_slots=slots("gc_approval_slots"),
             external_counsel_slots=slots("external_counsel_slots"),
         )

@@ -118,6 +118,14 @@ class CapacitySimulationTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 build_capacity_simulation(self.requests, scenarios)
             self.assertEqual(str(caught.exception), f"{where}label must be text")
+        # So is the name of a queue: the message stays on one line and holds no terminal escape.
+        for queue, points, words in (
+            ("Q\nerror: x\x1b[31m", -1, f'"Q\\nerror: x\\u001b[31m" {UP_TO}'),
+            ("Q\nerror: x\ud800", 3, f'"Q\\nerror: x\\\\ud800" {HALF}'),
+        ):
+            with self.assertRaises(ValueError) as caught:
+                build_capacity_simulation(self.requests, changed(self.scenarios, f"1.{QUEUES}", {queue: points}))
+            self.assertEqual(str(caught.exception), f"{SECOND}{QUEUES}.{words}")
 
     def test_what_was_read_before_still_is(self):
         def built(place, value):

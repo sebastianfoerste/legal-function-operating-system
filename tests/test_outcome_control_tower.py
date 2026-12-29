@@ -139,6 +139,14 @@ class OutcomeControlTowerTests(unittest.TestCase):
 
         self.assertEqual(calendar.business_minutes(start, end), 180)
 
+    def test_each_end_of_the_working_day_keeps_its_own_offset(self) -> None:
+        calendar = ServiceCalendar.from_dict({"workday_start": "09:00+02:00", "workday_end": "18:00+01:00"})
+        monday, tuesday = (_parse_utc(f"2026-07-0{day}T00:00:00Z", "at") for day in (6, 7))
+
+        self.assertEqual(calendar.minutes_per_day, 600)
+        # The calendar's own time zone counts for both ends, so these are nine hours.
+        self.assertEqual(calendar.business_minutes(monday, tuesday), 540)
+
     def test_unknown_request_and_invalid_transition_fail(self) -> None:
         unknown = deepcopy(self.ledger)
         unknown["events"][0]["request_id"] = "REQ-UNKNOWN"

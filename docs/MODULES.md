@@ -126,8 +126,8 @@ tower reads both formats, and its output for a v1 ledger is unchanged. The
 shows the count. In both formats a time has to lie in the years 1900 to 2999, and an effort is
 at most 1,000,000,000 minutes. Times and the calendar are read alike under every Python
 version, in each form that one of Python 3.10 to 3.15 knows: `2026-07-06T07:00:00Z`,
-`2026-07-06T07:00:00.5+0100`, `20260706T070000Z`, a week date such as `2026-W28-1T07:00Z`, and
-`24:00` for the midnight that ends a day.
+`2026-07-06T07:00:00.5+0100`, `20260706T070000Z`, a week date such as `2026-W28-1T07:00Z`, and,
+for a time of the ledger, `24:00` as the midnight that ends the day.
 
 Context: the
 [2025 Thomson Reuters Legal Department Operations Index](https://legal.thomsonreuters.com/en/insights/reports/legal-department-operations-index)
