@@ -285,6 +285,46 @@ class CliPolicyFlag(unittest.TestCase):
             pack = json.loads((out / "board-pack.json").read_text(encoding="utf-8"))
             self.assertEqual(pack["decisions"][0]["queue"], "Data Protection")
 
+    def test_the_capacity_simulation_and_the_control_tower_apply_the_policy(self):
+        raw = copy.deepcopy(RAW)
+        raw["routing"]["by_type"]["commercial_contract"] = "Deals"
+        for level in raw["sla"].values():
+            level["response_hours"] = 1
+        scenarios, ledger, config = (
+            str(DATA / name) for name in ("capacity_scenarios.json", "service_events.json", "outcome_config.json")
+        )
+
+        def queues(simulation):
+            return {row["queue"] for scenario in simulation["scenarios"] for row in scenario["queue_capacity"]}
+
+        def attained(tower):
+            return tower["executive_summary"]["response_sla_attainment"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self.write(tmp, "policy.json", raw)
+
+            def printed(*argv):
+                code, stdout, _ = run_cli([*argv, "--policy", policy, "--format", "json"])
+                self.assertEqual(code, 0)
+                return json.loads(stdout)
+
+            simulation = printed("capacity", "--scenarios", scenarios)
+            tower = printed("control-tower", "--events", ledger, "--config", config)
+            report = printed("board-pack", "--events", ledger, "--config", config)["value_report"]
+            code, _, _ = run_cli(
+                ["--quiet", "--policy", policy, "--out", tmp, "--capacity-scenarios", scenarios, "--capacity-output", tmp]
+                + ["--events-input", ledger, "--outcome-config", config, "--outcome-output", tmp]
+            )
+            self.assertEqual(code, 0)
+            written = [
+                json.loads((Path(tmp) / f"legal-{name}.json").read_text(encoding="utf-8"))
+                for name in ("capacity-simulation", "outcome-control-tower")
+            ]
+        self.assertIn("Deals", queues(simulation))
+        self.assertEqual(attained(tower), 0.375)  # with the default policy 0.875
+        self.assertEqual(report["response_sla"]["attainment"], 0.375)
+        self.assertEqual(written, [simulation, tower])
+
     def test_the_bundled_requests_do_not_fit_a_policy_with_other_bands(self):
         with tempfile.TemporaryDirectory() as tmp:
             policy = self.write(tmp, "policy.json", custom_raw())

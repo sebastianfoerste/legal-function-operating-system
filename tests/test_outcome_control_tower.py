@@ -38,13 +38,17 @@ WRONG_CONFIG: tuple[tuple[str, Any, str], ...] = (
     ("calendar.workday_start", 9, CLOCK),
     ("calendar.workday_start", "9am", CLOCK),
     ("calendar.workday_end", "18:00+01:00", CLOCK),
+    ("calendar.workday_end", "24:01", CLOCK),
     ("calendar.workday_end", "09:00", "workday_end must be after workday_start"),
+    ("calendar.workday_end", "24:00", "workday_end must be after workday_start"),
     ("calendar.working_weekdays", 5, "working_weekdays must be a JSON array"),
     ("calendar.working_weekdays", [], "working_weekdays must contain values from 0 to 6"),
     ("calendar.working_weekdays", [0, None], ZERO_TO_SIX),
     ("calendar.working_weekdays", [float("inf")], ZERO_TO_SIX),
     ("calendar.working_weekdays", [7], ZERO_TO_SIX),
     ("calendar.excluded_dates", None, "excluded_dates must be a JSON array"),
+    ("calendar.excluded_dates", ["2026-1-1"], "excluded_dates must contain ISO dates"),
+    ("calendar.excluded_dates", [None], "excluded_dates must contain ISO dates"),
     ("stalled_after_business_hours", float("inf"), "stalled_after_business_hours must be a number from 1 to"),
     ("stalled_after_business_hours", [16], "stalled_after_business_hours must be a number from 1 to"),
     ("stalled_after_business_hours", 0, "stalled_after_business_hours must be a number from 1 to"),
@@ -71,7 +75,10 @@ WRONG_CONFIG: tuple[tuple[str, Any, str], ...] = (
 )
 WRONG_LEDGER: tuple[tuple[str, Any, str], ...] = (
     ("as_of_utc", "9999-12-31T23:59:59Z", "as_of_utc must lie in the years 1900 to 2999"),
+    ("as_of_utc", "2999-12-31T24:00Z", "as_of_utc must lie in the years 1900 to 2999"),
     ("as_of_utc", 2026, "as_of_utc must be an ISO-8601 timestamp"),
+    ("as_of_utc", "2026-07-17T16:00:00z", "as_of_utc must be an ISO-8601 timestamp"),
+    ("as_of_utc", "20260717T160000", "as_of_utc must include a timezone"),
     ("events", {}, "event ledger must contain at least one event"),
     ("events.0.occurred_at_utc", "0001-01-01T00:00:00+23:00",
      "EVT-1001-01.occurred_at_utc must lie in the years 1900 to 2999"),
@@ -131,6 +138,14 @@ class OutcomeControlTowerTests(unittest.TestCase):
         end = datetime.fromisoformat("2026-07-13T09:00:00+00:00")
 
         self.assertEqual(calendar.business_minutes(start, end), 180)
+
+    def test_each_end_of_the_working_day_keeps_its_own_offset(self) -> None:
+        calendar = ServiceCalendar.from_dict({"workday_start": "09:00+02:00", "workday_end": "18:00+01:00"})
+        monday, tuesday = (_parse_utc(f"2026-07-0{day}T00:00:00Z", "at") for day in (6, 7))
+
+        self.assertEqual(calendar.minutes_per_day, 600)
+        # The calendar's own time zone counts for both ends, so these are nine hours.
+        self.assertEqual(calendar.business_minutes(monday, tuesday), 540)
 
     def test_unknown_request_and_invalid_transition_fail(self) -> None:
         unknown = deepcopy(self.ledger)
@@ -379,6 +394,37 @@ class OutcomeControlTowerTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "at must lie in the years"):
                         _parse_utc(f"{day}T12:00:00Z", "at")
+
+    def test_a_time_is_read_alike_under_every_python_version(self) -> None:
+        # Python's own reader refuses some of these in 3.10, some up to 3.13 and some from 3.14 on.
+        def built(place: str, value: Any) -> dict[str, Any]:
+            calendar = place.startswith("calendar.")
+            ledger = self.ledger if calendar else changed(self.ledger, place, value)
+            config = changed(self.config, place, value) if calendar else self.config
+            return build_outcome_control_tower(self.requests, ledger, config)
+
+        for place, plain, others in (
+            ("as_of_utc", "2026-07-17T16:00:00Z", ("20260717T160000Z", "2026-07-17T16:00:00,0Z", "2026-07-17T16:00.0Z")),
+            ("as_of_utc", "2026-07-18T00:00:00+02:00", ("2026-07-17T24:00:00+02:00", "2026-W29-5T24+0200")),
+            ("events.0.occurred_at_utc", "2026-07-06T00:00:00Z", ("2026-07-05T24:00:00Z", "20260706T00Z", "2026-07-06T00:00.0Z")),
+            ("calendar.workday_start", "00:00", ("0000", "24:00", "00:00.0")),
+            ("calendar.workday_end", "17:30", ("1730", "17:30:00.0", "17:30.0")),
+            ("calendar.excluded_dates", ["2026-07-10", "2026-07-13"], (["20260710", "2026W291"], ["2026-W28-5", "2026-W29"])),
+        ):
+            expected = built(place, plain)
+            for value in others:
+                with self.subTest(place=place, value=value):
+                    tower = built(place, value)
+                    # The output repeats the text of an event and of the working day as it was given.
+                    *_, key = place.split(".")
+                    holder: dict[str, Any] = {key: value}
+                    if key == "occurred_at_utc":
+                        holder = next(row for row in tower["requests"] if row["request_id"] == "REQ-1001")["timeline"][0]
+                    elif key in ("workday_start", "workday_end"):
+                        holder = tower["calendar"]
+                    self.assertEqual(holder[key], value)
+                    holder[key] = plain
+                    self.assertEqual(tower, expected)
 
     def test_every_command_refuses_a_wrong_value_before_it_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

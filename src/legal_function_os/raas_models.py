@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import date
 from typing import Any, Literal
+
+from legal_function_os.iso_times import read_date
 
 RAAS_INPUT_SCHEMA = "legal-function-os.raas-deal-input.v1"
 
@@ -265,7 +266,7 @@ def _optional_date(value: dict[str, Any], field: str) -> None:
         return
     raw = _require_string(value, field)
     try:
-        date.fromisoformat(raw)
+        read_date(raw)
     except ValueError as exc:
         raise ValueError(f"{field} must use YYYY-MM-DD format") from exc
 

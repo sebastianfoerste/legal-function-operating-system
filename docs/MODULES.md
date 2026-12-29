@@ -103,7 +103,9 @@ same synthetic portfolio across alternative queue, GC-approval, and
 external-counsel assumptions. It makes backlog and constraint trade-offs visible
 without executing a staffing decision or external instruction. Its decision brief
 identifies each binding queue, approval, or coordination constraint and the minimum
-illustrative uplift required to clear it.
+illustrative uplift required to clear it. Each scenario needs a `name` and the points of at
+least one queue under `queue_capacity_points`; `label`, `gc_approval_slots` and
+`external_counsel_slots` can be left out, and no number may be above 1,000,000,000.
 
 The [outcome control tower](../examples/legal-outcome-control-tower.md) (a service-delivery
 dashboard: forecast versus observed outcomes) adds observed service-delivery evidence
@@ -122,7 +124,10 @@ completed work, not against the resolution target and not as stalled
 tower reads both formats, and its output for a v1 ledger is unchanged. The
 [output for the bundled v2 example](../examples/service-event-ledger-v2/legal-outcome-control-tower.md)
 shows the count. In both formats a time has to lie in the years 1900 to 2999, and an effort is
-at most 1,000,000,000 minutes.
+at most 1,000,000,000 minutes. Times and the calendar are read alike under every Python
+version, in each form that one of Python 3.10 to 3.15 knows: `2026-07-06T07:00:00Z`,
+`2026-07-06T07:00:00.5+0100`, `20260706T070000Z`, a week date such as `2026-W28-1T07:00Z`, and,
+for a time of the ledger, `24:00` as the midnight that ends the day.
 
 Context: the
 [2025 Thomson Reuters Legal Department Operations Index](https://legal.thomsonreuters.com/en/insights/reports/legal-department-operations-index)
@@ -259,6 +264,8 @@ src/legal_function_os/
   decision_table.py        everything a policy decides, as a table to sign off
   policy_coverage.py       outcomes of the rules a policy cannot reach
   canonical.py             canonical JSON and its SHA-256, for every new digest
+  iso_times.py             reads a date, a clock time or a moment alike under every Python
+  json_values.py           checks of one value of a JSON input: its type, number and characters
   visible_text.py          white space and invisible characters of a policy text spelled out,
                            its Markdown escapes, and the characters a reader sees counted
   intake_page.py           intake page: question files, the saved request, the page

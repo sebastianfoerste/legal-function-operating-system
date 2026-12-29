@@ -497,6 +497,13 @@ class RaaSDealDeskTests(unittest.TestCase):
                 }
             )
 
+    def test_the_signing_date_is_read_alike_under_every_python_version(self):
+        for day in ("2026-08-14", "20260814", "2026-W33-5", None):  # Python 3.10 itself reads only the first
+            self.assertEqual(validate_raas_deal({**DEAL, "requested_signing_date": day})["requested_signing_date"], day)
+        for day in ("2026-8-14", "14.08.2026", "2026-08-32", "2026-08-14T00:00"):
+            with self.assertRaisesRegex(ValueError, "requested_signing_date must use YYYY-MM-DD format"):
+                validate_raas_deal({**DEAL, "requested_signing_date": day})
+
     def test_cli_malformed_input_exits_two(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             bad_input = Path(tmp_dir) / "bad.json"
