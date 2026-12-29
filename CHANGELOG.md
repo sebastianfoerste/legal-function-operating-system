@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-29
+
 ### Fixed
 
 - Capacity simulation: a wrong value in the scenario file, such as a list in place of `queue_capacity_points`, an infinite number or half of a character in a name, ended `capacity` and the all-in-one command in a traceback and exit status 1, which stands for a missed SLA under `--fail-on-breach`. Other wrong values were refused without the name of the scenario or the field. In both cases the all-in-one command had printed and written the board pack by then. Such a value is now refused with exit status 2 and a message that names the scenario and the field, before anything is printed or written: `error: invalid capacity simulation input: scenario 2 (protected_focus_model): gc_approval_slots must be a number of at most 1,000,000,000`. `true` or `false` in place of a number, a number above 1,000,000,000 and a `name` or a `label` that is not text, such as `null` or a number, were accepted without a word and are refused too. A file with none of these gives the same output as before.
@@ -270,7 +272,8 @@ All notable changes to this project are recorded here. The format follows
 
 - The deterministic pipeline: intake, risk, priority, routing, SLA, approval matrix, external-counsel decision, escalation and board-pack export.
 
-[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.3.0...v0.4.0
