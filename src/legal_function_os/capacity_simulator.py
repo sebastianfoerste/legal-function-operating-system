@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from legal_function_os.canonical import printable
+from legal_function_os.json_values import expect, number, whole_characters
 from legal_function_os.policy import Policy
 from legal_function_os.rules import Decision, decide
+from legal_function_os.visible_text import quoted
 
 SCHEMA = "legal-function-os.capacity-simulation.v1"
 
@@ -28,19 +32,40 @@ class CapacityScenario:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "CapacityScenario":
-        capacities = {
-            str(queue): int(points)
-            for queue, points in payload.get("queue_capacity_points", {}).items()
-        }
-        if not capacities or any(points < 0 for points in capacities.values()):
-            raise ValueError("queue_capacity_points must contain non-negative capacities")
+        name = expect(payload.get("name"), str, "name")
+        label = expect(payload.get("label", name), str, "label")
+        capacities = expect(payload.get("queue_capacity_points", {}), dict, "queue_capacity_points")
+        if not capacities:
+            raise ValueError("queue_capacity_points must name at least one queue")
+        # The output repeats all three, and such text cannot be written to a file.
+        whole_characters({"name": name, "label": label, "queue_capacity_points": capacities})
+
+        def slots(field: str) -> int:
+            return max(0, number(payload.get(field, 0), int, field, -math.inf))
+
         return cls(
-            name=str(payload["name"]),
-            label=str(payload.get("label", payload["name"])),
-            queue_capacity_points=capacities,
-            gc_approval_slots=max(0, int(payload.get("gc_approval_slots", 0))),
-            external_counsel_slots=max(0, int(payload.get("external_counsel_slots", 0))),
+            name=name,
+            label=label,
+            queue_capacity_points={
+                str(queue): number(points, int, f"queue_capacity_points.{queue}")
+                for queue, points in capacities.items()
+            },
+            gc_approval_slots=slots("gc_approval_slots"),
+            external_counsel_slots=slots("external_counsel_slots"),
         )
+
+
+def _scenario(position: int, payload: Any) -> CapacityScenario:
+    """One scenario of the file, or ValueError that names it, counted from 1, and the field."""
+
+    where = f"scenario {position}"
+    name = expect(payload, dict, where).get("name")
+    if name and isinstance(name, str):
+        where += f" ({quoted(printable(name))})"
+    try:
+        return CapacityScenario.from_dict(payload)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from None
 
 
 def _effort_points(decision: Decision, request: dict[str, Any]) -> int:
@@ -193,11 +218,11 @@ def build_capacity_simulation(
 
     if not requests:
         raise ValueError("capacity simulation requires at least one request")
-    if not isinstance(scenario_payloads, list) or any(
-        not isinstance(payload, dict) for payload in scenario_payloads
-    ):
+    if not isinstance(scenario_payloads, list):
         raise ValueError("capacity scenarios must be a JSON array of objects")
-    scenarios = [CapacityScenario.from_dict(payload) for payload in scenario_payloads]
+    scenarios = [
+        _scenario(position, payload) for position, payload in enumerate(scenario_payloads, start=1)
+    ]
     if len(scenarios) < 2:
         raise ValueError("capacity simulation requires at least two scenarios")
 

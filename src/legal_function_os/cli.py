@@ -223,23 +223,19 @@ def _read_side_input(path: str, what: str) -> Any:
     raise _Failure(2)
 
 
-def _outcome_tower(
-    requests: list[dict[str, Any]],
-    ledger: Any,
-    config: Any,
-    policy: Policy,
-    refusal: str = "error: invalid",
+def _build(
+    build: Callable[..., dict[str, Any]], what: str, *inputs: Any, refusal: str = "error: invalid"
 ) -> dict[str, Any]:
-    """The outcome control tower. A ledger or a config it cannot use ends in words.
+    """What ``build`` makes of its ``inputs``. A file it cannot use ends in words.
 
-    The tower names the field of a wrong value itself, in a ValueError. The other errors are
-    for a value that nobody thought of.
+    It names the field of a wrong value itself, in a ValueError. The other errors are for a
+    value that nobody thought of.
     """
 
     try:
-        return build_outcome_control_tower(requests, ledger, config, policy)
+        return build(*inputs)
     except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError, RecursionError) as exc:
-        print(f"{refusal} outcome control tower input: {exc}", file=sys.stderr)
+        print(f"{refusal} {what} input: {exc}", file=sys.stderr)
         raise _Failure(2) from None
 
 
@@ -410,7 +406,9 @@ def _value_report(
     if args.events is not None:
         ledger = _read_json(args.events, "service event ledger")
         config = _read_json(args.config, "outcome configuration")
-        tower = _outcome_tower(requests, ledger, config, policy)
+        tower = _build(
+            build_outcome_control_tower, "outcome control tower", requests, ledger, config, policy
+        )
     if args.agent_log is not None:
         text = _read_log(args.agent_log, "agent action log")
         try:
@@ -605,10 +603,9 @@ def _capacity(args: argparse.Namespace) -> int:
     policy = _load_policy(args.policy)
     requests, _ = _load_valid_requests(args.input, policy)
     scenarios = _read_json(scenarios_path, "capacity scenarios")
-    try:
-        simulation = build_capacity_simulation(requests, scenarios, policy)
-    except (ValueError, KeyError, TypeError) as exc:
-        raise _error(f"invalid capacity simulation input: {exc}") from None
+    simulation = _build(
+        build_capacity_simulation, "capacity simulation", requests, scenarios, policy
+    )
     markdown, payload = render_capacity_markdown(simulation), _json(simulation)
     if args.out:
         _write(
@@ -627,7 +624,9 @@ def _control_tower(args: argparse.Namespace) -> int:
     requests, _ = _load_valid_requests(args.input, policy)
     ledger = _read_json(events_path, "service event ledger")
     config = _read_json(config_path, "outcome configuration")
-    tower = _outcome_tower(requests, ledger, config, policy)
+    tower = _build(
+        build_outcome_control_tower, "outcome control tower", requests, ledger, config, policy
+    )
     if args.out:
         for path in write_outcome_artifacts(tower, Path(args.out)).values():
             print(f"wrote {path}", file=sys.stderr)
@@ -1254,7 +1253,7 @@ def _legacy_main(argv: list[str]) -> int:
         return 2
     dpa_documents: list[dict[str, Any]] = []
     approvals: dict[str, dict[str, Any]] | None = None
-    scenario_payloads: Any = None
+    simulation: dict[str, Any] | None = None
     tower: dict[str, Any] | None = None
     outcome_args = (args.events_input, args.outcome_config, args.outcome_output)
     # Before anything is written, so a file that cannot be used leaves no outputs.
@@ -1265,11 +1264,27 @@ def _legacy_main(argv: list[str]) -> int:
         if args.approvals == "" or (args.approvals and args.shared_space_output):
             approvals = _load_approvals(args.approvals)
         if args.capacity_scenarios and args.capacity_output:
-            scenario_payloads = _read_side_input(args.capacity_scenarios, "capacity simulation")
+            scenarios = _read_side_input(args.capacity_scenarios, "capacity simulation")
+            simulation = _build(
+                build_capacity_simulation,
+                "capacity simulation",
+                requests,
+                scenarios,
+                policy,
+                refusal="Invalid",
+            )
         if all(outcome_args):
             ledger = _read_side_input(args.events_input, "outcome control tower")
             config = _read_side_input(args.outcome_config, "outcome control tower")
-            tower = _outcome_tower(requests, ledger, config, policy, "Invalid")
+            tower = _build(
+                build_outcome_control_tower,
+                "outcome control tower",
+                requests,
+                ledger,
+                config,
+                policy,
+                refusal="Invalid",
+            )
         _check_outputs(
             [
                 args.out,
@@ -1317,18 +1332,7 @@ def _legacy_main(argv: list[str]) -> int:
         )
         render_portal(collaboration["knowledge_portal"], output_dir / "knowledge-portal.html")
 
-    if args.capacity_scenarios or args.capacity_output:
-        if not args.capacity_scenarios or not args.capacity_output:
-            print(
-                "--capacity-scenarios and --capacity-output must be supplied together.",
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            simulation = build_capacity_simulation(requests, scenario_payloads, policy)
-        except (ValueError, KeyError, TypeError) as exc:
-            print(f"Invalid capacity simulation input: {exc}", file=sys.stderr)
-            return 2
+    if simulation is not None:
         capacity_output = Path(args.capacity_output)
         capacity_output.mkdir(parents=True, exist_ok=True)
         (capacity_output / "legal-capacity-simulation.json").write_text(
@@ -1339,6 +1343,12 @@ def _legacy_main(argv: list[str]) -> int:
             render_capacity_markdown(simulation),
             encoding="utf-8",
         )
+    elif args.capacity_scenarios or args.capacity_output:
+        print(
+            "--capacity-scenarios and --capacity-output must be supplied together.",
+            file=sys.stderr,
+        )
+        return 2
 
     if tower is not None:
         write_outcome_artifacts(tower, Path(args.outcome_output))

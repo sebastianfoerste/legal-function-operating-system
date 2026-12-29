@@ -103,7 +103,9 @@ same synthetic portfolio across alternative queue, GC-approval, and
 external-counsel assumptions. It makes backlog and constraint trade-offs visible
 without executing a staffing decision or external instruction. Its decision brief
 identifies each binding queue, approval, or coordination constraint and the minimum
-illustrative uplift required to clear it.
+illustrative uplift required to clear it. Each scenario needs a `name` and the points of at
+least one queue under `queue_capacity_points`; `label`, `gc_approval_slots` and
+`external_counsel_slots` can be left out, and no number may be above 1,000,000,000.
 
 The [outcome control tower](../examples/legal-outcome-control-tower.md) (a service-delivery
 dashboard: forecast versus observed outcomes) adds observed service-delivery evidence
@@ -259,6 +261,7 @@ src/legal_function_os/
   decision_table.py        everything a policy decides, as a table to sign off
   policy_coverage.py       outcomes of the rules a policy cannot reach
   canonical.py             canonical JSON and its SHA-256, for every new digest
+  json_values.py           checks of one value of a JSON input: its type, number and characters
   visible_text.py          white space and invisible characters of a policy text spelled out,
                            its Markdown escapes, and the characters a reader sees counted
   intake_page.py           intake page: question files, the saved request, the page
