@@ -57,6 +57,15 @@ def not_utf8(exc: UnicodeDecodeError) -> str:
     return f"it is not UTF-8 text (byte {exc.object[exc.start]:#04x} at position {exc.start}); save it as UTF-8"
 
 
+def not_in_encoding(exc: UnicodeEncodeError) -> str:
+    """Why a text could not be printed, said the same way by every command."""
+
+    return (
+        f"standard output cannot hold the character {exc.object[exc.start]!a} in its encoding; "
+        "set PYTHONUTF8=1 to print UTF-8"
+    )
+
+
 def check_limits(value: Any) -> None:
     """Raise JsonLimitError for a decoded value beyond MAX_DIGITS or MAX_NESTING."""
 

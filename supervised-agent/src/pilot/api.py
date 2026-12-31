@@ -24,6 +24,7 @@ from src.pilot.review_room import REVIEW_ROOM_HTML
 from src.pilot.scenario_runner import load_scenario, scenario_paths
 from src.pilot.service import (
     IDENTITY_NOTICE,
+    InvalidCommandError,
     PermissionDeniedError,
     PilotError,
     PilotService,
@@ -31,6 +32,7 @@ from src.pilot.service import (
     Stamp,
     TransitionBlockedError,
 )
+from src.pilot.store import canonical
 
 ACTOR_HEADER = "x-pilot-actor"
 Response = tuple[int, Any, str]
@@ -40,6 +42,17 @@ HTML = "text/html; charset=utf-8"
 
 def _error(status: int, code: str, message: str, **extra: Any) -> Response:
     return status, {"error": code, "message": message, **extra}, JSON
+
+
+def _require_storable(body: Any) -> None:
+    """Refuse a body that no file and no store can hold, wherever in it the fault is."""
+
+    try:
+        canonical(body).encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise InvalidCommandError(
+            "the request holds half of a character (an unpaired surrogate), which cannot be stored"
+        ) from error
 
 
 class PilotApi:
@@ -54,6 +67,7 @@ class PilotApi:
         parts = [part for part in path.split("?")[0].strip("/").split("/") if part]
         actor_id = {key.lower(): value for key, value in headers.items()}.get(ACTOR_HEADER, "")
         try:
+            _require_storable(body)
             return self._route(method.upper(), parts, actor_id.strip(), body or {})
         except StaleSubmissionError as error:
             return _error(
@@ -68,6 +82,8 @@ class PilotApi:
             return _error(error.status, error.code, str(error))
         except ValidationError as error:
             return _error(422, "invalid_command", str(error))
+        except RecursionError:
+            return _error(422, "invalid_command", "the request is nested too deeply")
 
     def _route(
         self, method: str, parts: list[str], actor_id: str, body: dict[str, Any]

@@ -504,6 +504,13 @@ The server refuses a POST that it cannot read before the pilot API sees it, with
 alone: 415 `unsupported_media_type` unless the content type is `application/json`, 400
 `invalid_content_length`, 413 `payload_too_large` for a body above 1 MiB, and 400
 `invalid_json` for a body that is not a JSON object.
+That includes a body with a whole number of more than 4,300 digits and one nested too deeply to
+be read.
+
+An argument of another JSON type than the command needs is answered 422 `invalid_command` with
+the type it has to be, for example `facts must be an object of texts`, and so is a body with half
+of a character (an unpaired surrogate) in any text. `source_support_confirmed` has to be `true` or
+`false`. Nothing is written. Only `reopen_review` counts a reason that is no text as no reason.
 
 The fact `signature_target_date` is a date written as `2026-10-15`. Any other text is refused
 with `invalid_command` where a matter is opened and where the date is changed. It may be

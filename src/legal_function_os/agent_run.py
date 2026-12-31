@@ -16,8 +16,8 @@ def _run_for(request: dict[str, Any], policy: Policy | None = None) -> dict[str,
     decision = decide(request, policy)
     request_id = str(request.get("id", "REQ-?"))
     provenance = f"synthetic-request:{request_id}"
-    facts = list(request.get("facts", []))
-    intake_ok = bool(str(request.get("title", "")).strip()) and bool(str(request.get("type", "")).strip())
+    facts = list(request.get("facts") or [])
+    intake_ok = bool(str(request.get("title", "")).strip()) and bool(str(request.get("type") or "").strip())
     p1 = decision.priority == "P1_blocker"
     sla_breached = bool(request.get("sla_breached"))
     steps = [

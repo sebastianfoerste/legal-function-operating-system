@@ -174,6 +174,22 @@ def test_non_integer_content_length_is_a_bad_request(server):
         assert (status, payload) == (400, {"error": "invalid_content_length"}), declared
 
 
+def test_a_request_line_or_length_that_cannot_be_read_is_answered(server):
+    host = f"127.0.0.1:{server.server_address[1]}"
+    head = f"HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\n"
+    for first, length, status in (
+        ("GET http://[ ", b"0", b"404"),
+        ("POST http://[x]/pilot/api/matters ", b"2", b"404"),
+        ("POST /tools/call ", b"9" * 5_000, b"400"),
+        ("POST /tools/call ", b"\xb2", b"400"),
+    ):
+        with socket.create_connection(server.server_address, timeout=10) as connection:
+            connection.sendall(
+                (first + head).encode() + b"Content-Length: " + length + b"\r\n\r\n{}"
+            )
+            assert connection.recv(200).split(b" ")[1:2] == [status], first
+
+
 def test_pilot_and_tool_posts_still_work_over_loopback(server):
     status, payload = _request(server, "GET", "/pilot/api/actors")
     assert status == 200 and len(payload["actors"]) == 6
@@ -181,8 +197,15 @@ def test_pilot_and_tool_posts_still_work_over_loopback(server):
         server, "POST", "/tools/call", headers=JSON, body=b'{"name": "nope"}'
     )
     assert status == 400 and "error" in payload
-    status, payload = _request(server, "POST", "/tools/call", headers=JSON, body=b"not json")
-    assert (status, payload) == (400, {"error": "invalid_json"})
+    # The last one ended the request without an answer.
+    for body in (b"not json", b"\xff", b"[]", b'{"name": ' + b"9" * 5_000 + b"}"):
+        status, payload = _request(server, "POST", "/tools/call", headers=JSON, body=body)
+        assert (status, payload) == (400, {"error": "invalid_json"}), body[:20]
+    # So did this one. How deep a body can be read depends on the Python version and its stack;
+    # one that is read is refused for its name.
+    nested = b'{"name": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    status, payload = _request(server, "POST", "/tools/call", headers=JSON, body=nested)
+    assert status == 400 and payload["error"] in {"invalid_json", "invalid_tool_call"}
 
 
 README_ADDRESS = "http://127.0.0.1:18085"

@@ -71,12 +71,13 @@ from legal_function_os.board_pack import build_board_pack, render_markdown, rend
 from legal_function_os.bundled import (
     JsonLimitError,
     bundled_path,
+    not_in_encoding,
     not_utf8,
     parse_json,
     read_utf8,
     unwritable,
 )
-from legal_function_os.canonical import printable
+from legal_function_os.canonical import has_unpaired_surrogate, printable
 from legal_function_os.capacity_simulator import (
     build_capacity_simulation,
     render_capacity_markdown,
@@ -344,6 +345,14 @@ def _note_approvals(space: dict[str, Any], approvals: dict[str, dict[str, Any]])
             print(f"note: {entry['request_id']} is withheld: {entry['approval_note']}", file=sys.stderr)
 
 
+def _label(text: str) -> str:
+    """A label from the command line. Bytes that are no text there arrive as surrogates."""
+
+    if has_unpaired_surrogate(text):
+        raise argparse.ArgumentTypeError(f'"{printable(text)}" is not UTF-8 text')
+    return text
+
+
 def _emit(text: str) -> None:
     sys.stdout.write(text if text.endswith("\n") else text + "\n")
 
@@ -544,7 +553,7 @@ def _validate(args: argparse.Namespace) -> int:
             _json(
                 {
                     **report.to_dict(),
-                    "source": loaded.source,
+                    "source": printable(loaded.source),
                     "policy": policy.name,
                     "notes": loaded.notes,
                     **({"coverage": coverage} if coverage is not None else {}),
@@ -557,7 +566,7 @@ def _validate(args: argparse.Namespace) -> int:
         for line in report.lines(loaded.locate):
             _emit(line)
         verdict = "valid" if report.ok else "not valid"
-        _emit(f"{loaded.source}: {verdict} ({report.summary()})")
+        _emit(f"{printable(loaded.source)}: {verdict} ({report.summary()})")
         if coverage is not None:
             _emit("\n" + render_coverage_markdown(coverage))
     return 0 if report.ok else 2
@@ -933,7 +942,7 @@ def command_parser() -> argparse.ArgumentParser:
 
     board = parsers["board-pack"]
     _add_input(board)
-    board.add_argument("--period", default="current period", help="Reporting period label.")
+    board.add_argument("--period", type=_label, default="current period", help="Reporting period label.")
     board.add_argument(
         "--approvals",
         metavar="PATH",
@@ -1157,7 +1166,7 @@ def legacy_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--policy", default=None, help=POLICY_HELP)
     parser.add_argument("--out", default=None, help="Output directory for the board pack.")
-    parser.add_argument("--period", default="current period", help="Reporting period label.")
+    parser.add_argument("--period", type=_label, default="current period", help="Reporting period label.")
     parser.add_argument(
         "--workspace-output",
         default=None,
@@ -1251,11 +1260,20 @@ def _legacy_main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    if bool(args.capacity_scenarios) != bool(args.capacity_output):
+        print("--capacity-scenarios and --capacity-output must be supplied together.", file=sys.stderr)
+        return 2
+    outcome_args = (args.events_input, args.outcome_config, args.outcome_output)
+    if any(outcome_args) and not all(outcome_args):
+        print(
+            "--events-input, --outcome-config, and --outcome-output must be supplied together.",
+            file=sys.stderr,
+        )
+        return 2
     dpa_documents: list[dict[str, Any]] = []
     approvals: dict[str, dict[str, Any]] | None = None
     simulation: dict[str, Any] | None = None
     tower: dict[str, Any] | None = None
-    outcome_args = (args.events_input, args.outcome_config, args.outcome_output)
     # Before anything is written, so a file that cannot be used leaves no outputs.
     try:
         if args.dpa_input:
@@ -1263,7 +1281,7 @@ def _legacy_main(argv: list[str]) -> int:
         # An empty path, as from a shell variable that is not set, is not "no approvals".
         if args.approvals == "" or (args.approvals and args.shared_space_output):
             approvals = _load_approvals(args.approvals)
-        if args.capacity_scenarios and args.capacity_output:
+        if args.capacity_scenarios:
             scenarios = _read_side_input(args.capacity_scenarios, "capacity simulation")
             simulation = _build(
                 build_capacity_simulation,
@@ -1343,21 +1361,9 @@ def _legacy_main(argv: list[str]) -> int:
             render_capacity_markdown(simulation),
             encoding="utf-8",
         )
-    elif args.capacity_scenarios or args.capacity_output:
-        print(
-            "--capacity-scenarios and --capacity-output must be supplied together.",
-            file=sys.stderr,
-        )
-        return 2
 
     if tower is not None:
         write_outcome_artifacts(tower, Path(args.outcome_output))
-    elif any(outcome_args):
-        print(
-            "--events-input, --outcome-config, and --outcome-output must be supplied together.",
-            file=sys.stderr,
-        )
-        return 2
 
     if args.approval_matrix_output:
         write_approval_matrix(
@@ -1396,6 +1402,10 @@ def main(argv: list[str] | None = None) -> int:
         return handler(args)
     except _Failure as failure:
         return failure.status
+    except UnicodeEncodeError as exc:
+        if exc.encoding == "utf-8":  # it holds every character, so the fault is not the output's
+            raise
+        return _error(not_in_encoding(exc)).status
     except OSError as exc:
         if exc.filename is None:  # not about a file, such as a closed pipe
             raise

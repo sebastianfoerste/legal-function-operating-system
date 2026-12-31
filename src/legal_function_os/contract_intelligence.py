@@ -18,6 +18,9 @@ import difflib
 import re
 from typing import Any
 
+from legal_function_os.canonical import printable
+from legal_function_os.json_values import whole_characters
+
 # Patterns are regular expressions, matched case-insensitively against the clause
 # text. English terms carry word boundaries, so "return" no longer matches inside
 # unrelated words. German terms are substrings on purpose: compounds and inflected
@@ -401,7 +404,8 @@ def check_dpa_documents(documents: Any) -> list[str]:
 
     A clause stored under a misspelled key would be ignored and its requirement
     reported missing, so a key close to a playbook key is a problem. Other keys are
-    clauses the Art. 28(3) checklist does not cover, and are left alone.
+    clauses the Art. 28(3) checklist does not cover, and are left alone, except that no
+    text of an agreement may hold half of a character.
     """
 
     if not isinstance(documents, list):
@@ -417,10 +421,14 @@ def check_dpa_documents(documents: Any) -> list[str]:
         if not isinstance(document_id, str) or not document_id.strip():
             problems.append(f"{label}: id is missing; every agreement needs one")
         else:
-            label = f"{label} ({document_id})"
+            label = f"{label} ({printable(document_id)})"
             if document_id in seen:
                 problems.append(f"{label}: id is used twice; ids must be unique")
             seen.add(document_id)
+        try:
+            whole_characters(document)
+        except ValueError as exc:
+            problems.append(f"{label}: {exc}")
         title = document.get("title")
         if title is not None and not isinstance(title, str):
             problems.append(f"{label}: title must be a string")
@@ -478,7 +486,7 @@ def build_dpa_review(documents: list[dict[str, Any]]) -> dict[str, Any]:
             finding = _review_clause(requirement, clause_text)
             rows.append({
                 "document_id": document_id,
-                "document_title": str(document.get("title", "")),
+                "document_title": document.get("title") or "",
                 "requirement_key": requirement["key"],
                 "label": requirement["label"],
                 "label_en": requirement["label_en"],

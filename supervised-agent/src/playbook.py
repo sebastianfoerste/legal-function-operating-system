@@ -173,7 +173,8 @@ def _deviating_span(rule: PlaybookRule, paragraph: Paragraph) -> tuple[int, int]
     match = re.search(rule.deviation_pattern or "", paragraph.text)
     if match is None:
         return None
-    if rule.max_value is not None and int(match.group("value")) <= rule.max_value:
+    # As a float: int() refuses a number of more than 4,300 digits.
+    if rule.max_value is not None and float(match.group("value")) <= rule.max_value:
         return None
     return match.span("span") if "span" in match.groupdict() else match.span()
 

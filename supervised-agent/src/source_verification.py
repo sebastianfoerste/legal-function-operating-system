@@ -72,7 +72,10 @@ def verify_source_ref(source_ref: str) -> SourceVerificationRecord:
 
     if lower_ref.startswith("public:"):
         target = _public_ref_target(ref)
-        parsed = urlparse(target)
+        try:
+            parsed = urlparse(target)
+        except ValueError:  # such as https://[insert link]
+            parsed = urlparse("")
         domain = _normalise_domain(parsed.netloc)
         if parsed.scheme not in {"https", "http"} or not domain:
             return SourceVerificationRecord(

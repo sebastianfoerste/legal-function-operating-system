@@ -237,6 +237,16 @@ def _paragraph_text(element: ET.Element) -> tuple[str, str | None]:
 def index_docx(data: bytes) -> DocumentIndex:
     """Index the body-level paragraphs of a DOCX package."""
 
+    try:
+        return _index(data)
+    except UnsupportedDocumentError:
+        raise
+    except Exception as error:
+        # zipfile, each of its decompressors and expat raise errors of their own.
+        raise UnsupportedDocumentError("the DOCX package is damaged or encrypted") from error
+
+
+def _index(data: bytes) -> DocumentIndex:
     if not zipfile.is_zipfile(io.BytesIO(data)):
         raise UnsupportedDocumentError("source document must be a DOCX package")
     with zipfile.ZipFile(io.BytesIO(data)) as package:

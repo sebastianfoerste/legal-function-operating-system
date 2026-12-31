@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from legal_function_os.iso_times import read_date
+from legal_function_os.json_values import whole_characters
 
 RAAS_INPUT_SCHEMA = "legal-function-os.raas-deal-input.v1"
 
@@ -235,6 +236,7 @@ def validate_raas_deal(deal: dict[str, Any]) -> dict[str, Any]:
     _require_boolean(finance, "non_binding_loi", prefix="finance.")
     _require_string(finance, "expansion_option", prefix="finance.")
     _require_string_list(finance, "contracting_entities", prefix="finance.")
+    whole_characters(deal)
     return deal
 
 
@@ -305,7 +307,7 @@ def _require_non_negative_number(
     if (
         isinstance(item, bool)
         or not isinstance(item, (int, float))
-        or item < 0
+        or not 0 <= item < float("inf")
     ):
         raise ValueError(f"{prefix}{field} must be a non-negative number")
     return item

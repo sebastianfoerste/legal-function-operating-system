@@ -16,6 +16,7 @@ from legal_function_os import __version__
 from legal_function_os.board_pack import build_board_pack
 from legal_function_os.cli import COMMANDS
 from legal_function_os.cli import main as cli_main
+from legal_function_os.raas_cli import main as raas_main
 from legal_function_os.rules import decide
 from legal_function_os.shared_space import share_digest
 
@@ -252,6 +253,66 @@ class DpaReview(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertFalse(out_dir.exists())
         self.assertIn("expected a JSON array of agreements", stderr)
+
+    def test_a_title_that_is_null_is_no_title(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = write_json(tmp, "dpas.json", [{"id": "D-1", "title": None, "clauses": {}}])
+            _, stdout, _ = run_cli(["dpa-review", "--input", source])
+        self.assertIn("\n## D-1\n", stdout)
+        self.assertNotIn("None", stdout)
+
+    def test_half_of_a_character_is_refused_with_its_place(self):
+        half = "Audit\ud800"
+        for place, agreement in {
+            "agreement 1 (Audit\\ud800): id": {"id": half},
+            "agreement 1 (D-1): title": {"id": "D-1", "title": half},
+            "agreement 1 (D-1): clauses.audit_rights": {"id": "D-1", "clauses": {"audit_rights": half}},
+            "agreement 1 (D-1): clauses.Audit\\ud800": {"id": "D-1", "clauses": {half: "Text."}},
+        }.items():
+            with self.subTest(place), tempfile.TemporaryDirectory() as tmp:
+                source, out = write_json(tmp, "dpas.json", [agreement]), Path(tmp) / "out"
+                message = f"error: {place} contains an unpaired surrogate, which is not a character\n"
+                for argv in (
+                    ["dpa-review", "--input", source, "--out", str(out)],
+                    ["--out", str(out), "--dpa-input", source, "--dpa-output", str(out / "d.json")],
+                ):
+                    code, stdout, stderr = run_cli(argv)
+                    self.assertEqual((code, stdout, out.exists()), (2, "", False))
+                    self.assertIn(message, stderr)
+
+
+class TextThatCannotBeWritten(unittest.TestCase):
+    def test_a_label_that_is_not_utf_8_is_refused_before_anything_is_written(self):
+        label = os.fsdecode(b"M\xe4rz")  # as a script saved as Latin-1 passes it
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            for argv in (["--quiet"], ["board-pack"]):
+                code, stdout, stderr = run_cli([*argv, "--period", label, "--out", str(out)])
+                self.assertEqual((code, stdout, out.exists()), (2, "", False))
+                self.assertIn('--period: "M\\udce4rz" is not UTF-8 text', stderr)
+
+    @unittest.skipIf(sys.platform in {"darwin", "win32"}, "such a file name cannot exist there")
+    def test_a_file_name_that_is_not_utf_8_is_spelled_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for sample, argv in (
+                (SAMPLE, ["validate"]),
+                (SAMPLE, ["validate", "--format", "json"]),
+                (DATA / "sample_messages.jsonl", ["message-drafts"]),
+            ):
+                source = os.path.join(tmp, os.fsdecode(b"M\xe4rz") + sample.suffix)
+                Path(source).write_bytes(sample.read_bytes())
+                code, stdout, _ = run_cli([*argv, "--input", source])
+                self.assertEqual(code, 0)
+                self.assertRegex(stdout, r"M\\+udce4rz")
+                stdout.encode("utf-8")
+
+    def test_an_output_that_cannot_hold_a_character_says_so(self):
+        for main, argv in ((cli_main, ["triage"]), (raas_main, [])):
+            with self.subTest(argv):
+                errors, narrow = io.StringIO(), io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+                with contextlib.redirect_stdout(narrow), contextlib.redirect_stderr(errors):
+                    self.assertEqual(main(argv), 2)
+                self.assertRegex(errors.getvalue(), r"cannot hold the character '\\x\w\w' in its encoding; set PYTHONUTF8=1")
 
 
 class CapacityAndControlTower(unittest.TestCase):
