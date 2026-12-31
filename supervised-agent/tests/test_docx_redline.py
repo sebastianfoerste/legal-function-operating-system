@@ -130,6 +130,83 @@ def test_only_edited_paragraphs_change_and_every_other_part_is_byte_identical() 
     ElementTree.fromstring(new)  # still well-formed
 
 
+# Word writes an empty paragraph as one empty-element tag, with ids of its own.
+EMPTY = b'<w:p w14:paraId="3C2F1A00" w14:textId="77777777" w:rsidR="00A1" w:rsidRDefault="00A1"/>'
+TABLE, SECTION = b"<w:tbl>", b"<w:sectPr>"
+EMPTY_FORMS = {
+    "as the first paragraph": (1, lambda xml: xml.replace(b"<w:body>", b"<w:body>" + EMPTY)),
+    "twice in a row": (2, lambda xml: xml.replace(b"<w:body>", b"<w:body>" + EMPTY * 2)),
+    "between all paragraphs": (
+        16,
+        lambda xml: xml.replace(b"</w:p><w:p>", b"</w:p>" + EMPTY + b"<w:p>"),
+    ),
+    "before a table": (1, lambda xml: xml.replace(TABLE, EMPTY + TABLE)),
+    "before the section": (1, lambda xml: xml.replace(SECTION, EMPTY + SECTION)),
+    "as the last element": (
+        1,
+        lambda xml: xml[: xml.index(SECTION)] + EMPTY + b"</w:body></w:document>",
+    ),
+    "with white space in the tags": (
+        3,
+        lambda xml: xml.replace(b"<w:body>", b"<w:body>\r\n<w:p /> <w:p></w:p ><w:p> </w:p\n>"),
+    ),
+    "with the end of a tag in a value": (
+        2,
+        lambda xml: xml.replace(
+            b"<w:body>", b'<w:body><w:p w:rsidR="a/>b"/><w:p w:rsidR="/>"></w:p>'
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("form", list(EMPTY_FORMS))
+def test_an_empty_paragraph_takes_nothing_of_what_follows_it(form) -> None:
+    plain = build_synthetic_msa("specialist")
+    added, transform = EMPTY_FORMS[form]
+    source = _repackage(plain, transform)
+    index = index_docx(source)
+    texts = [paragraph.text for paragraph in index.paragraphs]
+    assert [text for text in texts if text] == [p.text for p in index_docx(plain).paragraphs]
+    assert texts.count("") == added
+    for paragraph in index.paragraphs:
+        chunk = index.document_xml[paragraph.start : paragraph.end]
+        assert chunk.startswith(b"<w:p") and chunk.endswith(b">")
+        assert paragraph.text or b"<w:r" not in chunk
+    # The same changes are found and applied, and rejecting them restores the source.
+    edits = _edits(source)
+    assert [edit.original_text for edit in edits] == [e.original_text for e in _edits(plain)]
+    reviewed, _ = apply_tracked_changes(source, edits, MARK)
+    assert read_paragraph_texts(reviewed, "rejected") == texts
+    assert _document_xml(reviewed).count(EMPTY) == _document_xml(source).count(EMPTY)
+
+
+def test_what_ends_with_its_own_tag_at_body_level_is_reported_alone() -> None:
+    mark = b'<w:proofErr w:type="spellStart"/>'
+    source = _repackage(
+        build_synthetic_msa("specialist"),
+        lambda xml: xml.replace(b"<w:body>", b"<w:body>" + mark + EMPTY),
+    )
+    assert index_docx(source).unexamined[0] == (
+        "proofErr",
+        hashlib.sha256(mark).hexdigest()[:16],
+    )
+
+
+@pytest.mark.parametrize("form", ["strict", "empty paragraphs", "an empty body"])
+def test_a_document_in_which_no_text_is_found_is_refused(form) -> None:
+    def transform(xml: bytes) -> bytes:
+        if form == "strict":  # as Word saves a "Strict Open XML Document"
+            return xml.replace(
+                W[1:-1].encode(), b"http://purl.oclc.org/ooxml/wordprocessingml/main"
+            )
+        rest = b"<w:body>" + (EMPTY * 3 if form == "empty paragraphs" else b"")
+        return xml[: xml.index(b"<w:body>")] + rest + b"</w:body></w:document>"
+
+    # Seven deviations of this contract passed without a word when it was saved as strict.
+    with pytest.raises(UnsupportedDocumentError, match="no text was found .* Strict Open XML"):
+        index_docx(_repackage(build_synthetic_msa("specialist"), transform))
+
+
 def test_run_formatting_is_preserved_when_a_span_crosses_runs() -> None:
     source = build_synthetic_msa("specialist")
     edit = next(e for e in _edits(source) if e.change_id.startswith("chg-liability-cap"))

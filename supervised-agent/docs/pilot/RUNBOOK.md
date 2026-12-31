@@ -76,7 +76,7 @@ Five commands sit outside the table. `amend_matter` changes the document, a fact
 | Evidence | Meaning |
 | --- | --- |
 | `intake_complete` | Every required fact, the instructions and a readable source document are present. |
-| `assessment_current` | The assessment was made over the current matter version. |
+| `assessment_current` | The assessment was made over the current matter version, and its document was read. |
 | `sources_usable` | Every source reference passes the source boundary without a blocker or warning. |
 | `pilot_scope_met` | The parent routing decision places the matter inside the pilot charter, and the intake lists no matter document. |
 | `listed_documents_checked` | Every matter document the intake lists was checked against its recorded hash. |
@@ -149,6 +149,7 @@ The tracked-change engine reads and edits body-level paragraphs whose runs conta
 - Each change is located by a hash of the paragraph text; the position is only a tie-breaker. The original text is verified before anything is written.
 - It fails with a clear error when the target text has changed, when several identical paragraphs make the target ambiguous, when two changes overlap, or when the paragraph contains hyperlinks, fields, content controls, drawings or existing tracked changes.
 - Tables, text boxes, headers, footers and footnotes are not read. Each unread body element becomes a coverage gap that blocks approval until a person records how it was reviewed.
+- A document in which no text is found counts as unreadable. That includes a contract saved in Word as "Strict Open XML Document"; save it as "Word Document (*.docx)" and open a new matter with it. A version whose document was not read is held by `intake_complete` before submission and by `assessment_current` after it, and no export of it is written.
 - Only the bytes of an edited paragraph change. Every other byte of the document and every other part of the package is copied unchanged, and the source file is never written to.
 - An inserted clause is not numbered.
 

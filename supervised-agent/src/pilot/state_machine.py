@@ -26,7 +26,7 @@ TERMINAL_STATES: frozenset[State] = frozenset({"closed", "declined", "duplicate"
 
 EVIDENCE: dict[str, str] = {
     "intake_complete": "Every required fact, the instructions and a readable source document are present.",
-    "assessment_current": "The assessment was made over the current matter version.",
+    "assessment_current": "The assessment was made over the current matter version, and its document was read.",
     "sources_usable": "Every source reference passes the source boundary without a blocker or warning.",
     "pilot_scope_met": "The parent routing decision places the matter inside the pilot charter, "
     "and the intake lists no matter document.",

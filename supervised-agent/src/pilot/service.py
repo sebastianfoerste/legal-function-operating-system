@@ -1330,14 +1330,33 @@ class PilotService:
         problems = [f"missing fact: {key}" for key in ctx.body.missing_facts]
         if not ctx.body.intake.instructions.strip():
             problems.append("missing instructions")
-        if not ctx.body.document_readable:
-            problems.append(f"source document unreadable: {ctx.body.document_problem}")
+        document_problem = self._document_problem(ctx)
+        if document_problem is not None:
+            problems.append(f"source document unreadable: {document_problem}")
         return (not problems, "; ".join(problems) or "all required intake fields present")
+
+    def _document_problem(self, ctx: _Ctx) -> str | None:
+        """Why the document of this version was not read, or None. Everything asks here.
+
+        It is read again here: until 2026-12-31 a document in which no text is found, such
+        as one in the strict form, was stored as one that can be read.
+        """
+
+        if not ctx.body.document_readable:
+            return ctx.body.document_problem
+        try:
+            index_docx(ctx.version_row["document_blob"])
+        except UnsupportedDocumentError as error:
+            return str(error)
+        return None
 
     def _ev_assessment_current(self, ctx: _Ctx) -> tuple[bool, str]:
         current = self._current_content_hash(ctx.body, ctx.version_row)
         if ctx.body.assessed_content_hash != current:
             return False, "stored matter content differs from the assessed content; reassess"
+        problem = self._document_problem(ctx)
+        if problem is not None:
+            return False, f"the document of version {ctx.version} was not read: {problem}"
         return True, f"assessment {ctx.body.assessment.assessment_id} covers version {ctx.version}"
 
     def _ev_sources_usable(self, ctx: _Ctx) -> tuple[bool, str]:
@@ -2305,7 +2324,7 @@ class PilotService:
                 return f"{change.original_text} -> {change.final_text}"
         elif anchor_kind == "deliverable_section" and anchor_id in DELIVERABLE_SECTIONS:
             return anchor_id.replace("_", " ")
-        elif anchor_kind == "source_span" and ctx.body.document_readable:
+        elif anchor_kind == "source_span" and self._document_problem(ctx) is None:
             index = index_docx(ctx.version_row["document_blob"])
             paragraph = next(
                 (p for p in index.paragraphs if f"para:{p.text_hash}" == anchor_id), None
@@ -3267,6 +3286,12 @@ class PilotService:
         return rows
 
     def _package_data(self, ctx: _Ctx, eligibility: ExportEligibility) -> deliverable.PackageData:
+        problem = self._document_problem(ctx)
+        if problem is not None:
+            raise InvalidCommandError(
+                f"no export can be written, the document of version {ctx.version} was not read: "
+                f"{problem}"
+            )
         changes = self._changes(ctx.connection, ctx.matter_id, ctx.version)
         names = {
             a.actor_id: f"{a.display_name} ({a.actor_id})"
@@ -3352,7 +3377,7 @@ class PilotService:
                 }
             else:
                 found = False
-                if ctx.body.document_readable and change.anchor is not None:
+                if change.anchor is not None and self._document_problem(ctx) is None:
                     index = index_docx(ctx.version_row["document_blob"])
                     paragraph = next(
                         (

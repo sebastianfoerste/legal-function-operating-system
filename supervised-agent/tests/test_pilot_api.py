@@ -10,6 +10,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
+from src.docx_redline import index_docx
 from src.pilot.api import PilotApi
 from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.review_room import REVIEW_ROOM_HTML
@@ -279,6 +280,72 @@ def test_a_figure_of_any_length_in_a_clause_is_compared(tmp_path) -> None:
     }
     status, view = _call(_api(tmp_path), "POST", "/matters", REQUESTER, body)
     assert status == 201 and view["matter"]["state"] == "intake"
+
+
+def _strict_document() -> bytes:
+    """The routine contract as Word saves it as a "Strict Open XML Document"."""
+
+    whole, file = zipfile.ZipFile(io.BytesIO(build_synthetic_msa("routine"))), io.BytesIO()
+    usual = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    with zipfile.ZipFile(file, "w") as target:
+        for name in whole.namelist():
+            strict = b"http://purl.oclc.org/ooxml/wordprocessingml/main"
+            target.writestr(name, whole.read(name).replace(usual, strict))
+    return file.getvalue()
+
+
+@pytest.mark.parametrize("last_step", ["A02", "A06", "A11"])
+@pytest.mark.parametrize(
+    "document", [b"no Word document", _strict_document()], ids=["other", "strict"]
+)
+def test_a_later_version_whose_document_is_not_read_goes_no_further(
+    tmp_path, last_step, document
+) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "routine", last_step)
+    actor = REQUESTER if last_step == "A02" else OWNER
+    now = _call(api, "GET", f"/matters/{matter_id}", actor)[1]["matter"]["revision"]
+    reason = "The customer has sent a new draft."
+    api.service.amend_matter(actor, matter_id, now, reason=reason, document=document)
+    command = "complete_triage" if last_step == "A02" else "resume_review"
+    status, answer = _command(api, OWNER, matter_id, command)
+    failing = [item for item in answer["evidence"] if not item["ok"]]
+    assert (status, [item["name"] for item in failing]) == (409, ["assessment_current"])
+    assert failing[0]["detail"].startswith("the document of version 2 was not read: ")
+
+
+@pytest.mark.parametrize(
+    ("last_step", "command", "status"),
+    [
+        ("A01", "submit_intake", 409),
+        ("A02", "complete_triage", 409),
+        ("A10", "approve", 409),
+        ("A11", "prepare_delivery", 422),
+    ],
+)
+def test_a_matter_stored_with_a_document_nobody_read_is_held(
+    tmp_path, monkeypatch, last_step, command, status
+) -> None:
+    # Until 2026-12-31 no text was found in it, and it was stored as one that can be read.
+    api, strict = _api(tmp_path), _strict_document()
+    with monkeypatch.context() as before:
+        before.setattr("src.pilot.scenario_runner.build_synthetic_msa", lambda variant: strict)
+        usual = index_docx(build_synthetic_msa("routine"))
+        before.setattr("src.pilot.service.index_docx", lambda data: usual)
+        matter_id = run_until(api.service, "routine", last_step)
+    actor = {"approve": APPROVER_LEAD, "submit_intake": REQUESTER}.get(command, OWNER)
+    args = {"note": NOTE} if command == "approve" else {}
+    span = {"anchor_kind": "source_span", "anchor_id": "para:x", "body": NOTE}
+    unread = "of version 1 was not read: no text was found"
+    submitted = "source document unreadable: no text was found"
+    wanted = [(command, args, status, submitted if last_step == "A01" else unread)]
+    if last_step in {"A10", "A11"}:  # before review nobody is there who could do either
+        wanted.append(("export_internal_review", {}, 422, unread))
+        wanted.append(("comment", span, 422, "does not exist in version 1"))
+    for each, given, code, words in wanted:
+        answered, answer = _command(api, actor, matter_id, each, given)
+        assert (answered, words in answer["message"]) == (code, True), answer
+    assert not list(tmp_path.rglob("*.docx"))
 
 
 def _damaged_documents() -> dict[str, bytes]:
