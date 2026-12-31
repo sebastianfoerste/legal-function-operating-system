@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Pilot: the target signature date was free text. From a form such as `15.10.2026` no deadline could be counted, and nothing said so: the matter passed every approval, and in the customer package each deadline that depends on the signature read "not set". The date now has to be written as `2026-10-15`. Any other form is refused with `invalid_command` (422) and a message that names the form, where a matter is opened and where the date is changed, and so is an empty date once the request is submitted. `20261015` and a week such as `2026-W42`, from which deadlines were counted, are refused too. The review room names the form at the field and keeps what was typed. A matter that already holds another form keeps it, and its package reads as before, until someone changes the date.
+
 ## [0.5.2] - 2026-12-29
 
 ### Fixed

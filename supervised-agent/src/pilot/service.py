@@ -46,6 +46,7 @@ from src.pilot import deliverable
 from src.pilot.models import (
     DELIVERABLE_SECTIONS,
     REQUIRED_FACTS,
+    SIGNATURE_DATE,
     SYSTEM_ACTOR_ID,
     Actor,
     Comment,
@@ -55,6 +56,7 @@ from src.pilot.models import (
     PilotIntake,
     Role,
     required_fact_checklist,
+    signature_date_problem,
 )
 from src.pilot.onboarding import missing_tasks
 from src.pilot.parent_bridge import (
@@ -1930,6 +1932,9 @@ class PilotService:
             actor = self._actor(connection, actor_id)
             if actor.role != "business_requester":
                 raise PermissionDeniedError("only a business requester may open a matter")
+            problem = signature_date_problem(intake.facts, may_be_empty=True)
+            if problem is not None:
+                raise InvalidCommandError(problem)
             now = self.clock.now()
             digest = hashlib.sha256((intake.matter.title + now).encode()).hexdigest()[:8]
             matter_id = matter_id or f"PM-{digest.upper()}"
@@ -2725,6 +2730,13 @@ class PilotService:
             for key, value in (facts or {}).items():
                 edits.append((f"fact:{key}", old.facts.get(key, ""), str(value)))
                 data["facts"][key] = str(value)
+            # A matter that holds an older text keeps it until someone changes this fact.
+            if data["facts"].get(SIGNATURE_DATE) != old.facts.get(SIGNATURE_DATE):
+                problem = signature_date_problem(
+                    data["facts"], may_be_empty=ctx.matter["state"] == "intake"
+                )
+                if problem is not None:
+                    raise InvalidCommandError(problem)
             if instructions is not None:
                 edits.append(("instructions", old.instructions, instructions))
                 data["instructions"] = instructions
@@ -3177,7 +3189,7 @@ class PilotService:
             return names.get(specialist, "unassigned")
 
         try:
-            signature = date.fromisoformat(ctx.body.intake.facts.get("signature_target_date", ""))
+            signature = date.fromisoformat(ctx.body.intake.facts.get(SIGNATURE_DATE, ""))
         except ValueError:
             signature = None
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -44,6 +46,8 @@ REQUIRED_FACT_LABELS = {
     "requested_deviations": "Changes the other party asked for",
     "business_owner": "Business owner on your side",
 }
+# The package counts deadlines back from this fact, so it has to be one day.
+SIGNATURE_DATE = "signature_target_date"
 DELIVERABLE_SECTIONS = (
     "executive_summary",
     "issue_and_deviation_list",
@@ -70,6 +74,28 @@ def required_fact_checklist(facts: dict[str, str]) -> list[dict[str, Any]]:
         }
         for key in REQUIRED_FACTS
     ]
+
+
+def signature_date_problem(facts: dict[str, str], *, may_be_empty: bool) -> str | None:
+    """Why the target signature date in ``facts`` cannot be used, or None.
+
+    Until the request is submitted it may be empty: the ``intake_complete`` gate names a
+    missing fact then, and no later gate does.
+    """
+
+    text = facts.get(SIGNATURE_DATE, "")
+    if may_be_empty and not text.strip():
+        return None
+    try:
+        if re.fullmatch(r"20\d\d-\d\d-\d\d", text, re.ASCII):
+            date.fromisoformat(text)
+            return None
+    except ValueError:  # such as 2026-02-30
+        pass
+    return (
+        "the target signature date must be a date written as year-month-day, for example "
+        "2026-10-15: the package counts deadlines back from it"
+    )
 
 
 class Actor(BaseModel):

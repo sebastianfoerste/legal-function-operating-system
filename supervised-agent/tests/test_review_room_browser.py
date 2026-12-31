@@ -101,6 +101,14 @@ try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
   await page.getByLabel("Fact", { exact: true }).selectOption("__other");
   out.otherAfter = await page.getByLabel("Name of the other fact").isVisible();
 
+  // Requester: a date in another form is named at its field, and nothing typed is lost.
+  await page.getByLabel("Fact", { exact: true }).selectOption("signature_target_date");
+  await page.getByLabel("New value").fill("15.10.2026");
+  await page.getByLabel("Reason for the change").fill("The customer moved the date.");
+  await page.getByRole("button", { name: "Save the change" }).click();
+  out.dateChange = [(await focused(page)).cls, await page.locator(".error-summary li").allInnerTexts(),
+    await page.locator("[data-field=value] .hint").innerText(), await page.getByLabel("New value").inputValue()];
+
   // Requester: cancelling the intake form restores the pane and the focus.
   const scenario = page.getByRole("button", { name: "Scenario 2: specialist input and revision" });
   await scenario.click();
@@ -108,9 +116,18 @@ try { ({ chromium } = require("playwright")); } catch (e) { process.exit(3); }
   out.paneAfterCancel = await page.locator("#matter").innerText();
   out.focusAfterCancel = (await focused(page)).text;
 
-  // Opening the matter: while its GET is slow, the pane must not claim nothing was opened.
+  // The intake form asks for the date in the same way.
   await scenario.click();
   await page.getByLabel("Business owner on your side").fill("Synthetic Account Executive G");
+  const scripted = await page.getByLabel("Target signature date").inputValue();
+  await page.getByLabel("Target signature date").fill("15.10.2026");
+  await page.getByRole("button", { name: "Open the matter" }).click();
+  out.dateIntake = [(await focused(page)).cls, await page.locator(".error-summary li").allInnerTexts(),
+    await page.locator("[data-field=signature_target_date] .hint").innerText(),
+    await page.getByLabel("Target signature date").inputValue()];
+  await page.getByLabel("Target signature date").fill(scripted);
+
+  // Opening the matter: while its GET is slow, the pane must not claim nothing was opened.
   await page.route(/\/pilot\/api\/matters\/PM-UI-/, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await route.continue();
@@ -889,6 +906,11 @@ def test_inline_forms_behave_in_a_browser(tmp_path, monkeypatch) -> None:
     assert out["focusAfterEscape"] == "withdraw matter"
     assert out["hiddenRowsShown"] == 0
     assert (out["otherBefore"], out["otherAfter"]) == (False, True)
+    form = "written as year-month-day, for example 2026-10-15."
+    for asked, hint in (("dateChange", "The target signature date is "), ("dateIntake", "A date ")):
+        focus, problems, named, kept = out[asked]
+        assert (focus, problems, kept) == ("error-summary", [f"Enter a date {form}"], "15.10.2026")
+        assert named.endswith(hint + form)
     assert "No matter was opened" in out["paneAfterCancel"]
     assert out["focusAfterCancel"] == "Scenario 2: specialist input and revision"
     assert "No matter was opened" not in out["paneDuringLoad"]

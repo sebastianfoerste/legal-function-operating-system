@@ -505,6 +505,10 @@ alone: 415 `unsupported_media_type` unless the content type is `application/json
 `invalid_content_length`, 413 `payload_too_large` for a body above 1 MiB, and 400
 `invalid_json` for a body that is not a JSON object.
 
+The fact `signature_target_date` is a date written as `2026-10-15`. Any other text is refused
+with `invalid_command` where a matter is opened and where the date is changed. It may be
+empty until the request is submitted.
+
 `effort_minutes` is recorded with the event of a command, and with the event of a matter
 that is opened, where it is an integer from 0 to 1440. Any other value is left out and the
 request is served without it, `true` and `false` among them, which are not integers here

@@ -13,7 +13,7 @@ Onboarding takes about 30 minutes per role when done with the synthetic scenario
 | `req-3` | Confirm with the sponsor which approval tier may accept exceptions for your deals. |
 | `req-4` | Know that you answer clarification requests and accept the final package; you do not see internal review comments. |
 
-The five required facts are `counterparty`, `annual_contract_value_eur`, `signature_target_date`, `requested_deviations` and `business_owner`. The signature target date drives every obligation deadline in the final package, so enter it as an ISO date.
+The five required facts are `counterparty`, `annual_contract_value_eur`, `signature_target_date`, `requested_deviations` and `business_owner`. The signature target date drives every obligation deadline in the final package, so enter it as an ISO date such as `2026-10-15`. Any other form, such as `15.10.2026`, is refused.
 
 ## Matter owner
 

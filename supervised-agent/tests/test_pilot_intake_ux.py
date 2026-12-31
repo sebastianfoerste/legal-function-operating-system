@@ -78,6 +78,80 @@ def test_the_form_may_only_supply_required_facts_as_text(tmp_path, facts) -> Non
     assert (status, payload["error"]) == (400, "pilot_error")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("15.10.2026", "10/15/2026", "2026-10-5", "2026-10-15 ", "20261015", "2026-W42"),
+        *("2026-02-30", "0026-10-15", "2026-10-15T00:00", "\u0662026-10-15", "Q4 2026", "None"),
+    ],
+)
+def test_a_signature_date_no_deadline_can_be_counted_from_is_refused(tmp_path, text) -> None:
+    service = make_service(tmp_path)
+    api = PilotApi(service)
+    facts = {"signature_target_date": text}
+    for named in ({}, {"matter_id": "PM-DATE-1"}):
+        body = {"scenario_id": "routine", "facts": facts, **named}
+        status, refused = _call(api, "POST", "/matters", REQUESTER, body)
+        assert (status, refused["error"]) == (422, "invalid_command")
+        assert "year-month-day, for example 2026-10-15" in refused["message"]
+    assert _call(api, "GET", "/matters", REQUESTER)[1]["matters"] == []
+
+    # Before submission and in review, by the requester and by the owner, alone and with more.
+    more = {"business_owner": "Synthetic Owner H"}
+    for actor, scenario_id, step, others in (
+        (REQUESTER, "routine", "A01", {}),
+        (OWNER, "specialist-revision", "B10", more),
+    ):
+        matter_id = run_until(service, scenario_id, step)
+        before = _call(api, "GET", f"/matters/{matter_id}", actor)[1]["matter"]
+        change = {"reason": "The customer moved the date.", "facts": {**facts, **others}}
+        status, payload = _command(api, actor, matter_id, "amend_matter", change)
+        assert (status, payload["message"]) == (422, refused["message"])
+        assert _call(api, "GET", f"/matters/{matter_id}", actor)[1]["matter"] == before
+
+
+def test_a_signature_date_is_a_day_and_may_be_empty_until_it_is_submitted(tmp_path) -> None:
+    service = make_service(tmp_path)
+    api = PilotApi(service)
+    for number, (text, message) in enumerate(
+        (("2031-01-31", ""), ("2028-02-29", ""), ("", "signature_target_date"), (" ", "missing"))
+    ):
+        matter_id = f"PM-DAY-{number}"
+        facts = {"signature_target_date": text}
+        body = {"scenario_id": "routine", "matter_id": matter_id, "facts": facts}
+        assert _call(api, "POST", "/matters", REQUESTER, body)[0] == 201
+        status, payload = _command(api, REQUESTER, matter_id, "submit_intake")
+        assert status == (409 if message else 200) and message in payload.get("message", "")
+    # No gate after the submission names a missing fact, so the date cannot be taken away then.
+    draft = run_until(service, "routine", "A01")
+    for matter_id, text, expected in (
+        (draft, "", 200),
+        ("PM-DAY-0", "", 422),
+        ("PM-DAY-1", " ", 422),
+    ):
+        change = {"reason": "The date is open again.", "facts": {"signature_target_date": text}}
+        assert _command(api, REQUESTER, matter_id, "amend_matter", change)[0] == expected
+
+
+def test_a_matter_with_an_older_signature_date_can_still_be_changed(tmp_path, monkeypatch) -> None:
+    api = PilotApi(make_service(tmp_path))
+    old = {"signature_target_date": "15.10.2026"}
+    with monkeypatch.context() as before:
+        before.setattr("src.pilot.service.signature_date_problem", lambda facts, **_: None)
+        body = {"scenario_id": "routine", "matter_id": "PM-OLD-1", "facts": old}
+        assert _call(api, "POST", "/matters", REQUESTER, body)[0] == 201
+
+    def change(status: int, command: str, **args) -> None:
+        args["reason"] = "Corrected before the review."
+        assert _command(api, REQUESTER, "PM-OLD-1", command, args)[0] == status
+
+    change(200, "amend_matter", facts={"business_owner": "Synthetic Owner H"})
+    change(200, "amend_matter", facts={"business_owner": "Synthetic Owner I", **old})
+    change(200, "restore_version", version=1)
+    change(200, "amend_matter", facts={"signature_target_date": "2026-10-15"})
+    change(422, "restore_version", version=1)  # it would bring the older text back
+
+
 def test_every_pilot_state_has_one_requester_stage() -> None:
     states = {t.target for t in TRANSITIONS} | {"intake"}
     stage_ids = [stage for stage, _ in REQUESTER_STAGES]
