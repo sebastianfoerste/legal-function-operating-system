@@ -383,8 +383,9 @@ def test_a_version_stored_as_unreadable_is_read_again_with_the_next_one(
     assert _command(api, OWNER, matter_id, "complete_triage")[1]["changes"]
 
 
+@pytest.mark.parametrize("last_step", ["A06", "A10"])  # pending there, accepted here
 def test_a_change_in_a_paragraph_that_is_not_read_any_more_holds_the_matter(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, last_step
 ) -> None:
     # Until 2026-12-31 a tracked change of the paragraph mark was not reported.
     clause = b'<w:p><w:r><w:t xml:space="preserve">2.1'
@@ -399,12 +400,14 @@ def test_a_change_in_a_paragraph_that_is_not_read_any_more_holds_the_matter(
             "src.pilot.scenario_runner.build_synthetic_msa", lambda variant: file.getvalue()
         )
         before.setattr("src.docx_redline._has_mark", lambda paragraph, name: False)
-        matter_id = run_until(api.service, "routine", "A10")
-    note, held = {"note": NOTE}, "is not read any more (tracked change of the paragraph mark)"
-    for actor, command, args, wanted in (
-        (APPROVER_LEAD, "approve", note, 409),
-        (OWNER, "export_internal_review", {}, 422),
-    ):
+        matter_id = run_until(api.service, "routine", last_step)
+    held = "is not read any more (tracked change of the paragraph mark)"
+    refused: list[tuple[str, str, dict[str, str], int]] = [
+        (OWNER, "export_internal_review", {}, 422)
+    ]
+    if last_step == "A10":  # nothing else stands against the approval there
+        refused.append((APPROVER_LEAD, "approve", {"note": NOTE}, 409))
+    for actor, command, args, wanted in refused:
         status, answer = _command(api, actor, matter_id, command, args)
         assert (status, held in answer["message"]) == (wanted, True), answer
     view = _call(api, "GET", f"/matters/{matter_id}", OWNER)[1]

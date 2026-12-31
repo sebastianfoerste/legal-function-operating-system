@@ -190,7 +190,7 @@ def _later_figure_above_the_limit(rule: PlaybookRule, paragraph: Paragraph) -> b
     """Whether a figure behind the first one of the paragraph deviates. Only the first is
     ever replaced: a later one may belong to another sentence, so a person looks at it."""
 
-    if rule.max_value is None:
+    if rule.kind != "replace_phrase" or rule.max_value is None:
         return False
     figures = list(re.finditer(rule.deviation_pattern or "", _plain(paragraph.text)))
     return any(float(figure.group("value")) > rule.max_value for figure in figures[1:])

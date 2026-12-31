@@ -981,7 +981,7 @@ class PilotService:
 
         A comment belongs to its matter. Its id is made for that matter: a written
         comment is numbered within its matter (``c-001``, ``c-002`` and so on), and a
-        coverage gap is named after the unread content (``cov-<digest>``), which two
+        coverage gap is named after the content it reports (``cov-<digest>``), which two
         matters can share. So the row is found by the matter together with the id, and a
         comment of another matter is never written over. Until 2026-11-30 the row was
         found by the id alone, and the first comment on a second matter replaced the
