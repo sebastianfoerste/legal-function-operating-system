@@ -180,6 +180,78 @@ def test_an_empty_paragraph_takes_nothing_of_what_follows_it(form) -> None:
     assert _document_xml(reviewed).count(EMPTY) == _document_xml(source).count(EMPTY)
 
 
+def _with_body(content: bytes):
+    return lambda xml: (
+        xml[: xml.index(b"<w:body>")] + b"<w:body>" + content + b"</w:body></w:document>"
+    )
+
+
+def test_a_document_that_is_only_a_table_is_reported_and_not_refused() -> None:
+    source = _repackage(build_synthetic_msa("routine"), _with_body(EMPTY + b"<w:tbl/>"))
+    assert [name for name, _ in index_docx(source).unexamined] == ["tbl"]
+
+
+@pytest.mark.parametrize("mark", ["ins", "del", "moveFrom", "moveTo"])
+def test_a_tracked_change_of_the_paragraph_mark_is_reported(mark) -> None:
+    # Word writes it where paragraphs are joined or split while changes are tracked.
+    author = b'w:id="9" w:author="Other side" w:date="2026-01-01T00:00:00Z"'
+    marked = b"<w:p><w:pPr><w:rPr><w:" + mark.encode() + b" " + author + b"/></w:rPr></w:pPr>"
+    source = _repackage(
+        build_synthetic_msa("specialist"),
+        lambda xml: xml.replace(
+            b'<w:p><w:r><w:t xml:space="preserve">2.1',
+            marked + b'<w:r><w:t xml:space="preserve">2.1',
+            1,
+        ),
+    )
+    index = index_docx(source)
+    reasons = [p.unsupported_reason for p in index.paragraphs if not p.supported]
+    assert reasons == ["tracked change of the paragraph mark"]
+    assert "p" in [name for name, _ in index.unexamined]
+
+
+@pytest.mark.parametrize(
+    ("usual", "typed"),
+    [
+        (b"undisputed invoices", "undisputed\u00a0invoices"),
+        (b"undisputed invoices", "undisputed\u202finvoices"),
+        (b"undisputed invoices", 'undisputed</w:t><w:br/><w:t xml:space="preserve">invoices'),
+        (b") days", ")\u00a0days"),
+    ],
+)
+def test_a_space_that_does_not_break_hides_no_deviation(usual, typed) -> None:
+    plain = build_synthetic_msa("specialist")
+    source = _repackage(plain, lambda xml: xml.replace(usual, typed.encode()))
+    assert _document_xml(source) != _document_xml(plain)
+    rules = [c.rule_id for c in propose_changes(index_docx(plain), load_playbook()).changes]
+    found = propose_changes(index_docx(source), load_playbook()).changes
+    assert [change.rule_id for change in found] == rules
+    # What is replaced is the text as it was typed.
+    reviewed, _ = apply_tracked_changes(source, [change.to_edit() for change in found], MARK)
+    assert read_paragraph_texts(reviewed, "rejected") == [
+        paragraph.text for paragraph in index_docx(source).paragraphs
+    ]
+
+
+def test_the_hyphen_and_the_exception_of_a_rule_are_read_the_same_way() -> None:
+    plain = build_synthetic_msa("specialist")
+    source = _repackage(
+        plain, lambda xml: xml.replace(b"ninety (90) days", "ninety\u2011five (95) days".encode())
+    )
+    originals = [
+        change.original_text
+        for change in propose_changes(index_docx(source), load_playbook()).changes
+    ]
+    assert "ninety\u2011five (95) days" in originals
+    # A rule that does not apply where the contract has the clause finds it with such a space.
+    [rule] = [rule for rule in load_playbook().rules if rule.unless_pattern]
+    clause = "<w:p><w:r><w:t>No indirect\u00a0or consequential loss.</w:t></w:r></w:p>".encode()
+    with_clause = _repackage(plain, lambda xml: xml.replace(b"<w:body>", b"<w:body>" + clause))
+    for document, applies in ((plain, True), (with_clause, False)):
+        found = propose_changes(index_docx(document), load_playbook()).changes
+        assert (rule.rule_id in [change.rule_id for change in found]) is applies
+
+
 def test_what_ends_with_its_own_tag_at_body_level_is_reported_alone() -> None:
     mark = b'<w:proofErr w:type="spellStart"/>'
     source = _repackage(
@@ -192,15 +264,16 @@ def test_what_ends_with_its_own_tag_at_body_level_is_reported_alone() -> None:
     )
 
 
-@pytest.mark.parametrize("form", ["strict", "empty paragraphs", "an empty body"])
+@pytest.mark.parametrize("form", ["strict", "empty paragraphs", "white space", "an empty body"])
 def test_a_document_in_which_no_text_is_found_is_refused(form) -> None:
     def transform(xml: bytes) -> bytes:
         if form == "strict":  # as Word saves a "Strict Open XML Document"
             return xml.replace(
                 W[1:-1].encode(), b"http://purl.oclc.org/ooxml/wordprocessingml/main"
             )
-        rest = b"<w:body>" + (EMPTY * 3 if form == "empty paragraphs" else b"")
-        return xml[: xml.index(b"<w:body>")] + rest + b"</w:body></w:document>"
+        space = b"<w:p><w:r><w:t> </w:t><w:tab/></w:r></w:p>"
+        rest = {"empty paragraphs": EMPTY * 3, "white space": space}.get(form, b"")
+        return _with_body(rest)(xml)
 
     # Seven deviations of this contract passed without a word when it was saved as strict.
     with pytest.raises(UnsupportedDocumentError, match="no text was found .* Strict Open XML"):

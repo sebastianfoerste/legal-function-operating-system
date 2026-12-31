@@ -229,6 +229,8 @@ def _run_atoms(run: ET.Element) -> list[tuple[str, object]] | None:
 
 def _paragraph_text(element: ET.Element) -> tuple[str, str | None]:
     parts: list[str] = []
+    if any(_has_mark(element, mark) for mark in ("ins", "del", "moveFrom", "moveTo")):
+        return "", "tracked change of the paragraph mark"
     for child in element:
         name = _local(child.tag)
         if name not in _PARAGRAPH_CHILDREN:

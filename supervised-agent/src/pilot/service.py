@@ -305,6 +305,8 @@ class _Ctx:
     now: str
     new_state: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # The document of the version, or why it cannot be read (``_document_problem``).
+    document: DocumentIndex | str | None = None
 
     @property
     def matter_id(self) -> str:
@@ -1335,19 +1337,34 @@ class PilotService:
             problems.append(f"source document unreadable: {document_problem}")
         return (not problems, "; ".join(problems) or "all required intake fields present")
 
-    def _document_problem(self, ctx: _Ctx) -> str | None:
+    @staticmethod
+    def _document_problem(ctx: _Ctx) -> str | None:
         """Why the document of this version was not read, or None. Everything asks here.
 
-        It is read again here: until 2026-12-31 a document in which no text is found, such
-        as one in the strict form, was stored as one that can be read.
+        It is read once more, one time for each context, and kept there: until 2026-12-31 a
+        document in which no text is found, such as one in the strict form, was stored as
+        one that can be read, and one with an empty paragraph as one that cannot.
         """
 
+        if ctx.document is None:
+            try:
+                ctx.document = index_docx(ctx.version_row["document_blob"])
+            except UnsupportedDocumentError as error:
+                ctx.document = str(error)
+        if isinstance(ctx.document, str):
+            return ctx.document
         if not ctx.body.document_readable:
-            return ctx.body.document_problem
-        try:
-            index_docx(ctx.version_row["document_blob"])
-        except UnsupportedDocumentError as error:
-            return str(error)
+            return (
+                "it was not read when this version was made; change a fact or the instructions "
+                "to have it read again"
+            )
+        return None
+
+    def _document(self, ctx: _Ctx) -> DocumentIndex | None:
+        """The document of this version as it is read, where nothing stands against it."""
+
+        if self._document_problem(ctx) is None and isinstance(ctx.document, DocumentIndex):
+            return ctx.document
         return None
 
     def _ev_assessment_current(self, ctx: _Ctx) -> tuple[bool, str]:
@@ -1694,6 +1711,11 @@ class PilotService:
             for lost in self._comments_not_in_store(ctx.connection, ctx.matter_id, [body])
         ]
         open_items += [f"hold: {reason}" for reason in self._scope_exclusions(body)]
+        problem = self._document_problem(ctx)
+        if problem is not None:
+            open_items.append(
+                f"hold: the document of version {ctx.version} was not read: {problem}"
+            )
         open_items += [
             f"hold: source {s.source_ref.split(':', 1)[0]}: requires review"
             for s in body.assessment.source_verifications
@@ -2324,8 +2346,7 @@ class PilotService:
                 return f"{change.original_text} -> {change.final_text}"
         elif anchor_kind == "deliverable_section" and anchor_id in DELIVERABLE_SECTIONS:
             return anchor_id.replace("_", " ")
-        elif anchor_kind == "source_span" and self._document_problem(ctx) is None:
-            index = index_docx(ctx.version_row["document_blob"])
+        elif anchor_kind == "source_span" and (index := self._document(ctx)) is not None:
             paragraph = next(
                 (p for p in index.paragraphs if f"para:{p.text_hash}" == anchor_id), None
             )
@@ -3180,7 +3201,7 @@ class PilotService:
         prepared. It is said where that is so, or where it was always said: a reviewed
         state that is not the one the package was prepared on, another final approver, or
         evidence that fails for another reason. A matter that got a new version is no
-        longer ready for delivery and is not asked here. In two cases the matter can be
+        longer ready for delivery and is not asked here. In three cases the matter can be
         exactly as it was when the package was prepared, and the sentence that names no
         cause is said instead (``PACKAGE_NOT_APPROVED_NOW``):
 
@@ -3194,6 +3215,8 @@ class PilotService:
           holds the matter because its records name a comment that the store does not
           hold for it (``_comments_not_in_store``). Under the key the store had until
           2026-11-30 the comment can have been lost before the package was prepared.
+        - The same with a document that was not read (``_document_problem``), which until
+          2026-12-31 did not hold a package.
         """
 
         if manifest["review_hash"] != self._review_hash(ctx):
@@ -3202,7 +3225,8 @@ class PilotService:
             )
             return PACKAGE_NOT_APPROVED_NOW if earlier else PACKAGE_CHANGED
         lost = self._comments_not_in_store(ctx.connection, ctx.matter_id, [ctx.body])
-        return PACKAGE_NOT_APPROVED_NOW if lost else PACKAGE_CHANGED
+        unread = self._document_problem(ctx) is not None
+        return PACKAGE_NOT_APPROVED_NOW if lost or unread else PACKAGE_CHANGED
 
     def _bound_by_the_earlier_recipe(self, ctx: _Ctx, stored: str | None, event_type: str) -> bool:
         """Whether ``stored`` is a reviewed state of the recipe in use until 2026-11-30.
@@ -3377,8 +3401,8 @@ class PilotService:
                 }
             else:
                 found = False
-                if change.anchor is not None and self._document_problem(ctx) is None:
-                    index = index_docx(ctx.version_row["document_blob"])
+                index = self._document(ctx)
+                if change.anchor is not None and index is not None:
                     paragraph = next(
                         (
                             p

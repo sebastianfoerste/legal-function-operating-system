@@ -10,10 +10,11 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from src.docx_redline import index_docx
+from src.docx_redline import UnsupportedDocumentError, index_docx
 from src.pilot.api import PilotApi
 from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.review_room import REVIEW_ROOM_HTML
+from src.pilot.service import PACKAGE_NOT_APPROVED_NOW
 from src.source_verification import verify_source_ref
 from tests.pilot_support import (
     APPROVER_GC,
@@ -320,7 +321,8 @@ def test_a_later_version_whose_document_is_not_read_goes_no_further(
         ("A01", "submit_intake", 409),
         ("A02", "complete_triage", 409),
         ("A10", "approve", 409),
-        ("A11", "prepare_delivery", 422),
+        ("A11", "prepare_delivery", 409),
+        ("A12", "accept_delivery", 409),
     ],
 )
 def test_a_matter_stored_with_a_document_nobody_read_is_held(
@@ -332,9 +334,14 @@ def test_a_matter_stored_with_a_document_nobody_read_is_held(
         before.setattr("src.pilot.scenario_runner.build_synthetic_msa", lambda variant: strict)
         usual = index_docx(build_synthetic_msa("routine"))
         before.setattr("src.pilot.service.index_docx", lambda data: usual)
+        before.setattr(
+            "src.pilot.deliverable.apply_tracked_changes", lambda source, *_, **__: (source, usual)
+        )
         matter_id = run_until(api.service, "routine", last_step)
-    actor = {"approve": APPROVER_LEAD, "submit_intake": REQUESTER}.get(command, OWNER)
-    args = {"note": NOTE} if command == "approve" else {}
+    requester = {"submit_intake", "accept_delivery"}
+    actor = REQUESTER if command in requester else OWNER
+    actor = APPROVER_LEAD if command == "approve" else actor
+    args = {"note": NOTE} if command in {"approve", "accept_delivery"} else {}
     span = {"anchor_kind": "source_span", "anchor_id": "para:x", "body": NOTE}
     unread = "of version 1 was not read: no text was found"
     submitted = "source document unreadable: no text was found"
@@ -345,7 +352,51 @@ def test_a_matter_stored_with_a_document_nobody_read_is_held(
     for each, given, code, words in wanted:
         answered, answer = _command(api, actor, matter_id, each, given)
         assert (answered, words in answer["message"]) == (code, True), answer
-    assert not list(tmp_path.rglob("*.docx"))
+    if last_step in {"A11", "A12"}:
+        # The gate names the cause, and the requester is not told that a package is ready.
+        view = _call(api, "GET", f"/matters/{matter_id}", OWNER)[1]
+        assert view["eligibility"]["eligible"] is False and unread in str(view["eligibility"])
+        assert _call(api, "GET", f"/matters/{matter_id}/package", REQUESTER)[0] == 403
+        asked = _call(api, "GET", f"/matters/{matter_id}", REQUESTER)[1]["requester_status"]
+        assert asked["label"] == "In review"
+    if last_step == "A12":
+        assert view["package"]["reason"] == PACKAGE_NOT_APPROVED_NOW
+
+
+def test_a_version_stored_as_unreadable_is_read_again_with_the_next_one(
+    tmp_path, monkeypatch
+) -> None:
+    # As a document with an empty paragraph was stored until 2026-12-31.
+    api = _api(tmp_path)
+    with monkeypatch.context() as before:
+
+        def unreadable(data: bytes):
+            raise UnsupportedDocumentError("paragraph could not be parsed: mismatched tag")
+
+        before.setattr("src.pilot.service.index_docx", unreadable)
+        matter_id = run_until(api.service, "routine", "A01")
+    status, answer = _command(api, REQUESTER, matter_id, "submit_intake")
+    assert status == 409 and "change a fact or the instructions" in answer["message"]
+    changed = {"reason": "Read it once more.", "facts": {"note": "read again"}}
+    assert _command(api, REQUESTER, matter_id, "amend_matter", changed)[0] == 200
+    assert _command(api, REQUESTER, matter_id, "submit_intake")[0] == 200
+    assert _command(api, OWNER, matter_id, "complete_triage")[1]["changes"]
+
+
+def test_a_view_and_an_export_read_the_document_once_for_each_context(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "specialist-revision", "B11")
+    read = []
+
+    def counted(data: bytes):
+        read.append(1)
+        return index_docx(data)
+
+    monkeypatch.setattr("src.pilot.service.index_docx", counted)
+    changes = _call(api, "GET", f"/matters/{matter_id}", OWNER)[1]["changes"]
+    assert len(read) < len(changes)
 
 
 def _damaged_documents() -> dict[str, bytes]:

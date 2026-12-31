@@ -167,10 +167,17 @@ def document_source_ref(index: DocumentIndex, paragraph: Paragraph) -> str:
     return f"synthetic:matter-document:{index.sha256[:12]}#para:{paragraph.index}"
 
 
+def _plain(text: str) -> str:
+    """``text`` as the patterns read it, character for character: a space that does not break
+    and a line break inside a phrase are spaces, and a hyphen that does not break is one."""
+
+    return text.translate({0xA0: " ", 0x202F: " ", 0x0A: " ", 0x2011: "-"})
+
+
 def _deviating_span(rule: PlaybookRule, paragraph: Paragraph) -> tuple[int, int] | None:
     if rule.kind != "replace_phrase":
         return (0, len(paragraph.text))
-    match = re.search(rule.deviation_pattern or "", paragraph.text)
+    match = re.search(rule.deviation_pattern or "", _plain(paragraph.text))
     if match is None:
         return None
     # As a float: int() refuses a number of more than 4,300 digits.
@@ -187,11 +194,11 @@ def propose_changes(index: DocumentIndex, playbook: Playbook) -> Proposal:
     problems: list[str] = []
     for rule in playbook.rules:
         if rule.unless_pattern and any(
-            re.search(rule.unless_pattern, p.text) for p in index.paragraphs if p.supported
+            re.search(rule.unless_pattern, _plain(p.text)) for p in index.paragraphs if p.supported
         ):
             continue
         clause = re.compile(rule.clause_pattern)
-        matches = [p for p in index.paragraphs if p.supported and clause.search(p.text)]
+        matches = [p for p in index.paragraphs if p.supported and clause.search(_plain(p.text))]
         if not matches:
             continue
         if len(matches) > 1:
