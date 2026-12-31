@@ -27,6 +27,7 @@ from typing import Any
 
 from legal_function_os.board_pack import build_board_pack
 from legal_function_os.bundled import JsonLimitError, check_limits
+from legal_function_os.canonical import printable
 from legal_function_os.contract_intelligence import build_dpa_review, check_dpa_documents
 from legal_function_os.policy import (
     Policy,
@@ -64,7 +65,8 @@ def _resolve_policy(policy: dict[str, Any] | None) -> Policy:
     try:
         return parse_policy(policy, "policy")
     except PolicyError as exc:
-        raise InputRejected("; ".join(f"policy: {problem}" for problem in exc.problems)) from None
+        problems = "; ".join(f"policy: {problem}" for problem in exc.problems)
+        raise InputRejected(printable(problems)) from None
 
 
 def _issues(requests: Any, policy: dict[str, Any] | None) -> Any:

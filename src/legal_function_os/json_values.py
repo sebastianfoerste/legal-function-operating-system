@@ -1,7 +1,8 @@
 """Check one value of a JSON input: its type, its number and its characters.
 
-The commands that read a JSON file besides the requests and the policy use these functions, so
-they refuse a wrong value in the same words, with the name of its field.
+The capacity simulation and the outcome control tower read their files with these functions,
+so both refuse a wrong value in the same words, with the name of its field. The DPA review and
+the RaaS deal desk use ``whole_characters`` only.
 """
 
 from __future__ import annotations

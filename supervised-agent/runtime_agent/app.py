@@ -156,16 +156,26 @@ class RuntimeHandler(BaseHTTPRequestHandler):
         """The declared body length, or None when the header is not a non-negative integer."""
 
         raw = self.headers.get("Content-Length", "0").strip()
-        if not raw.isdigit():
+        try:
+            return int(raw) if raw.isdigit() else None
+        except ValueError:  # a superscript digit, or more than 4,300 digits
             return None
-        return int(raw)
+
+    def _path(self) -> str | None:
+        """The path of the request, or None once a target no URL reader takes is refused."""
+
+        try:
+            return urlparse(self.path).path
+        except ValueError:  # such as http://[
+            self._refuse(404, "not_found")
+            return None
 
     def _read_json_body(self, content_length: int) -> Any:
         body = self.rfile.read(content_length) if content_length > 0 else b"{}"
         try:
             return json.loads(body.decode("utf-8"))
         except (ValueError, RecursionError):
-            # Not UTF-8, no JSON, a number of more than 4,300 digits, or nested too deeply.
+            # Not UTF-8, no JSON, a whole number of more than 4,300 digits, or nested too deeply.
             return None
 
     def _pilot(self, method: str, body: dict[str, Any] | None = None) -> None:
@@ -187,11 +197,13 @@ class RuntimeHandler(BaseHTTPRequestHandler):
         if not self._origin_allowed():
             self._refuse(403, "origin_not_allowed")
             return
-        parsed = urlparse(self.path)
-        if parsed.path == "/pilot" or parsed.path.startswith("/pilot/"):
+        path = self._path()
+        if path is None:
+            return
+        if path == "/pilot" or path.startswith("/pilot/"):
             self._pilot("GET")
             return
-        if parsed.path == "/health":
+        if path == "/health":
             self._write_json(
                 200,
                 {
@@ -202,7 +214,7 @@ class RuntimeHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if parsed.path == "/mcp/manifest":
+        if path == "/mcp/manifest":
             self._write_json(200, legal_ops_mcp_manifest())
             return
 
@@ -226,21 +238,23 @@ class RuntimeHandler(BaseHTTPRequestHandler):
         if content_length > MAX_BODY_BYTES:
             self._refuse(413, "payload_too_large")
             return
-        parsed = urlparse(self.path)
+        path = self._path()
+        if path is None:
+            return
         payload = self._read_json_body(content_length)
         if not isinstance(payload, dict):
             self._write_json(400, {"error": "invalid_json"})
             return
 
-        if parsed.path.startswith("/pilot/"):
-            self._quiet_log = _is_presence_path(parsed.path)
+        if path.startswith("/pilot/"):
+            self._quiet_log = _is_presence_path(path)
             try:
                 self._pilot("POST", payload)
             finally:
                 self._quiet_log = False
             return
 
-        if parsed.path == "/tools/call":
+        if path == "/tools/call":
             tool_name = payload.get("name")
             arguments = payload.get("arguments", {})
             if not isinstance(tool_name, str) or not isinstance(arguments, dict):

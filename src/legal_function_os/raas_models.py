@@ -307,7 +307,7 @@ def _require_non_negative_number(
     if (
         isinstance(item, bool)
         or not isinstance(item, (int, float))
-        or item < 0
+        or not 0 <= item < float("inf")
     ):
         raise ValueError(f"{prefix}{field} must be a non-negative number")
     return item

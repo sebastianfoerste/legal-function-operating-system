@@ -53,8 +53,6 @@ def _require_storable(body: Any) -> None:
         raise InvalidCommandError(
             "the request holds half of a character (an unpaired surrogate), which cannot be stored"
         ) from error
-    except RecursionError as error:
-        raise InvalidCommandError("the request is nested too deeply") from error
 
 
 class PilotApi:
@@ -84,6 +82,8 @@ class PilotApi:
             return _error(error.status, error.code, str(error))
         except ValidationError as error:
             return _error(422, "invalid_command", str(error))
+        except RecursionError:
+            return _error(422, "invalid_command", "the request is nested too deeply")
 
     def _route(
         self, method: str, parts: list[str], actor_id: str, body: dict[str, Any]

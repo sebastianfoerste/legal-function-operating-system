@@ -179,10 +179,16 @@ class CapacitySimulationTests(unittest.TestCase):
 
     def test_each_capacity_option_needs_the_other(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for option in ("--capacity-scenarios", "--capacity-output"):
-                code, _, stderr = run_cli(["--quiet", option, tmp])
-                self.assertEqual(code, 2)
-                self.assertIn("--capacity-scenarios and --capacity-output must be supplied together.", stderr)
+            out = Path(tmp) / "out"
+            capacity = "--capacity-scenarios and --capacity-output"
+            outcome = "--events-input, --outcome-config, and --outcome-output"
+            for option, named in (
+                *((option, capacity) for option in capacity.split(" and ")),
+                *((option, outcome) for option in outcome.replace(" and", "").split(", ")),
+            ):
+                code, stdout, stderr = run_cli(["--out", str(out), option, tmp])
+                self.assertEqual((code, stdout, out.exists()), (2, "", False))
+                self.assertEqual(stderr, f"{named} must be supplied together.\n")
 
 
 if __name__ == "__main__":

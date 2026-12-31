@@ -1,8 +1,11 @@
 import base64
+import io
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
+import zipfile
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -10,6 +13,7 @@ import pytest
 from src.pilot.api import PilotApi
 from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.review_room import REVIEW_ROOM_HTML
+from src.source_verification import verify_source_ref
 from tests.pilot_support import (
     APPROVER_GC,
     APPROVER_LEAD,
@@ -209,8 +213,13 @@ def _refused_and_unchanged(api, matter_id: str, command: str, args: dict, messag
         ("amend_matter", "reason", (7, ["a"], {}), "text"),
         ("restore_version", "version", ("1", True, 1.0, [1], 2**63), "a whole number"),
         ("assign", "assignee_id", (7, ["a"], {}), "text"),
-        ("resolve_comment", "evidence_refs", ("a", {"a": 1}, [None], [7]), "a list of texts"),
-        ("request_revision", "comment_ids", ("a", 7, [["a"]]), "a list of texts"),
+        (
+            "resolve_comment",
+            "evidence_refs",
+            ("a", {"a": 1}, [None], ["a", 7], None),
+            "a list of texts",
+        ),
+        ("request_revision", "comment_ids", ("a", 7, [["a"]], None), "a list of texts"),
         ("approve", "note", (7, ["a"], {"note": "a"}), "text"),
         ("decide_change", "amended_text", (7, ["a"], {"text": "a"}), "text"),
         # Any text counted as the confirmation that the cited source was checked, "false" too.
@@ -222,7 +231,73 @@ def test_an_argument_of_the_wrong_type_is_refused(tmp_path, command, name, wrong
     matter_id = run_until(api.service, "specialist-revision", "B11")
     for value in wrong:
         message = f"invalid arguments for {command}: {name} must be {words}"
-        _refused_and_unchanged(api, matter_id, command, {name: value}, message)
+        # The one that is wrong is found among others, and one the command lacks is not judged.
+        args = {name: value, "no_such_argument": 7}
+        _refused_and_unchanged(api, matter_id, command, args, message)
+
+
+def test_an_argument_that_is_null_or_unknown_is_answered_as_before(tmp_path) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "routine", "A03")
+    args = {"reason": "The matter waits for a synthetic colleague.", "no_such_argument": 7}
+    status, answer = _command(api, OWNER, matter_id, "snooze", args)
+    assert status == 422 and "unexpected keyword argument 'no_such_argument'" in answer["message"]
+    args = {"reason": args["reason"], "until": None, "question": "Which date is right?"}
+    assert _command(api, OWNER, matter_id, "snooze", args)[0] == 200
+
+
+@pytest.mark.parametrize("link", ["https://[insert link]", "https://[", "https://a\u2100b/"])
+def test_a_link_no_url_reader_takes_is_no_valid_source(tmp_path, link) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "routine", "A01")
+    fields = {"source_refs": [f"public:{link}"]}
+    args = {"reason": "The source has changed.", "matter_fields": fields}
+    assert _command(api, REQUESTER, matter_id, "amend_matter", args)[0] == 200
+    record = verify_source_ref(f"public:{link}")
+    assert (record.status, record.reason) == (
+        "warning",
+        "Public source reference does not include a valid URL.",
+    )
+
+
+def _damaged_documents() -> dict[str, bytes]:
+    whole = build_synthetic_msa("routine")
+    source = zipfile.ZipFile(io.BytesIO(whole))
+    part = source.read("word/document.xml")
+    at = source.getinfo("word/document.xml").header_offset + 200
+    encrypted = bytearray(whole)
+    for signature, flags in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        for entry in re.finditer(re.escape(signature), whole):
+            encrypted[entry.start() + flags] |= 1
+
+    def package(xml: bytes) -> bytes:
+        file = io.BytesIO()
+        with zipfile.ZipFile(file, "w") as target:
+            target.writestr("word/document.xml", xml)
+        return file.getvalue()
+
+    encoding = part.replace(b"UTF-8", b"KOI-7", 1)
+    assert encoding != part
+    return {
+        "a changed byte": whole[:at] + bytes([whole[at] ^ 255]) + whole[at + 1 :],
+        "encrypted": bytes(encrypted),
+        "an unknown encoding": package(encoding),
+        "an id of 5,000 digits": package(
+            part.replace(b"<w:body>", b'<w:body><w:p w:id="' + b"9" * 5_000 + b'"></w:p>', 1)
+        ),
+    }
+
+
+@pytest.mark.parametrize("fault", list(_damaged_documents()))
+def test_a_damaged_document_opens_a_matter_legal_cannot_take(tmp_path, fault) -> None:
+    api = _api(tmp_path)
+    document = base64.b64encode(_damaged_documents()[fault]).decode("ascii")
+    body = {"intake": scenario("routine")["intake"], "document_base64": document}
+    status, view = _call(api, "POST", "/matters", REQUESTER, body)
+    assert status == 201, view
+    status, answer = _command(api, REQUESTER, view["matter"]["matter_id"], "submit_intake")
+    assert status == 409
+    assert "the DOCX package is damaged or encrypted" in answer["message"]
 
 
 def test_a_request_no_store_can_hold_is_refused(tmp_path) -> None:

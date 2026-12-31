@@ -10,6 +10,7 @@ from pathlib import Path
 from legal_function_os.bundled import (
     JsonLimitError,
     bundled_path,
+    not_in_encoding,
     not_utf8,
     parse_json,
     read_utf8,
@@ -61,7 +62,11 @@ def main(argv: list[str] | None = None) -> int:
         print(problem, file=sys.stderr)
         return 2
     if not args.quiet:
-        print(render_raas_markdown(pack))
+        try:
+            print(render_raas_markdown(pack))
+        except UnicodeEncodeError as exc:
+            print(not_in_encoding(exc), file=sys.stderr)
+            return 2
     if args.out:
         try:
             write_raas_outputs(pack, Path(args.out))

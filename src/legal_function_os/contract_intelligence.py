@@ -404,7 +404,8 @@ def check_dpa_documents(documents: Any) -> list[str]:
 
     A clause stored under a misspelled key would be ignored and its requirement
     reported missing, so a key close to a playbook key is a problem. Other keys are
-    clauses the Art. 28(3) checklist does not cover, and are left alone.
+    clauses the Art. 28(3) checklist does not cover, and are left alone, except that no
+    text of an agreement may hold half of a character.
     """
 
     if not isinstance(documents, list):
@@ -485,7 +486,7 @@ def build_dpa_review(documents: list[dict[str, Any]]) -> dict[str, Any]:
             finding = _review_clause(requirement, clause_text)
             rows.append({
                 "document_id": document_id,
-                "document_title": str(document.get("title", "")),
+                "document_title": document.get("title") or "",
                 "requirement_key": requirement["key"],
                 "label": requirement["label"],
                 "label_en": requirement["label_en"],

@@ -28,8 +28,9 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(run["status"], "blocked")
 
     def test_missing_intake_fields_block(self):
-        run = build_agent_runs([request(title="")])["runs"][0]
-        self.assertEqual(next(step for step in run["steps"] if step["key"] == "intake")["status"], "blocked")
+        for missing in ({"title": ""}, {"type": ""}, {"type": None}):
+            run = build_agent_runs([request(**missing)])["runs"][0]
+            self.assertEqual(next(step for step in run["steps"] if step["key"] == "intake")["status"], "blocked")
 
     def test_factless_request_needs_evidence_review(self):
         for facts in ([], None):  # null takes the default, as docs/INPUT_FORMAT.md says

@@ -10,6 +10,7 @@ hash-chained event and bump the revision.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -441,12 +442,12 @@ def _require_visible_text(value: str | None, minimum: int, label: str) -> str:
 
 # What an argument of a command is where it is no text. The room sends neither a document nor
 # a playbook, so only a caller in Python can give one.
-_ARGUMENTS: dict[str, tuple[type | tuple[type, ...], str]] = {
+_ARGUMENTS: dict[str, tuple[type, str]] = {
     "facts": (dict, "an object of texts"),
     "matter_fields": (dict, "an object"),
     "routing_fields": (dict, "an object"),
-    "evidence_refs": ((list, tuple), "a list of texts"),
-    "comment_ids": ((list, tuple), "a list of texts"),
+    "evidence_refs": (list, "a list of texts"),
+    "comment_ids": (list, "a list of texts"),
     "version": (int, "a whole number"),
     "source_support_confirmed": (bool, "true or false"),
     "document": (bytes, "the bytes of a document"),
@@ -455,10 +456,13 @@ _ARGUMENTS: dict[str, tuple[type | tuple[type, ...], str]] = {
 
 
 def _check_argument(name: str, value: Any) -> None:
-    """TypeError for an argument of a command of the wrong JSON type. None is left out."""
+    """TypeError for an argument of a command of the wrong JSON type.
+
+    None is an argument that is left out, but no list.
+    """
 
     wanted, words = _ARGUMENTS.get(name, (str, "text"))
-    fits = value is None or isinstance(value, wanted)
+    fits = isinstance(value, wanted) or (value is None and wanted is not list)
     if fits and name == "version" and value is not None:
         # True is 1 for Python, and SQLite holds no larger number.
         fits = not isinstance(value, bool) and value.bit_length() < 64
@@ -3048,8 +3052,10 @@ class PilotService:
             raise InvalidCommandError(f"unknown command {command}")
         try:
             # A reason to reopen that is no text counts as none, and its gate says so (ADR 0014).
-            for name, value in (args or {}).items() if command != "reopen_review" else ():
-                _check_argument(name, value)
+            known = inspect.signature(getattr(self, command)).parameters
+            for name, value in (args or {}).items():
+                if name in known and command != "reopen_review":
+                    _check_argument(name, value)
             return getattr(self, command)(
                 actor_id, matter_id, expected_revision, stamp=stamp, **(args or {})
             )

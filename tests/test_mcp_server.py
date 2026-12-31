@@ -53,6 +53,12 @@ class ToolFunctionTests(unittest.TestCase):
         self.assertEqual(pack["period"], "Q3")
         self.assertIn("decisions", pack)
 
+    def test_a_refused_policy_can_be_named_in_the_answer(self):
+        # A name with half of a character, repeated as it is, ended the server.
+        with self.assertRaisesRegex(mcp_server.InputRejected, r"policy: a\\ud800: unknown key") as refused:
+            mcp_server.triage_requests([], {**_data("default_policy.json"), "a\ud800": 1})
+        str(refused.exception).encode("utf-8")
+
     def test_dpa_review(self):
         self.assertIsInstance(mcp_server.dpa_review(_data("dpa_documents.json")), dict)
         with self.assertRaises(mcp_server.InputRejected):
