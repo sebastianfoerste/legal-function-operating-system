@@ -185,8 +185,10 @@ class CapacitySimulationTests(unittest.TestCase):
             for option, named in (
                 *((option, capacity) for option in capacity.split(" and ")),
                 *((option, outcome) for option in outcome.replace(" and", "").split(", ")),
+                (f"--events-input={tmp}", outcome),  # two of the three, with the next one
             ):
-                code, stdout, stderr = run_cli(["--out", str(out), option, tmp])
+                given = [option, "--outcome-config", tmp] if "=" in option else [option, tmp]
+                code, stdout, stderr = run_cli(["--out", str(out), *given])
                 self.assertEqual((code, stdout, out.exists()), (2, "", False))
                 self.assertEqual(stderr, f"{named} must be supplied together.\n")
 

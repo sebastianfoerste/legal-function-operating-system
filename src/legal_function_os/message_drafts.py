@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from legal_function_os.bundled import JsonLimitError, bundled_path, not_utf8, parse_json, read_utf8
+from legal_function_os.canonical import printable
 from legal_function_os.intake_csv import HEADER_ALIASES
 from legal_function_os.intake_page import ALWAYS_ASKED, NOT_ASKED, clean_text
 from legal_function_os.policy import Policy, default_policy
@@ -116,7 +117,7 @@ def load_message_export(path: str | None = None) -> tuple[str, str]:
             "standard input",
             ["standard input is not read; save the export as a file and pass its path"],
         )
-    source = BUNDLED_SOURCE if path is None else path
+    source = BUNDLED_SOURCE if path is None else printable(path)
     try:
         text = read_utf8(bundled_path(EXPORT_FILE) if path is None else Path(path))
     except OSError as exc:

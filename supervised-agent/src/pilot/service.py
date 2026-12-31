@@ -3052,7 +3052,8 @@ class PilotService:
             raise InvalidCommandError(f"unknown command {command}")
         try:
             # A reason to reopen that is no text counts as none, and its gate says so (ADR 0014).
-            known = inspect.signature(getattr(self, command)).parameters
+            # Behind the actor, the matter and the revision, and before the stamp.
+            known = [*inspect.signature(getattr(self, command)).parameters][3:-1]
             for name, value in (args or {}).items():
                 if name in known and command != "reopen_review":
                     _check_argument(name, value)

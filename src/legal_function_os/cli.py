@@ -553,7 +553,7 @@ def _validate(args: argparse.Namespace) -> int:
             _json(
                 {
                     **report.to_dict(),
-                    "source": loaded.source,
+                    "source": printable(loaded.source),
                     "policy": policy.name,
                     "notes": loaded.notes,
                     **({"coverage": coverage} if coverage is not None else {}),
@@ -566,7 +566,7 @@ def _validate(args: argparse.Namespace) -> int:
         for line in report.lines(loaded.locate):
             _emit(line)
         verdict = "valid" if report.ok else "not valid"
-        _emit(f"{loaded.source}: {verdict} ({report.summary()})")
+        _emit(f"{printable(loaded.source)}: {verdict} ({report.summary()})")
         if coverage is not None:
             _emit("\n" + render_coverage_markdown(coverage))
     return 0 if report.ok else 2

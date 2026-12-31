@@ -291,6 +291,21 @@ class TextThatCannotBeWritten(unittest.TestCase):
                 self.assertEqual((code, stdout, out.exists()), (2, "", False))
                 self.assertIn('--period: "M\\udce4rz" is not UTF-8 text', stderr)
 
+    @unittest.skipIf(sys.platform in {"darwin", "win32"}, "such a file name cannot exist there")
+    def test_a_file_name_that_is_not_utf_8_is_spelled_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for sample, argv in (
+                (SAMPLE, ["validate"]),
+                (SAMPLE, ["validate", "--format", "json"]),
+                (DATA / "sample_messages.jsonl", ["message-drafts"]),
+            ):
+                source = os.path.join(tmp, os.fsdecode(b"M\xe4rz") + sample.suffix)
+                Path(source).write_bytes(sample.read_bytes())
+                code, stdout, _ = run_cli([*argv, "--input", source])
+                self.assertEqual(code, 0)
+                self.assertRegex(stdout, r"M\\+udce4rz")
+                stdout.encode("utf-8")
+
     def test_an_output_that_cannot_hold_a_character_says_so(self):
         for main, argv in ((cli_main, ["triage"]), (raas_main, [])):
             with self.subTest(argv):

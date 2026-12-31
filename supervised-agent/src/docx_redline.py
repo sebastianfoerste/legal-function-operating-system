@@ -33,7 +33,6 @@ import hashlib
 import io
 import re
 import zipfile
-import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -55,10 +54,6 @@ _ANNOTATION_ID = re.compile(rb'w:id="(\d+)"')
 # Characters outside the XML 1.0 Char production; ElementTree would write them unescaped.
 _NOT_XML_CHAR = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 _REVISION_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
-
-
-# What zipfile and expat raise for a package or an encoding they cannot read, beside their own.
-_UNREADABLE = (RuntimeError, OSError, EOFError, ValueError, LookupError)
 
 
 class UnsupportedDocumentError(ValueError):
@@ -246,7 +241,8 @@ def index_docx(data: bytes) -> DocumentIndex:
         return _index(data)
     except UnsupportedDocumentError:
         raise
-    except (zipfile.BadZipFile, zlib.error, *_UNREADABLE) as error:
+    except Exception as error:
+        # zipfile, each of its decompressors and expat raise errors of their own.
         raise UnsupportedDocumentError("the DOCX package is damaged or encrypted") from error
 
 

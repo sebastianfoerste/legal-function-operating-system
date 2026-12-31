@@ -496,6 +496,8 @@ class RaaSDealDeskTests(unittest.TestCase):
                     },
                 }
             )
+        model = {**DEAL["commercial_model"], "annual_contract_value": 0}
+        validate_raas_deal({**DEAL, "commercial_model": model})
         for value in (float("nan"), float("inf"), -1):  # JSON has no word for the first two
             model = {**DEAL["commercial_model"], "annual_contract_value": value}
             with self.assertRaisesRegex(ValueError, "annual_contract_value must be a non-negative"):

@@ -242,6 +242,8 @@ def test_an_argument_that_is_null_or_unknown_is_answered_as_before(tmp_path) -> 
     args = {"reason": "The matter waits for a synthetic colleague.", "no_such_argument": 7}
     status, answer = _command(api, OWNER, matter_id, "snooze", args)
     assert status == 422 and "unexpected keyword argument 'no_such_argument'" in answer["message"]
+    status, answer = _command(api, OWNER, matter_id, "snooze", {"expected_revision": 7})
+    assert status == 422 and "multiple values for argument" in answer["message"]
     args = {"reason": args["reason"], "until": None, "question": "Which date is right?"}
     assert _command(api, OWNER, matter_id, "snooze", args)[0] == 200
 
@@ -260,6 +262,25 @@ def test_a_link_no_url_reader_takes_is_no_valid_source(tmp_path, link) -> None:
     )
 
 
+def test_a_figure_of_any_length_in_a_clause_is_compared(tmp_path) -> None:
+    whole = zipfile.ZipFile(io.BytesIO(build_synthetic_msa("routine")))
+    file, figures = io.BytesIO(), 0
+    with zipfile.ZipFile(file, "w") as target:
+        for name in whole.namelist():
+            data, found = re.subn(
+                rb"\(\d+\) days", b"(" + b"9" * 4_301 + b") days", whole.read(name)
+            )
+            target.writestr(name, data)
+            figures += found
+    assert figures
+    body = {
+        "intake": scenario("routine")["intake"],
+        "document_base64": base64.b64encode(file.getvalue()).decode("ascii"),
+    }
+    status, view = _call(_api(tmp_path), "POST", "/matters", REQUESTER, body)
+    assert status == 201 and view["matter"]["state"] == "intake"
+
+
 def _damaged_documents() -> dict[str, bytes]:
     whole = build_synthetic_msa("routine")
     source = zipfile.ZipFile(io.BytesIO(whole))
@@ -270,9 +291,9 @@ def _damaged_documents() -> dict[str, bytes]:
         for entry in re.finditer(re.escape(signature), whole):
             encrypted[entry.start() + flags] |= 1
 
-    def package(xml: bytes) -> bytes:
+    def package(xml: bytes, method: int = zipfile.ZIP_STORED) -> bytes:
         file = io.BytesIO()
-        with zipfile.ZipFile(file, "w") as target:
+        with zipfile.ZipFile(file, "w", method) as target:
             target.writestr("word/document.xml", xml)
         return file.getvalue()
 
@@ -282,6 +303,9 @@ def _damaged_documents() -> dict[str, bytes]:
         "a changed byte": whole[:at] + bytes([whole[at] ^ 255]) + whole[at + 1 :],
         "encrypted": bytes(encrypted),
         "an unknown encoding": package(encoding),
+        "damaged LZMA data": package(part, zipfile.ZIP_LZMA).replace(
+            b"\x5d\x00\x00", b"\xff\xff\xff", 1
+        ),
         "an id of 5,000 digits": package(
             part.replace(b"<w:body>", b'<w:body><w:p w:id="' + b"9" * 5_000 + b'"></w:p>', 1)
         ),
