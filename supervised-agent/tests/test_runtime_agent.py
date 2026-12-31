@@ -181,8 +181,11 @@ def test_pilot_and_tool_posts_still_work_over_loopback(server):
         server, "POST", "/tools/call", headers=JSON, body=b'{"name": "nope"}'
     )
     assert status == 400 and "error" in payload
-    status, payload = _request(server, "POST", "/tools/call", headers=JSON, body=b"not json")
-    assert (status, payload) == (400, {"error": "invalid_json"})
+    # The last two ended the request without an answer.
+    nested = b'{"name": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    for body in (b"not json", b"\xff", b"[]", nested, b'{"name": ' + b"9" * 5_000 + b"}"):
+        status, payload = _request(server, "POST", "/tools/call", headers=JSON, body=body)
+        assert (status, payload) == (400, {"error": "invalid_json"}), body[:20]
 
 
 README_ADDRESS = "http://127.0.0.1:18085"

@@ -497,6 +497,24 @@ class RaaSDealDeskTests(unittest.TestCase):
                 }
             )
 
+    def test_half_of_a_character_is_refused_with_its_field(self):
+        terms = {**DEAL["requested_terms"], "liability_cap": "One year\ud800"}
+        for deal, field in (
+            ({**DEAL, "provider": "Robot\ud800"}, "provider"),
+            ({**DEAL, "requested_terms": terms}, "requested_terms.liability_cap"),
+        ):
+            with self.subTest(field), tempfile.TemporaryDirectory() as tmp_dir:
+                source, out = Path(tmp_dir) / "deal.json", Path(tmp_dir) / "out"
+                source.write_text(json.dumps(deal), encoding="utf-8")
+                errors = io.StringIO()
+                with redirect_stderr(errors):
+                    code = raas_cli_main(["--input", str(source), "--out", str(out), "--quiet"])
+                self.assertEqual((code, out.exists()), (2, False))
+                self.assertEqual(
+                    errors.getvalue(),
+                    f"{field} contains an unpaired surrogate, which is not a character\n",
+                )
+
     def test_the_signing_date_is_read_alike_under_every_python_version(self):
         for day in ("2026-08-14", "20260814", "2026-W33-5", None):  # Python 3.10 itself reads only the first
             self.assertEqual(validate_raas_deal({**DEAL, "requested_signing_date": day})["requested_signing_date"], day)

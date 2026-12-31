@@ -179,6 +179,68 @@ def test_interface_cannot_set_scripted_time_or_spoof_another_actor(tmp_path) -> 
     assert (event["actor_id"], event["fixture_at"], event["effort_minutes"]) == (OWNER, None, 7)
 
 
+def _refused_and_unchanged(api, matter_id: str, command: str, args: dict, message: str) -> None:
+    """Each actor who may give the command gets 422 with ``message``, and nothing is stored."""
+
+    with api.service.store.reading() as connection:
+        before = list(connection.iterdump())
+    for actor in (OWNER, REQUESTER):
+        status, answer = _command(api, actor, matter_id, command, args)
+        assert (status, answer["error"], answer["message"]) == (422, "invalid_command", message)
+        json.dumps(answer, ensure_ascii=False).encode("utf-8")
+    with api.service.store.reading() as connection:
+        assert list(connection.iterdump()) == before
+
+
+@pytest.mark.parametrize(
+    ("command", "name", "wrong", "words"),
+    [
+        (
+            "amend_matter",
+            "facts",
+            (["a"], "a", 7, [], {"business_owner": None}),
+            "an object of texts",
+        ),
+        ("amend_matter", "matter_fields", (["a"], "a", True), "an object"),
+        ("amend_matter", "routing_fields", (["a"], "a", 0), "an object"),
+        ("amend_matter", "playbook", ({"rules": []}, "a", []), "a playbook"),
+        ("amend_matter", "document", ("a", {}, 7), "the bytes of a document"),
+        ("amend_matter", "document_name", (7, ["a"], {}), "text"),
+        ("amend_matter", "reason", (7, ["a"], {}), "text"),
+        ("restore_version", "version", ("1", True, 1.0, [1], 2**63), "a whole number"),
+        ("assign", "assignee_id", (7, ["a"], {}), "text"),
+        ("resolve_comment", "evidence_refs", ("a", {"a": 1}, [None], [7]), "a list of texts"),
+        ("request_revision", "comment_ids", ("a", 7, [["a"]]), "a list of texts"),
+        ("approve", "note", (7, ["a"], {"note": "a"}), "text"),
+        ("decide_change", "amended_text", (7, ["a"], {"text": "a"}), "text"),
+        # Any text counted as the confirmation that the cited source was checked, "false" too.
+        ("decide_change", "source_support_confirmed", ("false", "yes", 1, [0]), "true or false"),
+    ],
+)
+def test_an_argument_of_the_wrong_type_is_refused(tmp_path, command, name, wrong, words) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "specialist-revision", "B11")
+    for value in wrong:
+        message = f"invalid arguments for {command}: {name} must be {words}"
+        _refused_and_unchanged(api, matter_id, command, {name: value}, message)
+
+
+def test_a_request_no_store_can_hold_is_refused(tmp_path) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "specialist-revision", "B11")
+    half = "the request holds half of a character (an unpaired surrogate), which cannot be stored"
+    for facts in ({"business_owner": "Owner \ud800"}, {"Owner \ud800": "text"}):
+        args = {"reason": "The owner has changed.", "facts": facts}
+        _refused_and_unchanged(api, matter_id, "amend_matter", args, half)
+    body = {"scenario_id": "routine", "matter_id": "PM-HALF-1", "facts": facts}
+    assert _call(api, "POST", "/matters", REQUESTER, body)[0] == 422
+    deep: list = []
+    for _ in range(200_000):
+        deep = [deep]
+    status, answer = _call(api, "POST", "/matters", REQUESTER, {"scenario_id": deep})
+    assert (status, answer["message"]) == (422, "the request is nested too deeply")
+
+
 def test_matter_can_be_opened_from_a_supplied_intake_and_document(tmp_path) -> None:
     api = _api(tmp_path)
     body = {

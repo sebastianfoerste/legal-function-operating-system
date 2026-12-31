@@ -439,6 +439,36 @@ def _require_visible_text(value: str | None, minimum: int, label: str) -> str:
     return " ".join(typed.split())
 
 
+# What an argument of a command is where it is no text. The room sends neither a document nor
+# a playbook, so only a caller in Python can give one.
+_ARGUMENTS: dict[str, tuple[type | tuple[type, ...], str]] = {
+    "facts": (dict, "an object of texts"),
+    "matter_fields": (dict, "an object"),
+    "routing_fields": (dict, "an object"),
+    "evidence_refs": ((list, tuple), "a list of texts"),
+    "comment_ids": ((list, tuple), "a list of texts"),
+    "version": (int, "a whole number"),
+    "source_support_confirmed": (bool, "true or false"),
+    "document": (bytes, "the bytes of a document"),
+    "playbook": (Playbook, "a playbook"),
+}
+
+
+def _check_argument(name: str, value: Any) -> None:
+    """TypeError for an argument of a command of the wrong JSON type. None is left out."""
+
+    wanted, words = _ARGUMENTS.get(name, (str, "text"))
+    fits = value is None or isinstance(value, wanted)
+    if fits and name == "version" and value is not None:
+        # True is 1 for Python, and SQLite holds no larger number.
+        fits = not isinstance(value, bool) and value.bit_length() < 64
+    if fits and value and words.endswith("of texts"):
+        texts = value.values() if isinstance(value, dict) else value
+        fits = all(isinstance(text, str) for text in texts)
+    if not fits:
+        raise TypeError(f"{name} must be {words}")
+
+
 def _check_evidence_refs(refs: list[str]) -> list[str]:
     cleaned = [ref.strip() for ref in refs if ref.strip()]
     blocked = [r.source_ref for r in verify_source_refs(cleaned) if r.status == "blocker"]
@@ -3017,6 +3047,9 @@ class PilotService:
         if command not in self.COMMANDS:
             raise InvalidCommandError(f"unknown command {command}")
         try:
+            # A reason to reopen that is no text counts as none, and its gate says so (ADR 0014).
+            for name, value in (args or {}).items() if command != "reopen_review" else ():
+                _check_argument(name, value)
             return getattr(self, command)(
                 actor_id, matter_id, expected_revision, stamp=stamp, **(args or {})
             )

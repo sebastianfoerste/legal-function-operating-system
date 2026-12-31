@@ -253,6 +253,25 @@ class DpaReview(unittest.TestCase):
             self.assertFalse(out_dir.exists())
         self.assertIn("expected a JSON array of agreements", stderr)
 
+    def test_half_of_a_character_is_refused_with_its_place(self):
+        half = "Audit\ud800"
+        for place, agreement in {
+            "agreement 1 (Audit\\ud800): id": {"id": half},
+            "agreement 1 (D-1): title": {"id": "D-1", "title": half},
+            "agreement 1 (D-1): clauses.audit_rights": {"id": "D-1", "clauses": {"audit_rights": half}},
+            "agreement 1 (D-1): clauses.Audit\\ud800": {"id": "D-1", "clauses": {half: "Text."}},
+        }.items():
+            with self.subTest(place), tempfile.TemporaryDirectory() as tmp:
+                source, out = write_json(tmp, "dpas.json", [agreement]), Path(tmp) / "out"
+                message = f"error: {place} contains an unpaired surrogate, which is not a character\n"
+                for argv in (
+                    ["dpa-review", "--input", source, "--out", str(out)],
+                    ["--out", str(out), "--dpa-input", source, "--dpa-output", str(out / "d.json")],
+                ):
+                    code, stdout, stderr = run_cli(argv)
+                    self.assertEqual((code, stdout, out.exists()), (2, "", False))
+                    self.assertIn(message, stderr)
+
 
 class CapacityAndControlTower(unittest.TestCase):
     def test_capacity_json_is_the_committed_example(self):

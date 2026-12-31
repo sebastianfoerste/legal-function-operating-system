@@ -164,7 +164,8 @@ class RuntimeHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(content_length) if content_length > 0 else b"{}"
         try:
             return json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
+            # Not UTF-8, no JSON, a number of more than 4,300 digits, or nested too deeply.
             return None
 
     def _pilot(self, method: str, body: dict[str, Any] | None = None) -> None:

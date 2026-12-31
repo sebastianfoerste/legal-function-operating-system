@@ -18,6 +18,9 @@ import difflib
 import re
 from typing import Any
 
+from legal_function_os.canonical import printable
+from legal_function_os.json_values import whole_characters
+
 # Patterns are regular expressions, matched case-insensitively against the clause
 # text. English terms carry word boundaries, so "return" no longer matches inside
 # unrelated words. German terms are substrings on purpose: compounds and inflected
@@ -417,10 +420,14 @@ def check_dpa_documents(documents: Any) -> list[str]:
         if not isinstance(document_id, str) or not document_id.strip():
             problems.append(f"{label}: id is missing; every agreement needs one")
         else:
-            label = f"{label} ({document_id})"
+            label = f"{label} ({printable(document_id)})"
             if document_id in seen:
                 problems.append(f"{label}: id is used twice; ids must be unique")
             seen.add(document_id)
+        try:
+            whole_characters(document)
+        except ValueError as exc:
+            problems.append(f"{label}: {exc}")
         title = document.get("title")
         if title is not None and not isinstance(title, str):
             problems.append(f"{label}: title must be a string")

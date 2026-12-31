@@ -32,8 +32,10 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(next(step for step in run["steps"] if step["key"] == "intake")["status"], "blocked")
 
     def test_factless_request_needs_evidence_review(self):
-        run = build_agent_runs([request(facts=[])])["runs"][0]
-        self.assertEqual(next(step for step in run["steps"] if step["key"] == "evidence")["status"], "review_required")
+        for facts in ([], None):  # null takes the default, as docs/INPUT_FORMAT.md says
+            run = build_agent_runs([request(facts=facts)])["runs"][0]
+            evidence = next(step for step in run["steps"] if step["key"] == "evidence")
+            self.assertEqual((evidence["status"], evidence["evidence"][:8]), ("review_required", "facts:0;"))
 
     def test_response_plan_is_derived_from_the_decision_only(self):
         actions = build_agent_runs([request()])["runs"][0]["response_plan"]["planned_actions"]
