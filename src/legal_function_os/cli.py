@@ -1403,6 +1403,8 @@ def main(argv: list[str] | None = None) -> int:
     except _Failure as failure:
         return failure.status
     except UnicodeEncodeError as exc:
+        if exc.encoding == "utf-8":  # it holds every character, so the fault is not the output's
+            raise
         return _error(not_in_encoding(exc)).status
     except OSError as exc:
         if exc.filename is None:  # not about a file, such as a closed pipe
