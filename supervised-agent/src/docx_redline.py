@@ -11,11 +11,10 @@ Supported subset
 
 A paragraph containing anything else (hyperlinks, fields, content controls,
 drawings, comment ranges, existing tracked changes) is indexed as unsupported, and
-an edit that targets it fails. A document in which no text is found is refused, and so
-is one saved as Strict Open XML, whose elements have other names. Only the bytes of an
-edited paragraph are replaced;
-every other byte of ``word/document.xml`` and every other package part is copied
-unchanged.
+an edit that targets it fails. A document in which no text is found, and nothing is
+reported as not examined, is refused, and so is one saved as Strict Open XML, whose
+elements have other names. Only the bytes of an edited paragraph are replaced; every
+other byte of ``word/document.xml`` and every other package part is copied unchanged.
 
 Revision marks
 --------------

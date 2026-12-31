@@ -186,6 +186,16 @@ def _deviating_span(rule: PlaybookRule, paragraph: Paragraph) -> tuple[int, int]
     return match.span("span") if "span" in match.groupdict() else match.span()
 
 
+def _later_figure_above_the_limit(rule: PlaybookRule, paragraph: Paragraph) -> bool:
+    """Whether a figure behind the first one of the paragraph deviates. Only the first is
+    ever replaced: a later one may belong to another sentence, so a person looks at it."""
+
+    if rule.max_value is None:
+        return False
+    figures = list(re.finditer(rule.deviation_pattern or "", _plain(paragraph.text)))
+    return any(float(figure.group("value")) > rule.max_value for figure in figures[1:])
+
+
 def propose_changes(index: DocumentIndex, playbook: Playbook) -> Proposal:
     """Match every playbook rule against the document and propose located changes."""
 
@@ -208,6 +218,12 @@ def propose_changes(index: DocumentIndex, playbook: Playbook) -> Proposal:
             )
             continue
         paragraph = matches[0]
+        if _later_figure_above_the_limit(rule, paragraph):
+            problems.append(
+                f"coverage gap {paragraph.text_hash}: rule {rule.rule_id}: paragraph "
+                f"{paragraph.index} holds a later figure above the limit of {rule.max_value}, "
+                "for which no change is proposed"
+            )
         span = _deviating_span(rule, paragraph)
         if span is None:
             continue

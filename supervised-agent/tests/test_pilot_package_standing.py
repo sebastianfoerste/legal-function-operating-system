@@ -3233,11 +3233,12 @@ def test_the_runbook_says_what_a_requester_is_shown_once_a_delivery_has_ended() 
         # Where nothing has to have changed in the matter, no cause is named (2026-11-30).
         "Where the delivery ended and nothing has to have changed in the matter, nobody is "
         f'told that it changed: the room and the route say "{NOT_APPROVED_NOW}", and the '
-        f'explanation reads "{ENDED_AS_IT_STANDS}" There are two such cases: a package of a '
+        f'explanation reads "{ENDED_AS_IT_STANDS}" There are three such cases: a package of a '
         "store written before 2026-11-30 for a matter in which a comment had been reopened "
-        "before the package was prepared, and a matter that is held because the store lost "
-        "one of its comments while its reviewed state is still the one the package was "
-        "prepared on (section 9 has a row on each).",
+        "before the package was prepared, a matter that is held because the store lost one of "
+        "its comments while its reviewed state is still the one the package was prepared on, "
+        "and a matter whose document was not read, which until 2026-12-31 did not hold a "
+        "package (section 9 has a row on each).",
         # Since 2026-12-07 the review is reopened directly (test_pilot_reopen_review.py).
         "The state itself does not change, and from there a reviewer reopens the review with "
         "`reopen_review`, or requests a revision where something has to be revised, because "
@@ -3375,11 +3376,12 @@ def test_the_api_guide_says_what_the_views_and_the_list_carry() -> None:
         "The route then answers 403 `permission_denied` with a sentence that says why, and the "
         "stored manifest and its files are kept.",
         # Where nothing has to have changed in the matter, the sentence names no cause.
-        "In two cases nothing has to have changed in the matter after the package was "
+        "In three cases nothing has to have changed in the matter after the package was "
         "prepared, and the sentence names no cause: a package of a store written before "
-        "2026-11-30 whose approval has to be given again, and a matter that is held because "
-        "the store lost one of its comments while its reviewed state is the one the package "
-        "was prepared on.",
+        "2026-11-30 whose approval has to be given again, a matter that is held because the "
+        "store lost one of its comments while its reviewed state is the one the package was "
+        "prepared on, and a matter whose document was not read, which until 2026-12-31 did "
+        "not hold a package.",
         f'It then reads "{NOT_APPROVED_NOW}", and the explanation in `requester_status` begins '
         "with it.",
         'as `package`: `{"may_open": true, "reason": null}` while the package may be opened, '

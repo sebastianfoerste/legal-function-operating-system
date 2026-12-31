@@ -1337,13 +1337,14 @@ class PilotService:
             problems.append(f"source document unreadable: {document_problem}")
         return (not problems, "; ".join(problems) or "all required intake fields present")
 
-    @staticmethod
-    def _document_problem(ctx: _Ctx) -> str | None:
+    def _document_problem(self, ctx: _Ctx) -> str | None:
         """Why the document of this version was not read, or None. Everything asks here.
 
         It is read once more, one time for each context, and kept there: until 2026-12-31 a
         document in which no text is found, such as one in the strict form, was stored as
-        one that can be read, and one with an empty paragraph as one that cannot.
+        one that can be read, and one with an empty paragraph as one that cannot. A change
+        was proposed as well for a paragraph whose mark carries a tracked change, which is
+        not read any more, so no export could be written over it.
         """
 
         if ctx.document is None:
@@ -1358,12 +1359,21 @@ class PilotService:
                 "it was not read when this version was made; change a fact or the instructions "
                 "to have it read again"
             )
+        unread = {p.index: p.unsupported_reason for p in ctx.document.paragraphs if not p.supported}
+        for change in self._changes(ctx.connection, ctx.matter_id, ctx.version) if unread else ():
+            if change.anchor is not None and change.anchor.paragraph_index in unread:
+                return (
+                    f"the paragraph of the proposed change {change.id} is not read any more "
+                    f"({unread[change.anchor.paragraph_index]}); change a fact or the "
+                    "instructions to have the document read again"
+                )
         return None
 
     def _document(self, ctx: _Ctx) -> DocumentIndex | None:
-        """The document of this version as it is read, where nothing stands against it."""
+        """The document of this version, where it was read when the version was made."""
 
-        if self._document_problem(ctx) is None and isinstance(ctx.document, DocumentIndex):
+        self._document_problem(ctx)
+        if isinstance(ctx.document, DocumentIndex) and ctx.body.document_readable:
             return ctx.document
         return None
 

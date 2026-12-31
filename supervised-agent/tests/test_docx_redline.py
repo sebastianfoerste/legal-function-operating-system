@@ -252,6 +252,28 @@ def test_the_hyphen_and_the_exception_of_a_rule_are_read_the_same_way() -> None:
         assert (rule.rule_id in [change.rule_id for change in found]) is applies
 
 
+@pytest.mark.parametrize(
+    ("clause", "replaced", "reported"),
+    [
+        ("object within ten (10) days and pay within ninety (90) days", None, True),
+        ("object within ten\u00a0(10) days and pay within ninety (90) days", None, True),
+        ("pay within ninety (90) days, or sixty (60) days", "ninety (90) days", True),
+        ("pay within ninety (90) days and object within ten (10) days", "ninety (90) days", False),
+        ("object within ten (10) days and pay within thirty (30) days", None, False),
+    ],
+)
+def test_a_later_figure_above_the_limit_is_reported(clause, replaced, reported) -> None:
+    text = f"2.1 Customer shall pay undisputed invoices as follows: {clause}."
+    paragraph = f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>".encode()
+    source = _repackage(build_synthetic_msa("routine"), _with_body(paragraph))
+    index = index_docx(source)
+    proposal = propose_changes(index, load_playbook())
+    assert [change.original_text for change in proposal.changes] == ([replaced] if replaced else [])
+    # Named after the text, so that a gap a person answered does not cover another text.
+    gap = f"coverage gap {index.paragraphs[0].text_hash}: rule payment-terms: paragraph 0 holds a "
+    assert [problem.startswith(gap) for problem in proposal.problems] == [True] * reported
+
+
 def test_what_ends_with_its_own_tag_at_body_level_is_reported_alone() -> None:
     mark = b'<w:proofErr w:type="spellStart"/>'
     source = _repackage(
