@@ -76,14 +76,15 @@ def required_fact_checklist(facts: dict[str, str]) -> list[dict[str, Any]]:
     ]
 
 
-def signature_date_problem(facts: dict[str, str]) -> str | None:
+def signature_date_problem(facts: dict[str, str], *, may_be_empty: bool) -> str | None:
     """Why the target signature date in ``facts`` cannot be used, or None.
 
-    An empty one is a missing fact, which the ``intake_complete`` gate names.
+    Until the request is submitted it may be empty: the ``intake_complete`` gate names a
+    missing fact then, and no later gate does.
     """
 
     text = facts.get(SIGNATURE_DATE, "")
-    if not text.strip():
+    if may_be_empty and not text.strip():
         return None
     try:
         if re.fullmatch(r"20\d\d-\d\d-\d\d", text, re.ASCII):

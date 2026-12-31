@@ -157,7 +157,8 @@ async function command(name, args) {
 }
 // ------------------------------------------------------------- inline forms
 // One form is open at a time. Fields: {name, label, kind: text|textarea|checkbox|select|checks,
-// min, required, hint, value, options: [[value, label]]}. Nothing is sent until every field passes.
+// min, required, hint, value, options: [[value, label]], check(value, values)}. Nothing is sent
+// until every field passes.
 let openForm = null;
 function closeForm() { if (!openForm) return; const {host, trigger, onclose} = openForm; openForm = null; host.replaceChildren(); if (host.dataset.hideEmpty) host.closest("tr").hidden = true; if (onclose) onclose(); if (trigger && trigger.isConnected) { trigger.setAttribute("aria-expanded", "false"); trigger.focus(); } }
 function field(spec, id) {
@@ -211,7 +212,7 @@ function showForm(host, trigger, spec) {
       const control = box.querySelector("input,select,textarea");
       if (f.hidden && f.hidden(form)) { values[f.name] = ""; continue; }
       values[f.name] = readField(form, f);
-      const message = problem(f, values[f.name]);
+      const message = problem(f, values[f.name]) || (f.check ? f.check(values[f.name], values) : null);
       box.querySelector(".field-error").textContent = message ? message : "";
       if (control) control.setAttribute("aria-invalid", message ? "true" : "false");
       if (message) problems.push([f, message]);
@@ -283,6 +284,7 @@ async function loadMatter(id) {
 }
 const DATE_FORM = "written as year-month-day, for example 2026-10-15.";
 const dateHint = (key) => key === "signature_target_date" ? "A date " + DATE_FORM : null;
+const dateProblem = (key, value) => key !== "signature_target_date" || /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(value) ? null : "Enter a date " + DATE_FORM;
 // The intake form: the five required facts, pre-filled from the scenario, checked before the
 // matter is opened so the first version is complete (rehearsal step B02).
 function renderIntake(scenario, trigger) {
@@ -291,7 +293,7 @@ function renderIntake(scenario, trigger) {
   const host = h("div");
   $("matter").replaceChildren(h("h2", {class: "title", tabindex: "-1", id: "intake-title"}, "New request: " + scenario.title), host);
   const missing = scenario.required_facts.filter((f) => !f.present);
-  const fields = scenario.required_facts.map((f) => ({name: f.key, label: f.label, kind: f.key === "requested_deviations" ? "textarea" : "text", value: f.value,
+  const fields = scenario.required_facts.map((f) => ({name: f.key, label: f.label, kind: f.key === "requested_deviations" ? "textarea" : "text", value: f.value, check: (value) => dateProblem(f.key, value),
     hint: [f.present ? "Pre-filled from the synthetic scenario. Change it if it is wrong." : "Missing in the synthetic scenario. Legal refuses a request without it.", dateHint(f.key)].filter(Boolean).join(" ")}));
   showForm(host, trigger, {title: "Required facts (5)", submit: "Open the matter", fields,
     onclose: () => { if (!state.view && !state.matterId) $("matter").replaceChildren(h("p", {class: "muted"}, "No matter was opened. Choose a scenario or a matter.")); },
@@ -327,12 +329,12 @@ function renderRequester(view, root) {
   root.append(h("section", {"aria-labelledby": "facts-h"}, h("h2", {id: "facts-h"}, "Required facts (" + (5 - missing.length) + " of 5 provided)"), factList(view.required_facts),
     view.matter.state === "intake" && missing.length ? h("p", {class: "bad"}, "Legal will refuse this request until every required fact is provided.") : null,
     view.matter.state === "intake" && missing.length ? formButton("Add the missing facts", {title: "Add the missing facts", submit: "Save the facts",
-      fields: missing.map((f) => ({name: f.key, label: f.label, kind: "text", hint: dateHint(f.key)})).concat([{name: "reason", label: "Reason for the change", kind: "text", min: 10, hint: "At least 10 characters. Saved in the matter history."}]),
+      fields: missing.map((f) => ({name: f.key, label: f.label, kind: "text", hint: dateHint(f.key), check: (value) => dateProblem(f.key, value)})).concat([{name: "reason", label: "Reason for the change", kind: "text", min: 10, hint: "At least 10 characters. Saved in the matter history."}]),
       onsubmit: (values) => { const {reason, ...facts} = values; return command("amend_matter", {reason, facts}); }}, {primary: true}) : null,
     formButton("Change a fact", {title: "Change a fact", submit: "Save the change", fields: [
       {name: "key", label: "Fact", kind: "select", options: keys},
       {name: "other", label: "Name of the other fact", kind: "text", hint: "Only for another fact, for example deal_desk_ticket.", hidden: (form) => form.querySelector("[name='key']").value !== "__other"},
-      {name: "value", label: "New value", kind: "text", hint: "The target signature date is " + DATE_FORM},
+      {name: "value", label: "New value", kind: "text", hint: "The target signature date is " + DATE_FORM, check: (value, values) => dateProblem(values.key, value)},
       {name: "reason", label: "Reason for the change", kind: "text", min: 10, hint: "At least 10 characters."}],
       onsubmit: (v) => command("amend_matter", {reason: v.reason, facts: {[v.key === "__other" ? v.other : v.key]: v.value}})}),
     factsHost));

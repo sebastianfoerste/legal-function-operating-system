@@ -1932,7 +1932,7 @@ class PilotService:
             actor = self._actor(connection, actor_id)
             if actor.role != "business_requester":
                 raise PermissionDeniedError("only a business requester may open a matter")
-            problem = signature_date_problem(intake.facts)
+            problem = signature_date_problem(intake.facts, may_be_empty=True)
             if problem is not None:
                 raise InvalidCommandError(problem)
             now = self.clock.now()
@@ -2731,8 +2731,10 @@ class PilotService:
                 edits.append((f"fact:{key}", old.facts.get(key, ""), str(value)))
                 data["facts"][key] = str(value)
             # A matter that holds an older text keeps it until someone changes this fact.
-            if SIGNATURE_DATE in (facts or {}):
-                problem = signature_date_problem(data["facts"])
+            if data["facts"].get(SIGNATURE_DATE) != old.facts.get(SIGNATURE_DATE):
+                problem = signature_date_problem(
+                    data["facts"], may_be_empty=ctx.matter["state"] == "intake"
+                )
                 if problem is not None:
                     raise InvalidCommandError(problem)
             if instructions is not None:
