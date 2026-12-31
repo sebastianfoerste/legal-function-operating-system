@@ -197,11 +197,15 @@ def test_pilot_and_tool_posts_still_work_over_loopback(server):
         server, "POST", "/tools/call", headers=JSON, body=b'{"name": "nope"}'
     )
     assert status == 400 and "error" in payload
-    # The last two ended the request without an answer.
-    nested = b'{"name": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
-    for body in (b"not json", b"\xff", b"[]", nested, b'{"name": ' + b"9" * 5_000 + b"}"):
+    # The last one ended the request without an answer.
+    for body in (b"not json", b"\xff", b"[]", b'{"name": ' + b"9" * 5_000 + b"}"):
         status, payload = _request(server, "POST", "/tools/call", headers=JSON, body=body)
         assert (status, payload) == (400, {"error": "invalid_json"}), body[:20]
+    # So did this one. How deep a body can be read depends on the Python version and its stack;
+    # one that is read is refused for its name.
+    nested = b'{"name": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    status, payload = _request(server, "POST", "/tools/call", headers=JSON, body=nested)
+    assert status == 400 and payload["error"] in {"invalid_json", "invalid_tool_call"}
 
 
 README_ADDRESS = "http://127.0.0.1:18085"
