@@ -78,6 +78,69 @@ def test_the_form_may_only_supply_required_facts_as_text(tmp_path, facts) -> Non
     assert (status, payload["error"]) == (400, "pilot_error")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("15.10.2026", "10/15/2026", "2026-10-5", "2026-10-15 ", "20261015", "2026-W42"),
+        *("2026-02-30", "0026-10-15", "2026-10-15T00:00", "\u0662026-10-15", "Q4 2026", "None"),
+    ],
+)
+def test_a_signature_date_no_deadline_can_be_counted_from_is_refused(tmp_path, text) -> None:
+    service = make_service(tmp_path)
+    api = PilotApi(service)
+    body = {"scenario_id": "routine", "matter_id": "PM-DATE-1"}
+    refused = _call(
+        api, "POST", "/matters", REQUESTER, {**body, "facts": {"signature_target_date": text}}
+    )
+    assert refused[0] == 422 and refused[1]["error"] == "invalid_command"
+    assert "year-month-day, for example 2026-10-15" in refused[1]["message"]
+    assert _call(api, "GET", "/matters", REQUESTER)[1]["matters"] == []
+
+    assert _call(api, "POST", "/matters", REQUESTER, body)[0] == 201
+    change = {"reason": "The customer moved the date.", "facts": {"signature_target_date": text}}
+    status, payload = _command(api, REQUESTER, "PM-DATE-1", "amend_matter", change)
+    assert status == 422 and payload["message"] == refused[1]["message"]
+    view = _call(api, "GET", "/matters/PM-DATE-1", REQUESTER)[1]
+    assert view["matter"]["current_version"] == 1
+
+
+def test_a_signature_date_is_taken_as_a_day_and_an_empty_one_is_missing(tmp_path) -> None:
+    api = PilotApi(make_service(tmp_path))
+    for number, (text, message) in enumerate(
+        (("2028-02-29", ""), ("", "missing fact: signature_target_date"), (" ", "missing fact"))
+    ):
+        matter_id = f"PM-DAY-{number}"
+        facts = {"signature_target_date": text}
+        body = {"scenario_id": "routine", "matter_id": matter_id, "facts": facts}
+        assert _call(api, "POST", "/matters", REQUESTER, body)[0] == 201
+        status, payload = _command(api, REQUESTER, matter_id, "submit_intake")
+        assert status == (409 if message else 200) and message in payload.get("message", "")
+
+
+def test_a_matter_with_an_older_signature_date_can_still_be_changed(tmp_path, monkeypatch) -> None:
+    api = PilotApi(make_service(tmp_path))
+    facts = {"signature_target_date": "15.10.2026"}
+    with monkeypatch.context() as before:
+        before.setattr("src.pilot.service.signature_date_problem", lambda facts: None)
+        body = {"scenario_id": "routine", "matter_id": "PM-OLD-1", "facts": facts}
+        assert _call(api, "POST", "/matters", REQUESTER, body)[0] == 201
+    for changed in (
+        {"business_owner": "Synthetic Owner H"},
+        {"signature_target_date": "2026-10-15"},
+    ):
+        change = {"reason": "Corrected before review.", "facts": changed}
+        assert _command(api, REQUESTER, "PM-OLD-1", "amend_matter", change)[0] == 200
+
+
+def test_every_field_for_the_signature_date_names_its_form() -> None:
+    assert 'const DATE_FORM = "written as year-month-day, for example 2026-10-15."' in (
+        REVIEW_ROOM_HTML
+    )
+    # The intake form, the missing facts, and a change of one fact.
+    assert REVIEW_ROOM_HTML.count("dateHint(f.key)") == 2
+    assert REVIEW_ROOM_HTML.count('"The target signature date is " + DATE_FORM') == 1
+
+
 def test_every_pilot_state_has_one_requester_stage() -> None:
     states = {t.target for t in TRANSITIONS} | {"intake"}
     stage_ids = [stage for stage, _ in REQUESTER_STAGES]

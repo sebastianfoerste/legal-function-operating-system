@@ -498,7 +498,7 @@ Answers to a refused request or command:
 | 409 | `stale_submission` | The matter changed; `current_revision` is returned |
 | 409 | `transition_blocked` | Evidence is missing; `evidence` lists each item |
 | 409 | `export_blocked` | The export gate refused; `checks` lists each condition |
-| 422 | `invalid_command` | Unknown command or invalid arguments, or a stored row that cannot be read. For such a row the message says what the row is, naming the matter, or the actor for an actor record, says how many problems the stored text has and in which field the first one is, and repeats nothing of the stored text |
+| 422 | `invalid_command` | Unknown command or invalid arguments, such as a target signature date that is not written like `2026-10-15`, or a stored row that cannot be read. For such a row the message says what the row is, naming the matter, or the actor for an actor record, says how many problems the stored text has and in which field the first one is, and repeats nothing of the stored text |
 
 The server refuses a POST that it cannot read before the pilot API sees it, with `error`
 alone: 415 `unsupported_media_type` unless the content type is `application/json`, 400

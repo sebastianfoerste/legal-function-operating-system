@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Pilot: a target signature date in another form than `2026-10-15`, such as `15.10.2026`, was accepted without a word. No deadline could be counted from it, so in the customer package every deadline that depends on the signature read "not set". Opening a matter or changing the fact with such a date is now refused with `invalid_command` (422) and the form to use, and the review room names the form at each field where the date can be entered. An empty date is a missing fact as before. A matter that already holds another form keeps it, and its package still reads "not set", until someone changes the date.
+
 ## [0.5.2] - 2026-12-29
 
 ### Fixed

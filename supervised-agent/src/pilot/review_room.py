@@ -281,6 +281,8 @@ async function loadMatter(id) {
   if (status !== 200) { stopPresence(); $("matter").replaceChildren(); flash("error", payload.message); return; }
   state.view = payload; render(); await loadList();
 }
+const DATE_FORM = "written as year-month-day, for example 2026-10-15.";
+const dateHint = (key) => key === "signature_target_date" ? "A date " + DATE_FORM : null;
 // The intake form: the five required facts, pre-filled from the scenario, checked before the
 // matter is opened so the first version is complete (rehearsal step B02).
 function renderIntake(scenario, trigger) {
@@ -290,7 +292,7 @@ function renderIntake(scenario, trigger) {
   $("matter").replaceChildren(h("h2", {class: "title", tabindex: "-1", id: "intake-title"}, "New request: " + scenario.title), host);
   const missing = scenario.required_facts.filter((f) => !f.present);
   const fields = scenario.required_facts.map((f) => ({name: f.key, label: f.label, kind: f.key === "requested_deviations" ? "textarea" : "text", value: f.value,
-    hint: f.present ? "Pre-filled from the synthetic scenario. Change it if it is wrong." : "Missing in the synthetic scenario. Legal refuses a request without it."}));
+    hint: [f.present ? "Pre-filled from the synthetic scenario. Change it if it is wrong." : "Missing in the synthetic scenario. Legal refuses a request without it.", dateHint(f.key)].filter(Boolean).join(" ")}));
   showForm(host, trigger, {title: "Required facts (5)", submit: "Open the matter", fields,
     onclose: () => { if (!state.view && !state.matterId) $("matter").replaceChildren(h("p", {class: "muted"}, "No matter was opened. Choose a scenario or a matter.")); },
     context: h("p", {class: "muted"}, "Legal checks these five facts before triage. " + (missing.length ? missing.length + " of 5 are still empty." : "All five are filled in.") + " The customer's draft and the instructions come from the synthetic scenario."),
@@ -325,12 +327,12 @@ function renderRequester(view, root) {
   root.append(h("section", {"aria-labelledby": "facts-h"}, h("h2", {id: "facts-h"}, "Required facts (" + (5 - missing.length) + " of 5 provided)"), factList(view.required_facts),
     view.matter.state === "intake" && missing.length ? h("p", {class: "bad"}, "Legal will refuse this request until every required fact is provided.") : null,
     view.matter.state === "intake" && missing.length ? formButton("Add the missing facts", {title: "Add the missing facts", submit: "Save the facts",
-      fields: missing.map((f) => ({name: f.key, label: f.label, kind: "text"})).concat([{name: "reason", label: "Reason for the change", kind: "text", min: 10, hint: "At least 10 characters. Saved in the matter history."}]),
+      fields: missing.map((f) => ({name: f.key, label: f.label, kind: "text", hint: dateHint(f.key)})).concat([{name: "reason", label: "Reason for the change", kind: "text", min: 10, hint: "At least 10 characters. Saved in the matter history."}]),
       onsubmit: (values) => { const {reason, ...facts} = values; return command("amend_matter", {reason, facts}); }}, {primary: true}) : null,
     formButton("Change a fact", {title: "Change a fact", submit: "Save the change", fields: [
       {name: "key", label: "Fact", kind: "select", options: keys},
       {name: "other", label: "Name of the other fact", kind: "text", hint: "Only for another fact, for example deal_desk_ticket.", hidden: (form) => form.querySelector("[name='key']").value !== "__other"},
-      {name: "value", label: "New value", kind: "text"},
+      {name: "value", label: "New value", kind: "text", hint: "The target signature date is " + DATE_FORM},
       {name: "reason", label: "Reason for the change", kind: "text", min: 10, hint: "At least 10 characters."}],
       onsubmit: (v) => command("amend_matter", {reason: v.reason, facts: {[v.key === "__other" ? v.other : v.key]: v.value}})}),
     factsHost));
