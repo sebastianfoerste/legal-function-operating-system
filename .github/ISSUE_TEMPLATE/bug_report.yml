@@ -14,7 +14,7 @@ body:
     attributes:
       label: Version
       description: Output of `legal-function-os --version`, or the commit you ran.
-      placeholder: "legal-function-os 0.5.2"
+      placeholder: "legal-function-os 0.5.3"
     validations:
       required: true
   - type: input
