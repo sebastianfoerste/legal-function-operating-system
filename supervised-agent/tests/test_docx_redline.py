@@ -130,6 +130,189 @@ def test_only_edited_paragraphs_change_and_every_other_part_is_byte_identical() 
     ElementTree.fromstring(new)  # still well-formed
 
 
+# Word writes an empty paragraph as one empty-element tag, with ids of its own.
+EMPTY = b'<w:p w14:paraId="3C2F1A00" w14:textId="77777777" w:rsidR="00A1" w:rsidRDefault="00A1"/>'
+TABLE, SECTION = b"<w:tbl>", b"<w:sectPr>"
+EMPTY_FORMS = {
+    "as the first paragraph": (1, lambda xml: xml.replace(b"<w:body>", b"<w:body>" + EMPTY)),
+    "twice in a row": (2, lambda xml: xml.replace(b"<w:body>", b"<w:body>" + EMPTY * 2)),
+    "between all paragraphs": (
+        16,
+        lambda xml: xml.replace(b"</w:p><w:p>", b"</w:p>" + EMPTY + b"<w:p>"),
+    ),
+    "before a table": (1, lambda xml: xml.replace(TABLE, EMPTY + TABLE)),
+    "before the section": (1, lambda xml: xml.replace(SECTION, EMPTY + SECTION)),
+    "as the last element": (
+        1,
+        lambda xml: xml[: xml.index(SECTION)] + EMPTY + b"</w:body></w:document>",
+    ),
+    "with white space in the tags": (
+        3,
+        lambda xml: xml.replace(b"<w:body>", b"<w:body>\r\n<w:p /> <w:p></w:p ><w:p> </w:p\n>"),
+    ),
+    "with the end of a tag in a value": (
+        2,
+        lambda xml: xml.replace(
+            b"<w:body>", b'<w:body><w:p w:rsidR="a/>b"/><w:p w:rsidR="/>"></w:p>'
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("form", list(EMPTY_FORMS))
+def test_an_empty_paragraph_takes_nothing_of_what_follows_it(form) -> None:
+    plain = build_synthetic_msa("specialist")
+    added, transform = EMPTY_FORMS[form]
+    source = _repackage(plain, transform)
+    index = index_docx(source)
+    texts = [paragraph.text for paragraph in index.paragraphs]
+    assert [text for text in texts if text] == [p.text for p in index_docx(plain).paragraphs]
+    assert texts.count("") == added
+    for paragraph in index.paragraphs:
+        chunk = index.document_xml[paragraph.start : paragraph.end]
+        assert chunk.startswith(b"<w:p") and chunk.endswith(b">")
+        assert paragraph.text or b"<w:r" not in chunk
+    # The same changes are found and applied, and rejecting them restores the source.
+    edits = _edits(source)
+    assert [edit.original_text for edit in edits] == [e.original_text for e in _edits(plain)]
+    reviewed, _ = apply_tracked_changes(source, edits, MARK)
+    assert read_paragraph_texts(reviewed, "rejected") == texts
+    assert _document_xml(reviewed).count(EMPTY) == _document_xml(source).count(EMPTY)
+
+
+def _with_body(content: bytes):
+    return lambda xml: (
+        xml[: xml.index(b"<w:body>")] + b"<w:body>" + content + b"</w:body></w:document>"
+    )
+
+
+def test_a_document_that_is_only_a_table_is_reported_and_not_refused() -> None:
+    source = _repackage(build_synthetic_msa("routine"), _with_body(EMPTY + b"<w:tbl/>"))
+    assert [name for name, _ in index_docx(source).unexamined] == ["tbl"]
+
+
+@pytest.mark.parametrize("mark", ["ins", "del", "moveFrom", "moveTo"])
+def test_a_tracked_change_of_the_paragraph_mark_is_reported(mark) -> None:
+    # Word writes it where paragraphs are joined or split while changes are tracked.
+    author = b'w:id="9" w:author="Other side" w:date="2026-01-01T00:00:00Z"'
+    marked = b"<w:p><w:pPr><w:rPr><w:" + mark.encode() + b" " + author + b"/></w:rPr></w:pPr>"
+    source = _repackage(
+        build_synthetic_msa("specialist"),
+        lambda xml: xml.replace(
+            b'<w:p><w:r><w:t xml:space="preserve">2.1',
+            marked + b'<w:r><w:t xml:space="preserve">2.1',
+            1,
+        ),
+    )
+    index = index_docx(source)
+    reasons = [p.unsupported_reason for p in index.paragraphs if not p.supported]
+    assert reasons == ["tracked change of the paragraph mark"]
+    assert "p" in [name for name, _ in index.unexamined]
+
+
+@pytest.mark.parametrize(
+    ("usual", "typed"),
+    [
+        (b"undisputed invoices", "undisputed\u00a0invoices"),
+        (b"undisputed invoices", "undisputed\u202finvoices"),
+        (b"undisputed invoices", 'undisputed</w:t><w:br/><w:t xml:space="preserve">invoices'),
+        (b") days", ")\u00a0days"),
+    ],
+)
+def test_a_space_that_does_not_break_hides_no_deviation(usual, typed) -> None:
+    plain = build_synthetic_msa("specialist")
+    source = _repackage(plain, lambda xml: xml.replace(usual, typed.encode()))
+    assert _document_xml(source) != _document_xml(plain)
+    rules = [c.rule_id for c in propose_changes(index_docx(plain), load_playbook()).changes]
+    found = propose_changes(index_docx(source), load_playbook()).changes
+    assert [change.rule_id for change in found] == rules
+    # What is replaced is the text as it was typed.
+    reviewed, _ = apply_tracked_changes(source, [change.to_edit() for change in found], MARK)
+    assert read_paragraph_texts(reviewed, "rejected") == [
+        paragraph.text for paragraph in index_docx(source).paragraphs
+    ]
+
+
+def test_the_hyphen_and_the_exception_of_a_rule_are_read_the_same_way() -> None:
+    plain = build_synthetic_msa("specialist")
+    source = _repackage(
+        plain, lambda xml: xml.replace(b"ninety (90) days", "ninety\u2011five (95) days".encode())
+    )
+    originals = [
+        change.original_text
+        for change in propose_changes(index_docx(source), load_playbook()).changes
+    ]
+    assert "ninety\u2011five (95) days" in originals
+    # A rule that does not apply where the contract has the clause finds it with such a space.
+    [rule] = [rule for rule in load_playbook().rules if rule.unless_pattern]
+    clause = "<w:p><w:r><w:t>No indirect\u00a0or consequential loss.</w:t></w:r></w:p>".encode()
+    with_clause = _repackage(plain, lambda xml: xml.replace(b"<w:body>", b"<w:body>" + clause))
+    for document, applies in ((plain, True), (with_clause, False)):
+        found = propose_changes(index_docx(document), load_playbook()).changes
+        assert (rule.rule_id in [change.rule_id for change in found]) is applies
+
+
+@pytest.mark.parametrize(
+    ("clause", "replaced", "reported"),
+    [
+        ("object within ten (10) days and pay within ninety (90) days", None, True),
+        ("object within ten\u00a0(10) days and pay within ninety (90) days", None, True),
+        ("pay in ten (10) days, ninety (90) days or twenty (20) days", None, True),
+        ("pay in ten (10) days, twenty (20) days or ninety (90) days", None, True),
+        ("pay within ninety (90) days, or sixty (60) days", "ninety (90) days", True),
+        ("pay within ninety (90) days and object within ten (10) days", "ninety (90) days", False),
+        ("object within ten (10) days and pay within thirty (30) days", None, False),
+    ],
+)
+def test_a_later_figure_above_the_limit_is_reported(clause, replaced, reported) -> None:
+    text = f"2.1 Customer shall pay undisputed invoices as follows: {clause}."
+    paragraph = f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>".encode()
+    source = _repackage(build_synthetic_msa("routine"), _with_body(paragraph))
+    index = index_docx(source)
+    proposal = propose_changes(index, load_playbook())
+    assert [change.original_text for change in proposal.changes] == ([replaced] if replaced else [])
+    # Named after the text, so that a gap a person answered does not cover another text.
+    gap = f"coverage gap {index.paragraphs[0].text_hash}: rule payment-terms: paragraph 0 holds a "
+    assert [problem.startswith(gap) for problem in proposal.problems] == [True] * reported
+
+
+def test_a_limit_of_a_rule_that_replaces_no_phrase_is_not_read() -> None:
+    playbook = load_playbook()
+    [rule] = [rule for rule in playbook.rules if rule.kind == "delete_paragraph"]
+    index = index_docx(build_synthetic_msa("specialist"))
+    usual = propose_changes(index, playbook)
+    rule.max_value = 1
+    assert propose_changes(index, playbook).changes == usual.changes
+
+
+def test_what_ends_with_its_own_tag_at_body_level_is_reported_alone() -> None:
+    mark = b'<w:proofErr w:type="spellStart"/>'
+    source = _repackage(
+        build_synthetic_msa("specialist"),
+        lambda xml: xml.replace(b"<w:body>", b"<w:body>" + mark + EMPTY),
+    )
+    assert index_docx(source).unexamined[0] == (
+        "proofErr",
+        hashlib.sha256(mark).hexdigest()[:16],
+    )
+
+
+@pytest.mark.parametrize("form", ["strict", "empty paragraphs", "white space", "an empty body"])
+def test_a_document_in_which_no_text_is_found_is_refused(form) -> None:
+    def transform(xml: bytes) -> bytes:
+        if form == "strict":  # as Word saves a "Strict Open XML Document"
+            return xml.replace(
+                W[1:-1].encode(), b"http://purl.oclc.org/ooxml/wordprocessingml/main"
+            )
+        space = b"<w:p><w:r><w:t> </w:t><w:tab/></w:r></w:p>"
+        rest = {"empty paragraphs": EMPTY * 3, "white space": space}.get(form, b"")
+        return _with_body(rest)(xml)
+
+    # Seven deviations of this contract passed without a word when it was saved as strict.
+    with pytest.raises(UnsupportedDocumentError, match="no text was found .* Strict Open XML"):
+        index_docx(_repackage(build_synthetic_msa("specialist"), transform))
+
+
 def test_run_formatting_is_preserved_when_a_span_crosses_runs() -> None:
     source = build_synthetic_msa("specialist")
     edit = next(e for e in _edits(source) if e.change_id.startswith("chg-liability-cap"))

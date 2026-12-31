@@ -11,9 +11,10 @@ Supported subset
 
 A paragraph containing anything else (hyperlinks, fields, content controls,
 drawings, comment ranges, existing tracked changes) is indexed as unsupported, and
-an edit that targets it fails. Only the bytes of an edited paragraph are replaced;
-every other byte of ``word/document.xml`` and every other package part is copied
-unchanged.
+an edit that targets it fails. A document in which no text is found, and nothing is
+reported as not examined, is refused, and so is one saved as Strict Open XML, whose
+elements have other names. Only the bytes of an edited paragraph are replaced; every
+other byte of ``word/document.xml`` and every other package part is copied unchanged.
 
 Revision marks
 --------------
@@ -50,6 +51,7 @@ TextView = Literal["accepted", "rejected"]
 _PARAGRAPH_CHILDREN = {"pPr", "r", "bookmarkStart", "bookmarkEnd", "proofErr"}
 _ZERO_WIDTH_RUN_CHILDREN = {"lastRenderedPageBreak"}
 _CLAUSE_REF = re.compile(r"^\s*(\d+(?:\.\d+)*)[.)]?\s")
+_TAG_NAME = re.compile(rb"<([^\s/>]+)")
 _ANNOTATION_ID = re.compile(rb'w:id="(\d+)"')
 # Characters outside the XML 1.0 Char production; ElementTree would write them unescaped.
 _NOT_XML_CHAR = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
@@ -175,8 +177,13 @@ def _scan(xml: bytes) -> tuple[list[tuple[str, int, int]], list[tuple[str, str]]
 
     def end_element(name: str) -> None:
         if len(stack) == 3 and stack[1] == body:
-            end = xml.index(b">", parser.CurrentByteIndex) + 1
-            ranges.append((name.rsplit(" ", 1)[-1], open_start.pop(), end))
+            start, end = open_start.pop(), parser.CurrentByteIndex
+            # An end tag starts here. An empty-element tag, such as the <w:p/> of an empty
+            # paragraph, has ended here, and what follows it is no part of it.
+            tag = _TAG_NAME.match(xml, start)
+            if tag and xml.startswith(b"</" + tag[1], end):
+                end = xml.index(b">", end) + 1
+            ranges.append((name.rsplit(" ", 1)[-1], start, end))
         stack.pop()
 
     parser.StartNamespaceDeclHandler = start_namespace
@@ -221,6 +228,8 @@ def _run_atoms(run: ET.Element) -> list[tuple[str, object]] | None:
 
 def _paragraph_text(element: ET.Element) -> tuple[str, str | None]:
     parts: list[str] = []
+    if any(_has_mark(element, mark) for mark in ("ins", "del", "moveFrom", "moveTo")):
+        return "", "tracked change of the paragraph mark"
     for child in element:
         name = _local(child.tag)
         if name not in _PARAGRAPH_CHILDREN:
@@ -281,6 +290,12 @@ def _index(data: bytes) -> DocumentIndex:
                 unsupported_reason=reason,
                 clause_ref=clause.group(1) if clause else None,
             )
+        )
+    if not unexamined and not any(paragraph.text.strip() for paragraph in paragraphs):
+        # Without this, a contract in a form not read here would pass as one without deviations.
+        raise UnsupportedDocumentError(
+            "no text was found in the document; if it was saved as Strict Open XML, save it as a "
+            "usual Word document (.docx)"
         )
     ids = [int(match) for match in _ANNOTATION_ID.findall(xml)]
     return DocumentIndex(

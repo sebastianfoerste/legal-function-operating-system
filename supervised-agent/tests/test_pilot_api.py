@@ -10,9 +10,11 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
+from src.docx_redline import UnsupportedDocumentError, index_docx
 from src.pilot.api import PilotApi
 from src.pilot.fixtures import build_synthetic_msa
 from src.pilot.review_room import REVIEW_ROOM_HTML
+from src.pilot.service import PACKAGE_NOT_APPROVED_NOW
 from src.source_verification import verify_source_ref
 from tests.pilot_support import (
     APPROVER_GC,
@@ -279,6 +281,183 @@ def test_a_figure_of_any_length_in_a_clause_is_compared(tmp_path) -> None:
     }
     status, view = _call(_api(tmp_path), "POST", "/matters", REQUESTER, body)
     assert status == 201 and view["matter"]["state"] == "intake"
+
+
+def _strict_document() -> bytes:
+    """The routine contract as Word saves it as a "Strict Open XML Document"."""
+
+    whole, file = zipfile.ZipFile(io.BytesIO(build_synthetic_msa("routine"))), io.BytesIO()
+    usual = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    with zipfile.ZipFile(file, "w") as target:
+        for name in whole.namelist():
+            strict = b"http://purl.oclc.org/ooxml/wordprocessingml/main"
+            target.writestr(name, whole.read(name).replace(usual, strict))
+    return file.getvalue()
+
+
+@pytest.mark.parametrize("last_step", ["A02", "A06", "A11"])
+@pytest.mark.parametrize(
+    "document", [b"no Word document", _strict_document()], ids=["other", "strict"]
+)
+def test_a_later_version_whose_document_is_not_read_goes_no_further(
+    tmp_path, last_step, document
+) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "routine", last_step)
+    actor = REQUESTER if last_step == "A02" else OWNER
+    now = _call(api, "GET", f"/matters/{matter_id}", actor)[1]["matter"]["revision"]
+    reason = "The customer has sent a new draft."
+    api.service.amend_matter(actor, matter_id, now, reason=reason, document=document)
+    command = "complete_triage" if last_step == "A02" else "resume_review"
+    status, answer = _command(api, OWNER, matter_id, command)
+    failing = [item for item in answer["evidence"] if not item["ok"]]
+    assert (status, [item["name"] for item in failing]) == (409, ["assessment_current"])
+    assert failing[0]["detail"].startswith("the document of version 2 was not read: ")
+
+
+@pytest.mark.parametrize(
+    ("last_step", "command", "status"),
+    [
+        ("A01", "submit_intake", 409),
+        ("A02", "complete_triage", 409),
+        ("A10", "approve", 409),
+        ("A11", "prepare_delivery", 409),
+        ("A12", "accept_delivery", 409),
+    ],
+)
+def test_a_matter_stored_with_a_document_nobody_read_is_held(
+    tmp_path, monkeypatch, last_step, command, status
+) -> None:
+    # Until 2026-12-31 no text was found in it, and it was stored as one that can be read.
+    api, strict = _api(tmp_path), _strict_document()
+    with monkeypatch.context() as before:
+        before.setattr("src.pilot.scenario_runner.build_synthetic_msa", lambda variant: strict)
+        usual = index_docx(build_synthetic_msa("routine"))
+        before.setattr("src.pilot.service.index_docx", lambda data: usual)
+        before.setattr(
+            "src.pilot.deliverable.apply_tracked_changes", lambda source, *_, **__: (source, usual)
+        )
+        matter_id = run_until(api.service, "routine", last_step)
+    requester = {"submit_intake", "accept_delivery"}
+    actor = REQUESTER if command in requester else OWNER
+    actor = APPROVER_LEAD if command == "approve" else actor
+    args = {"note": NOTE} if command in {"approve", "accept_delivery"} else {}
+    span = {"anchor_kind": "source_span", "anchor_id": "para:x", "body": NOTE}
+    unread = "of version 1 was not read: no text was found"
+    submitted = "source document unreadable: no text was found"
+    wanted = [(command, args, status, submitted if last_step == "A01" else unread)]
+    if last_step in {"A10", "A11"}:  # before review nobody is there who could do either
+        wanted.append(("export_internal_review", {}, 422, unread))
+        wanted.append(("comment", span, 422, "does not exist in version 1"))
+    for each, given, code, words in wanted:
+        answered, answer = _command(api, actor, matter_id, each, given)
+        assert (answered, words in answer["message"]) == (code, True), answer
+    if last_step in {"A11", "A12"}:
+        # The gate names the cause, and the requester is not told that a package is ready.
+        view = _call(api, "GET", f"/matters/{matter_id}", OWNER)[1]
+        assert view["eligibility"]["eligible"] is False and unread in str(view["eligibility"])
+        assert _call(api, "GET", f"/matters/{matter_id}/package", REQUESTER)[0] == 403
+        asked = _call(api, "GET", f"/matters/{matter_id}", REQUESTER)[1]["requester_status"]
+        assert asked["label"] == "In review"
+    if last_step == "A12":
+        assert view["package"]["reason"] == PACKAGE_NOT_APPROVED_NOW
+
+
+def test_a_version_stored_as_unreadable_is_read_again_with_the_next_one(
+    tmp_path, monkeypatch
+) -> None:
+    # As a document with an empty paragraph was stored until 2026-12-31.
+    api = _api(tmp_path)
+    with monkeypatch.context() as before:
+
+        def unreadable(data: bytes):
+            raise UnsupportedDocumentError("paragraph could not be parsed: mismatched tag")
+
+        before.setattr("src.pilot.service.index_docx", unreadable)
+        matter_id = run_until(api.service, "routine", "A01")
+    status, answer = _command(api, REQUESTER, matter_id, "submit_intake")
+    assert status == 409 and "change a fact or the instructions" in answer["message"]
+    changed = {"reason": "Read it once more.", "facts": {"note": "read again"}}
+    assert _command(api, REQUESTER, matter_id, "amend_matter", changed)[0] == 200
+    assert _command(api, REQUESTER, matter_id, "submit_intake")[0] == 200
+    assert _command(api, OWNER, matter_id, "complete_triage")[1]["changes"]
+
+
+@pytest.mark.parametrize("last_step", ["A06", "A10"])  # pending there, accepted here
+def test_a_change_in_a_paragraph_that_is_not_read_any_more_holds_the_matter(
+    tmp_path, monkeypatch, last_step
+) -> None:
+    # Until 2026-12-31 a tracked change of the paragraph mark was not reported.
+    clause = b'<w:p><w:r><w:t xml:space="preserve">2.1'
+    mark = b'<w:p><w:pPr><w:rPr><w:ins w:id="9" w:author="Other side"/></w:rPr></w:pPr>'
+    whole, file = zipfile.ZipFile(io.BytesIO(build_synthetic_msa("routine"))), io.BytesIO()
+    with zipfile.ZipFile(file, "w") as target:
+        for name in whole.namelist():
+            target.writestr(name, whole.read(name).replace(clause, mark + clause[5:]))
+    api = _api(tmp_path)
+    with monkeypatch.context() as before:
+        before.setattr(
+            "src.pilot.scenario_runner.build_synthetic_msa", lambda variant: file.getvalue()
+        )
+        before.setattr("src.docx_redline._has_mark", lambda paragraph, name: False)
+        matter_id = run_until(api.service, "routine", last_step)
+    held = "is not read any more (tracked change of the paragraph mark)"
+    refused: list[tuple[str, str, dict[str, str], int]] = [
+        (OWNER, "export_internal_review", {}, 422)
+    ]
+    if last_step == "A10":  # nothing else stands against the approval there
+        refused.append((APPROVER_LEAD, "approve", {"note": NOTE}, 409))
+    for actor, command, args, wanted in refused:
+        status, answer = _command(api, actor, matter_id, command, args)
+        assert (status, held in answer["message"]) == (wanted, True), answer
+    view = _call(api, "GET", f"/matters/{matter_id}", OWNER)[1]
+    checks = [change["sources"][-1]["quote_check"]["status"] for change in view["source_support"]]
+    assert checks == ["quote_not_found", "quote_found"]  # the other clause is still read
+    # The way on that the message names: the next version reports the paragraph.
+    again = {"reason": "Read it once more.", "facts": {"note": "read again"}}
+    status, answer = _command(api, OWNER, matter_id, "amend_matter", again)
+    assert (status, held in str(answer["eligibility"])) == (200, False)
+    assert "paragraph with unsupported content" in str(answer["comments"])
+
+
+def test_a_paragraph_of_a_version_stored_as_unreadable_takes_no_comment(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "routine", "A10")
+    paragraph = index_docx(build_synthetic_msa("routine")).paragraphs[3]
+    span = {
+        "anchor_kind": "source_span",
+        "anchor_id": f"para:{paragraph.text_hash}",
+        "body": NOTE,
+    }
+    assert _command(api, OWNER, matter_id, "comment", span)[0] == 200
+    with monkeypatch.context() as before:
+
+        def unreadable(data: bytes):
+            raise UnsupportedDocumentError("paragraph could not be parsed: mismatched tag")
+
+        before.setattr("src.pilot.service.index_docx", unreadable)
+        again = {"reason": "Another fact.", "facts": {"note": "changed"}}
+        assert _command(api, OWNER, matter_id, "amend_matter", again)[0] == 200
+    status, answer = _command(api, OWNER, matter_id, "comment", span)
+    assert (status, "does not exist in version 2" in answer["message"]) == (422, True), answer
+
+
+def test_a_view_and_an_export_read_the_document_once_for_each_context(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path)
+    matter_id = run_until(api.service, "specialist-revision", "B11")
+    read = []
+
+    def counted(data: bytes):
+        read.append(1)
+        return index_docx(data)
+
+    monkeypatch.setattr("src.pilot.service.index_docx", counted)
+    changes = _call(api, "GET", f"/matters/{matter_id}", OWNER)[1]["changes"]
+    assert len(read) < len(changes)
 
 
 def _damaged_documents() -> dict[str, bytes]:

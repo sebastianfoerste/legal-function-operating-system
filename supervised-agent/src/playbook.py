@@ -167,16 +167,33 @@ def document_source_ref(index: DocumentIndex, paragraph: Paragraph) -> str:
     return f"synthetic:matter-document:{index.sha256[:12]}#para:{paragraph.index}"
 
 
+def _plain(text: str) -> str:
+    """``text`` as the patterns read it, character for character: a space that does not break
+    and a line break inside a phrase are spaces, and a hyphen that does not break is one."""
+
+    return text.translate({0xA0: " ", 0x202F: " ", 0x0A: " ", 0x2011: "-"})
+
+
 def _deviating_span(rule: PlaybookRule, paragraph: Paragraph) -> tuple[int, int] | None:
     if rule.kind != "replace_phrase":
         return (0, len(paragraph.text))
-    match = re.search(rule.deviation_pattern or "", paragraph.text)
+    match = re.search(rule.deviation_pattern or "", _plain(paragraph.text))
     if match is None:
         return None
     # As a float: int() refuses a number of more than 4,300 digits.
     if rule.max_value is not None and float(match.group("value")) <= rule.max_value:
         return None
     return match.span("span") if "span" in match.groupdict() else match.span()
+
+
+def _later_figure_above_the_limit(rule: PlaybookRule, paragraph: Paragraph) -> bool:
+    """Whether a figure behind the first one of the paragraph deviates. Only the first is
+    ever replaced: a later one may belong to another sentence, so a person looks at it."""
+
+    if rule.kind != "replace_phrase" or rule.max_value is None:
+        return False
+    figures = list(re.finditer(rule.deviation_pattern or "", _plain(paragraph.text)))
+    return any(float(figure.group("value")) > rule.max_value for figure in figures[1:])
 
 
 def propose_changes(index: DocumentIndex, playbook: Playbook) -> Proposal:
@@ -187,11 +204,11 @@ def propose_changes(index: DocumentIndex, playbook: Playbook) -> Proposal:
     problems: list[str] = []
     for rule in playbook.rules:
         if rule.unless_pattern and any(
-            re.search(rule.unless_pattern, p.text) for p in index.paragraphs if p.supported
+            re.search(rule.unless_pattern, _plain(p.text)) for p in index.paragraphs if p.supported
         ):
             continue
         clause = re.compile(rule.clause_pattern)
-        matches = [p for p in index.paragraphs if p.supported and clause.search(p.text)]
+        matches = [p for p in index.paragraphs if p.supported and clause.search(_plain(p.text))]
         if not matches:
             continue
         if len(matches) > 1:
@@ -201,6 +218,12 @@ def propose_changes(index: DocumentIndex, playbook: Playbook) -> Proposal:
             )
             continue
         paragraph = matches[0]
+        if _later_figure_above_the_limit(rule, paragraph):
+            problems.append(
+                f"coverage gap {paragraph.text_hash}: rule {rule.rule_id}: paragraph "
+                f"{paragraph.index} holds a later figure above the limit of {rule.max_value}, "
+                "for which no change is proposed"
+            )
         span = _deviating_span(rule, paragraph)
         if span is None:
             continue

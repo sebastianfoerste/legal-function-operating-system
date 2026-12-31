@@ -1,7 +1,7 @@
 """A comment belongs to its matter.
 
 Comment ids are made for one matter: a written comment is numbered within its matter
-(``c-001``, ``c-002`` and so on), and a coverage gap is named after the unread content
+(``c-001``, ``c-002`` and so on), and a coverage gap is named after the content it reports
 (``cov-<digest>``), which two matters can share. The store keys a comment by its matter
 together with its id, and every read and write is scoped to the matter. Until 2026-11-30
 the key was the id alone, and the first comment on a second matter replaced the comment
@@ -639,7 +639,7 @@ def test_the_runbook_says_what_a_comment_is_keyed_by_and_what_a_lost_one_shows()
     assert (
         "- A comment belongs to its matter. Its id is made for that matter: a written "
         "comment is numbered within its matter (`c-001`, `c-002` and so on), and a coverage "
-        "gap is named after the unread content (`cov-<digest>`), which two matters can "
+        "gap is named after the content it reports (`cov-<digest>`), which two matters can "
         "share. The store keys a comment by its matter together with its id, so a comment on "
         "one matter never replaces a comment on another.\n"
     ) in versions

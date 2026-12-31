@@ -33,7 +33,7 @@ from models import AuditChainVerification, compute_audit_event_hash
 SCHEMA_VERSION = 2
 
 # A comment id is made for one matter: a written comment is numbered within its matter
-# (``c-001``, ``c-002``) and a coverage gap is named after the unread content
+# (``c-001``, ``c-002``) and a coverage gap is named after the content it reports
 # (``cov-<digest>``), which two matters can share. So the matter is part of the key. The
 # upgrade of a version 1 store creates the table from the same text.
 _COMMENTS_TABLE = """CREATE TABLE IF NOT EXISTS comments (

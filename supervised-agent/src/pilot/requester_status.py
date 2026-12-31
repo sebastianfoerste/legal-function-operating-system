@@ -17,7 +17,8 @@ says that the matter changed after the package was prepared. Where the delivery 
 nothing has to have changed in the matter, it names no cause: a package of a store
 written before 2026-11-30 whose approval has to be given again, and a matter that is held
 because the store lost one of its comments (ADR 0011, the note of 2026-11-30 on a
-delivery that ended without a change).
+delivery that ended without a change). A matter whose document was not read is a third
+case: until 2026-12-31 that did not hold a package.
 
 A matter can also be ``approved`` while ``prepare_delivery`` would be refused, so that no
 package can be prepared from the approval as the matter stands. The approval may no
@@ -25,10 +26,11 @@ longer count (a comment written, resolved or reopened after it, or another final
 approver), or it may never have allowed a package (a pilot scope hold applied when it was
 given, or a listed matter document is unchecked). Since 2026-11-30 ``approve`` refuses a
 matter in one of the last two cases, so only a store written before that day holds one
-(ADR 0010, note of 2026-11-30). The requester is then shown "In review"
-as well, and is not told that a package is being prepared. The explanation names no
-cause: the causes differ, some of them are internal to legal, and the sentence is true in
-every one (ADR 0011, note of 2026-11-24).
+(ADR 0010, note of 2026-11-30). A document that was not read holds the matter in the same
+way, and a store written before 2026-12-31 can hold one. The requester is then shown "In
+review" as well, and is not told that a package is being prepared. The explanation names
+no cause: the causes differ, some of them are internal to legal, and the sentence is true
+in every one (ADR 0011, note of 2026-11-24).
 
 In both cases a change to the state of a comment is final for the approval. Since
 2026-11-30 a comment that is put back into the state it had, resolved again or reopened
