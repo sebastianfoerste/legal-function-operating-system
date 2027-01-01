@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.4] - 2027-01-01
+
 ### Fixed
 
 - A JSON file in which one object gives a key more than once was read with the last value, and nothing said so. A contract with `"value_band": ">1m"` and, further down, `"value_band": "<50k"` needed one reviewer instead of four approvals up to the board, and `validate` called the file valid. Every command now refuses such a file with exit status 2 before anything is written, and the message names the place: `error: requests.json: request 2: the key 'value_band' is given more than once`. This holds for requests, a policy, share approvals, agreements, deals, capacity scenarios, service events, the outcome configuration, the intake questions and guidance, and each line of a message export, also where both values are the same. The agent registry and its actions file were refused before. `request-import` shows both values in its review, as before.
@@ -294,7 +296,8 @@ All notable changes to this project are recorded here. The format follows
 
 - The deterministic pipeline: intake, risk, priority, routing, SLA, approval matrix, external-counsel decision, escalation and board-pack export.
 
-[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/sebastianfoerste/legal-function-operating-system/compare/v0.5.0...v0.5.1
