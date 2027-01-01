@@ -159,6 +159,8 @@ The policy cannot be applied. Nothing was written.
 
 - Every key is required except `description`. A misspelled key is an error, not
   ignored, because a threshold you think you set would silently keep its default.
+- A key given twice in one object is an error, because only the last value would count. It
+  is reported before anything else is checked.
 - Every threshold must name one of the file's own `value_bands`.
 - The approval tiers must rise in order: Legal Ops Lead, then General Counsel, then
   the board note. `risk.medium_from` may not be above `risk.high_from`.
@@ -237,7 +239,9 @@ which is easier to review than the JSON. The format is described in
 Every problem in the file is reported with its place, for example
 `types.dpa.questions[1].show_if.field: "sub_processors" is asked later (questions[3])`,
 and nothing is written. A type your policy does not have, or a policy type with no
-questions, is a note. Keys that start with `x_` are ignored.
+questions, is a note. Keys that start with `x_` are ignored. A key given twice in one object
+is an error, here and in a guidance file, and its place is counted from 1:
+`types: dpa: question 2` is `types.dpa.questions[1]`.
 
 ## Guidance from legal on the intake page
 

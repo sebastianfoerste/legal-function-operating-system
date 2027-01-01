@@ -41,7 +41,6 @@ from legal_function_os.bundled import (
     not_utf8,
     parse_json,
     read_utf8,
-    repeated_keys,
 )
 from legal_function_os.canonical import UNPAIRED_SURROGATE, canonical_digest, canonical_problems
 from legal_function_os.policy import Policy, default_policy, policy_digest
@@ -236,23 +235,16 @@ def _load(path: str | None, bundled: str) -> tuple[Any, str]:
     if path == "-":
         raise AgentFileError("standard input", ["standard input is not read; save a file and pass its path"])
     try:
-        text = read_utf8(bundled_path(bundled) if path is None else path)
-        payload = parse_json(text)
-        # A suspended agent could otherwise be made active further down in the same object.
-        problems = repeated_keys(text)
+        return parse_json(read_utf8(bundled_path(bundled) if path is None else path)), source
     except OSError as exc:
-        reason = f"cannot read the file: {exc.strerror or exc}"
+        problems = [f"cannot read the file: {exc.strerror or exc}"]
     except UnicodeDecodeError as exc:
-        reason = f"cannot read the file: {not_utf8(exc)}"
+        problems = [f"cannot read the file: {not_utf8(exc)}"]
     except json.JSONDecodeError as exc:
-        reason = f"not valid JSON: {exc}"
+        problems = [f"not valid JSON: {exc}"]
     except JsonLimitError as exc:
-        reason = str(exc)
-    else:
-        if problems:
-            raise AgentFileError(source, problems)
-        return payload, source
-    raise AgentFileError(source, [reason]) from None
+        problems = exc.problems
+    raise AgentFileError(source, problems) from None
 
 
 def _envelope(

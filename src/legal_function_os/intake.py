@@ -42,7 +42,7 @@ class RequestInput:
 
 def _parse_json(text: str, source: str) -> Any:
     try:
-        return parse_json(text)
+        return parse_json(text, entry="request")
     except json.JSONDecodeError as exc:
         raise InputError(f"{source} is not valid JSON: {exc}") from None
     except JsonLimitError as exc:

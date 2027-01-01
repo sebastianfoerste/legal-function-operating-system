@@ -16,6 +16,7 @@ from legal_function_os.bundled import (
     MAX_DIGITS,
     MAX_NESTING,
     JsonLimitError,
+    RepeatedKeyError,
     bundled_path,
     check_limits,
     parse_json,
@@ -38,12 +39,15 @@ def nested(levels: int) -> str:
     return "[" * levels + "]" * levels
 
 
-# Two values that no supported version reads, and one that some versions do.
+# What no command reads in a JSON file, as the value of a key, and why.
 UNREADABLE = {
     "digits": ("9" * (MAX_DIGITS + 1), TOO_LONG),
     "minus": ("-" + "9" * (MAX_DIGITS + 1), TOO_LONG),
     "deep": (nested(100_000), TOO_DEEP),
     "deeper than some versions read": (nested(3_000), TOO_DEEP),
+    # The one value that every version reads: the last, and nothing says that there was another.
+    "repeated key": ('1, "x_note": 2', "the key 'x_note' is given more than once"),
+    "repeated key inside": ('{"a": 1, "b": {"c": 1, "c": 1}}', "x_note: b: the key 'c' is given more than once"),
 }
 # Every option that takes a JSON file: how the command names the file, and the command.
 READERS = {
@@ -131,17 +135,113 @@ class ReadingTests(unittest.TestCase):
 
     def test_every_pair_of_an_object_can_be_read(self) -> None:
         text = '[{"a": 1, "b": {"c": [1], "c": null}, "a": "\u00fc"}, {}]'
-        self.assertEqual(parse_json(text), [{"a": "\u00fc", "b": {"c": None}}, {}])
         value = parse_json(text, every_pair=True)
-        self.assertEqual(value, parse_json(text))
+        self.assertEqual(value, [{"a": "\u00fc", "b": {"c": None}}, {}])
         self.assertEqual([key for key, _value in value[0].items()], ["a", "b", "a"])
         self.assertEqual(json.dumps(value, ensure_ascii=False), text)
         # The value that another one under its key would hide is held to the limits as well.
         deep = f'{{"a": {nested(MAX_NESTING)}, "a": 1}}'
-        self.assertEqual(parse_json(deep), {"a": 1})
-        for read in (lambda: parse_json(deep, every_pair=True), lambda: repeated_keys(deep)):
+        for read in (lambda: parse_json(deep), lambda: parse_json(deep, every_pair=True), lambda: repeated_keys(deep)):
             with self.assertRaisesRegex(JsonLimitError, TOO_DEEP):
                 read()
+
+    def test_a_text_with_a_repeated_key_is_not_read_unless_every_pair_is_asked_for(self) -> None:
+        once = '[{"a": 1, "b": {"a": 1}}, {"a": 1}]'
+        self.assertEqual(parse_json(once), [{"a": 1, "b": {"a": 1}}, {"a": 1}])
+        self.assertIs(type(parse_json(once)[0]), dict)
+        # Keys are compared as they read, and the same value twice is no exception.
+        for text, problems in (
+            ('{"a": 1, "\\u0061": 1}', ["the key 'a' is given more than once"]),
+            ('[{}, {"a": [{"b": 1, "b": 2}]}]', ["request 2: a 1: the key 'b' is given more than once"]),
+        ):
+            with self.subTest(text), self.assertRaises(RepeatedKeyError) as caught:
+                parse_json(text, entry="request")
+            self.assertEqual(caught.exception.problems, problems)
+        # Many of them are all kept, and the message names the first five.
+        with self.assertRaises(RepeatedKeyError) as caught:
+            parse_json("[" + ", ".join(['{"a": 1, "a": 2}'] * 7) + "]")
+        self.assertEqual(len(caught.exception.problems), 7)
+        self.assertEqual(str(caught.exception).count("the key 'a'"), 5)
+        self.assertTrue(str(caught.exception).endswith("entry 5: the key 'a' is given more than once; and 2 more"))
+        self.assertTrue(str(RepeatedKeyError(*"abcde")).endswith("; e"))
+
+    def test_a_value_given_twice_lowers_no_approval(self) -> None:
+        # Until 0.5.3 the last one counted: one reviewer approved instead of four, up to the board.
+        request = {"id": "R-1", "title": "T", "type": "commercial_contract", "value_band": ">1m"}
+        policy = default_policy().to_dict()
+        approvals = '{"R-1": {"approved_by": "A", "approved_by": "B"}, "R-1": {}}'
+        with tempfile.TemporaryDirectory() as tmp:
+            path, out = Path(tmp) / "file.json", Path(tmp) / "out"
+            for argv, text, problems in (
+                (["triage", "--input"], json.dumps([{}, request])[:-2] + ', "value_band": "<50k"}]',
+                 ["request 2: the key 'value_band'"]),
+                (["triage", "--policy"],
+                 json.dumps(policy).replace('"board_note_from"', '"board_note_from": ">1m", "board_note_from"'),
+                 ["approval: the key 'board_note_from'"]),
+                (["board-pack", "--out", str(out), "--approvals"], approvals, ["the key 'R-1'"]),
+                (["dpa-review", "--out", str(out), "--input"], '[{"id": "D-1", "id": "D-2"}]',
+                 ["agreement 1: the key 'id'"]),
+                (["capacity", "--out", str(out), "--scenarios"], '[{}, {"name": "a", "name": "b"}]',
+                 ["scenario 2: the key 'name'"]),
+                (["--out", str(out), "--capacity-output", str(out), "--capacity-scenarios"],
+                 '[{}, {"name": "a", "name": "b"}]', ["scenario 2: the key 'name'"]),
+            ):
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(argv[0], problems=problems):
+                    code, stdout, stderr = run_cli([*argv, str(path)])
+                    self.assertEqual((code, stdout, out.exists()), (2, "", False))
+                    for problem in problems:
+                        self.assertIn(f"{path}: {problem} is given more than once", stderr)
+        text = json.dumps([request])[:-2] + ', "value_band": "<50k"}]'
+        with mock.patch("sys.stdin", io.StringIO(text)):
+            code, stdout, stderr = run_cli(["validate", "--input", "-"])
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn("standard input: request 1: the key 'value_band' is given more than once", stderr)
+
+    def test_the_place_of_a_repeated_key_is_readable_and_short(self) -> None:
+        twice = '{"a": 1, "a": 2}'
+        # A name that would write to the terminal or start a line of its own is spelled out.
+        for name, shown in (("x\x1b[2J", '"x\\u001b[2J"'), ("x\nerror: y", '"x\\nerror: y"'), ("x_note", "x_note")):
+            with self.subTest(name):
+                text = f"{{{json.dumps(name)}: {twice}}}"
+                self.assertEqual(repeated_keys(text), [f"{shown}: the key 'a' is given more than once"])
+        # Long names, deep down and many times: each problem would repeat all of them.
+        many = "[" + ", ".join([twice] * 1000) + "]"
+        for start, end in ((f'{{"{"n" * 1000}": ' * 400, "}" * 400), ("[" * 400, "]" * 400)):
+            with self.subTest(start[:5]):
+                problems = repeated_keys(start + many + end)
+                self.assertEqual(len(problems), 1000)
+                self.assertLess(max(map(len, problems)), 300)
+                self.assertIn("...", problems[0])  # a place that is cut says so
+
+    def test_a_caller_deep_in_the_stack_gets_an_answer_too(self) -> None:
+        text = '{"a":' * 480 + '{"b": 1, "b": 2}' + "}" * 480
+
+        def deeper(frames: int) -> str:
+            if frames:
+                return deeper(frames - 1)
+            with self.assertRaises(JsonLimitError) as caught:
+                parse_json(text)
+            return str(caught.exception)
+
+        self.assertIn("the key 'b' is given more than once", deeper(0))
+        self.assertIn(deeper(700), (TOO_DEEP, deeper(0)))
+
+    def test_a_command_that_lists_its_problems_gives_each_repeated_key_a_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "file.json"
+            path.write_text('{"x_a": 1, "x_a": 2, "x_b": 1, "x_b": 2}', encoding="utf-8")
+            for argv, where in (
+                (["policy", "show", "--policy"], ""),
+                (["agents", "show", "--registry"], ""),
+                (["intake-page", "--questions"], ""),
+                (["intake-page", "--guidance"], ""),
+                (["message-drafts", "--input"], "line 1: "),
+            ):
+                with self.subTest(argv):
+                    lines = run_cli([*argv, str(path)])[2].splitlines()
+                    for key in ("x_a", "x_b"):
+                        self.assertIn(f"error: {path}: {where}the key '{key}' is given more than once", lines)
 
     def test_every_command_names_the_file_and_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

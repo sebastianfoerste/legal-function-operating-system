@@ -28,7 +28,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from legal_function_os.bundled import JsonLimitError, parse_json
+from legal_function_os.bundled import JsonLimitError, RepeatedKeyError, parse_json
 from legal_function_os.canonical import canonical_digest, canonical_json, canonical_problems
 from legal_function_os.policy import Policy, default_policy, policy_digest
 from legal_function_os.rules import RULES_VERSION, decide
@@ -285,6 +285,8 @@ def _inspect(line: str) -> tuple[dict[str, Any] | None, list[str]]:
         item = parse_json(line)
     except json.JSONDecodeError as exc:
         return None, [f"not valid JSON: {exc.msg} (column {exc.colno})"]
+    except RepeatedKeyError:
+        item = json.loads(line)  # a record whose line is not its canonical text, as found below
     except JsonLimitError as exc:
         return None, [str(exc)]
     if not isinstance(item, dict):

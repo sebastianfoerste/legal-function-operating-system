@@ -302,7 +302,9 @@ class Tampering(unittest.TestCase):
             self.assertIn("2: not the canonical text", said(result))
         # A repeated key: a reader that keeps the first one sees another value.
         doubled = self.lines[1].replace('"kind":"intake"', '"kind":"forged","kind":"intake"')
-        self.assertIn("2: not the canonical text", said(self.verify([self.lines[0], doubled, *self.lines[2:]])))
+        result = self.verify([self.lines[0], doubled, *self.lines[2:]])
+        self.assertIn("2: not the canonical text", said(result))
+        self.assertEqual(len(result["problems"]), 1)  # the record is read, so the next one is checked
 
     def test_lines_that_are_no_record_are_named_and_never_end_in_a_traceback(self) -> None:
         for line, reason in (

@@ -442,7 +442,7 @@ def load_policy(path: str | None = None) -> Policy:
     except json.JSONDecodeError as exc:
         raise PolicyError(path, [f"not valid JSON: {exc}"]) from None
     except JsonLimitError as exc:
-        raise PolicyError(path, [str(exc)]) from None
+        raise PolicyError(path, exc.problems) from None
     return parse_policy(data, path)
 
 
