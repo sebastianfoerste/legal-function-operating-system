@@ -356,3 +356,16 @@ surrogate (half of a character, which cannot be written to a file), in `dependen
 depth. Warnings are a missing or unknown `type` and an empty input. A JSON file nested more
 than 500 levels deep, or with a whole number of more than 4,300 digits, is not read at all:
 the message names the file, with exit status 2.
+
+Neither is a JSON file in which one object gives a key more than once, also where both values
+are the same. Python would read the last value only, and a contract above 1m could pass as a
+small one. The message names the place:
+
+```text
+error: requests.json: request 2: the key 'value_band' is given more than once
+```
+
+This holds for every JSON file that a command reads, such as a policy, an approvals file or a
+deal. There is one exception: `request-import` shows both values in its review and copies
+neither where they differ. The MCP tools get values and not the text of a file, so they cannot
+see a repeated key.

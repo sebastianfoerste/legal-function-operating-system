@@ -187,9 +187,9 @@ def _json(payload: Any) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
-def _read_json(path: str, what: str) -> Any:
+def _read_json(path: str, what: str, entry: str = "entry") -> Any:
     try:
-        return parse_json(read_utf8(path))
+        return parse_json(read_utf8(path), entry=entry)
     except OSError as exc:
         raise _error(f"cannot read {what} {path}: {exc.strerror or exc}") from None
     except UnicodeDecodeError as exc:
@@ -573,7 +573,7 @@ def _validate(args: argparse.Namespace) -> int:
 
 
 def _load_dpa_documents(path: str) -> list[dict[str, Any]]:
-    documents = _read_json(path, "DPA documents")
+    documents = _read_json(path, "DPA documents", "agreement")
     problems = check_dpa_documents(documents)
     if problems:
         for problem in problems:

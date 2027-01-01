@@ -27,10 +27,22 @@ MAX_NESTING = 500
 _FIRST_TOO_LONG = 10**MAX_DIGITS
 _TOO_LONG = "has a whole number with too many digits to read"
 _TOO_DEEP = "nested too deeply to read"
+# How many of the problems the message of one error names; ``problems`` holds all of them.
+_NAMED = 5
 
 
 class JsonLimitError(ValueError):
-    """JSON that is not read although its syntax is right. The message says why."""
+    """JSON that is not read although its syntax is right. ``problems`` says why."""
+
+    def __init__(self, *problems: str) -> None:
+        more = f"; and {len(problems) - _NAMED} more" if len(problems) > _NAMED else ""
+        super().__init__("; ".join(problems[:_NAMED]) + more)
+        self.problems = list(problems)
+
+
+class RepeatedKeyError(JsonLimitError):
+    """An object of the JSON gives a key more than once. Python's reader would keep the last
+    value and drop the others without a word, so a contract above 1m could pass as a small one."""
 
 
 def decode_utf8(data: bytes) -> str:
@@ -101,15 +113,30 @@ class JsonObject(dict[str, Any]):
 
 
 def parse_json(
-    text: str, every_pair: bool = False, parse_float: Callable[[str], Any] | None = None
+    text: str,
+    every_pair: bool = False,
+    parse_float: Callable[[str], Any] | None = None,
+    entry: str = "entry",
 ) -> Any:
-    """The value of a JSON text, with ``every_pair`` its objects as JsonObject. ``parse_float``
-    is the one of ``json.loads``. Raises json.JSONDecodeError when the syntax is wrong and
-    JsonLimitError when it is right and the text is not read all the same."""
+    """The value of a JSON text. ``parse_float`` is the one of ``json.loads``.
+
+    Raises json.JSONDecodeError when the syntax is wrong and JsonLimitError when it is right
+    and the text is not read all the same. One reason is a key that an object gives more than
+    once (RepeatedKeyError, where ``entry`` names an item of a list, see ``repeated_keys``).
+    With ``every_pair`` that is no reason, and the objects are of the kind JsonObject.
+    """
+
+    repeated = False
+
+    def one_value_each(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        nonlocal repeated
+        item = dict(pairs)
+        repeated = repeated or len(item) < len(pairs)
+        return item
 
     try:
         value = json.loads(
-            text, object_pairs_hook=JsonObject if every_pair else None, parse_float=parse_float
+            text, object_pairs_hook=JsonObject if every_pair else one_value_each, parse_float=parse_float
         )
     except json.JSONDecodeError:
         raise
@@ -118,20 +145,23 @@ def parse_json(
     except ValueError:
         raise JsonLimitError(_TOO_LONG) from None
     check_limits(value)
+    if repeated:
+        raise RepeatedKeyError(*repeated_keys(text, entry))
     return value
 
 
-def repeated_keys(text: str) -> list[str]:
+def repeated_keys(text: str, entry: str = "entry") -> list[str]:
     """Each key that an object of a JSON text gives more than once, with the place of the
     object, as problems to print. The entries of a list are counted from 1 and named after it:
-    ``agent 2`` is the second one of ``agents``. Raises what ``parse_json`` raises."""
+    ``agent 2`` is the second one of ``agents``. Those of a list without a name are called
+    ``entry``. Raises what ``parse_json`` with ``every_pair`` raises."""
 
     problems: list[str] = []
 
     def look(value: Any, where: str) -> None:
         if isinstance(value, list):
             for number, inner in enumerate(value, start=1):
-                look(inner, f"{where.removesuffix('s') or 'entry'} {number}")
+                look(inner, f"{where.removesuffix('s') or entry} {number}")
         elif isinstance(value, dict):
             place = f"{where}: " if where else ""
             counts = Counter(key for key, _inner in value.items())

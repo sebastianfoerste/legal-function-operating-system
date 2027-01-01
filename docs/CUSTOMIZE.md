@@ -159,6 +159,8 @@ The policy cannot be applied. Nothing was written.
 
 - Every key is required except `description`. A misspelled key is an error, not
   ignored, because a threshold you think you set would silently keep its default.
+- A key given twice in one object is an error, because only the last value would count. It
+  is reported before anything else is checked.
 - Every threshold must name one of the file's own `value_bands`.
 - The approval tiers must rise in order: Legal Ops Lead, then General Counsel, then
   the board note. `risk.medium_from` may not be above `risk.high_from`.

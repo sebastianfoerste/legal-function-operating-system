@@ -182,7 +182,7 @@ def read_messages(text: str, source: str) -> list[Message]:
             problems.append(f"line {number}: not valid JSON: {exc.msg} (column {exc.colno})")
             continue
         except JsonLimitError as exc:
-            problems.append(f"line {number}: {exc}")
+            problems += [f"line {number}: {problem}" for problem in exc.problems]
             continue
         if not isinstance(item, dict):
             problems.append(f"line {number}: expected a JSON object (one message per line), got {_kind(item)}")

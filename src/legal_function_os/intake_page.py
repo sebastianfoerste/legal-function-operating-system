@@ -157,7 +157,7 @@ def load_intake_questions(path: str | None = None) -> tuple[Any, str]:
     except json.JSONDecodeError as exc:
         raise IntakeQuestionsError(source, [f"not valid JSON: {exc}"]) from None
     except JsonLimitError as exc:
-        raise IntakeQuestionsError(source, [str(exc)]) from None
+        raise IntakeQuestionsError(source, exc.problems) from None
 
 
 def _join(where: str, key: str) -> str:
@@ -724,7 +724,7 @@ def load_intake_guidance(path: str) -> tuple[Any, str]:
     except json.JSONDecodeError as exc:
         raise IntakeGuidanceError(path, [f"not valid JSON: {exc}"]) from None
     except JsonLimitError as exc:
-        raise IntakeGuidanceError(path, [str(exc)]) from None
+        raise IntakeGuidanceError(path, exc.problems) from None
 
 
 def guidance_digest(resource: dict[str, Any]) -> str:
