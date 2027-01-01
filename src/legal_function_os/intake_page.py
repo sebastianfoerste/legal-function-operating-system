@@ -873,7 +873,7 @@ def add_guidance(form: dict[str, Any], guidance: Any, source: str) -> dict[str, 
     types = [t["key"] for t in form["types"]]
     by_type: dict[str, list[dict[str, Any]]] = {}
     for index, resource in kept:
-        label = f"resources[{index}] ({resource['id']!r})"
+        label = f"resources[{index}] ({resource.get('id')!r})"
         if "type" not in resource:
             check.notes.append(f"{label} has no type, so the page does not show it")
         elif resource["type"] not in types:

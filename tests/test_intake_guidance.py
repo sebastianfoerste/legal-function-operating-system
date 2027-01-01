@@ -250,6 +250,14 @@ class GuidanceFileTests(unittest.TestCase):
             self.assertEqual(problems(guidance(item)), [f"resources[0].approval.by: {message}"])
             self.assertEqual(problems(guidance(name=value)), [f"name: {message}"])
 
+    def test_a_resource_without_an_id_is_named(self) -> None:
+        # Until 0.5.3 this ended in a KeyError, also for a type the policy does not have.
+        for changes in ({}, {"type": "no_such_type"}):
+            item = resource(**changes)
+            del item["id"]
+            with self.subTest(changes):
+                self.assertEqual(problems(guidance(item)), ["resources[0].id: missing"])
+
     def test_a_text_that_reads_empty_is_blank(self) -> None:
         # Spaces, format characters and the other characters that draw nothing: the page
         # would show an empty heading or "records that  reviewed this text".
