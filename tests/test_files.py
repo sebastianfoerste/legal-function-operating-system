@@ -206,10 +206,13 @@ class ReadingTests(unittest.TestCase):
                 text = f"{{{json.dumps(name)}: {twice}}}"
                 self.assertEqual(repeated_keys(text), [f"{shown}: the key 'a' is given more than once"])
         # Long names, deep down and many times: each problem would repeat all of them.
-        deep = f'{{"{"n" * 1000}": ' * 400 + "[" + ", ".join([twice] * 1000) + "]" + "}" * 400
-        problems = repeated_keys(deep)
-        self.assertEqual(len(problems), 1000)
-        self.assertLess(max(map(len, problems)), 300)
+        many = "[" + ", ".join([twice] * 1000) + "]"
+        for start, end in ((f'{{"{"n" * 1000}": ' * 400, "}" * 400), ("[" * 400, "]" * 400)):
+            with self.subTest(start[:5]):
+                problems = repeated_keys(start + many + end)
+                self.assertEqual(len(problems), 1000)
+                self.assertLess(max(map(len, problems)), 300)
+                self.assertIn("...", problems[0])  # a place that is cut says so
 
     def test_a_caller_deep_in_the_stack_gets_an_answer_too(self) -> None:
         text = '{"a":' * 480 + '{"b": 1, "b": 2}' + "}" * 480

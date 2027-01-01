@@ -367,5 +367,5 @@ error: requests.json: request 2: the key 'value_band' is given more than once
 
 This holds for every JSON file that a command reads, such as a policy, an approvals file or a
 deal. There is one exception: `request-import` shows both values in its review and copies
-neither where they differ. The MCP tools get values and not the text of a file, so they cannot
-see a repeated key.
+neither where they differ; an empty one counts as not given. The MCP tools get values and not
+the text of a file, so they cannot see a repeated key.

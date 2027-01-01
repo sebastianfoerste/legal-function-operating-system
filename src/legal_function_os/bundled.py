@@ -31,8 +31,8 @@ _TOO_LONG = "has a whole number with too many digits to read"
 _TOO_DEEP = "nested too deeply to read"
 # How many of the problems the message of one error names; ``problems`` holds all of them.
 _NAMED = 5
-# How many characters of the place of an object they name, so that a file with long names deep
-# down gives no message of many megabytes.
+# How many characters of the place of an object they name, so that long names and many levels
+# are not repeated in full in every problem.
 _MAX_PLACE = 200
 
 
@@ -159,11 +159,14 @@ def repeated_keys(text: str, entry: str = "entry") -> list[str]:
     """Each key that an object of a JSON text gives more than once, with the place of the
     object, as problems to print. The entries of a list are counted from 1 and named after it:
     ``agent 2`` is the second one of ``agents``. Those of a list without a name are called
-    ``entry``. Raises what ``parse_json`` with ``every_pair`` raises."""
+    ``entry``. Only the last value of a repeated key is looked into. Raises what ``parse_json``
+    with ``every_pair`` raises."""
 
     problems: list[str] = []
 
     def look(value: Any, where: str) -> None:
+        if len(where) > _MAX_PLACE:
+            where = where[:_MAX_PLACE] + "..."
         if isinstance(value, list):
             for number, inner in enumerate(value, start=1):
                 look(inner, f"{where.removesuffix('s') or entry} {number}")
@@ -172,7 +175,7 @@ def repeated_keys(text: str, entry: str = "entry") -> list[str]:
             counts = Counter(key for key, _inner in value.items())
             problems.extend(f"{place}the key {key!r} is given more than once" for key in value if counts[key] > 1)
             for key in value:
-                look(value[key], f"{place}{quoted(key)}"[:_MAX_PLACE])
+                look(value[key], f"{place}{quoted(key)}")
 
     try:
         look(parse_json(text, every_pair=True), "")
