@@ -239,7 +239,9 @@ which is easier to review than the JSON. The format is described in
 Every problem in the file is reported with its place, for example
 `types.dpa.questions[1].show_if.field: "sub_processors" is asked later (questions[3])`,
 and nothing is written. A type your policy does not have, or a policy type with no
-questions, is a note. Keys that start with `x_` are ignored.
+questions, is a note. Keys that start with `x_` are ignored. A key given twice in one object
+is an error, here and in a guidance file, and its place is counted from 1:
+`types: dpa: question 2` is `types.dpa.questions[1]`.
 
 ## Guidance from legal on the intake page
 

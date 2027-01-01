@@ -209,11 +209,11 @@ def _read_log(path: str, what: str) -> str:
         raise _error(f"cannot read {what} {path}: {not_utf8(exc)}") from None
 
 
-def _read_side_input(path: str, what: str) -> Any:
+def _read_side_input(path: str, what: str, entry: str = "entry") -> Any:
     """A JSON file of the all-in-one command other than the requests and the policy."""
 
     try:
-        return parse_json(read_utf8(path))
+        return parse_json(read_utf8(path), entry=entry)
     except UnicodeDecodeError as exc:
         reason = f"{path}: {not_utf8(exc)}"
     except JsonLimitError as exc:
@@ -611,7 +611,7 @@ def _capacity(args: argparse.Namespace) -> int:
     scenarios_path = _demo_default(args, "--scenarios", args.scenarios, "capacity_scenarios.json")
     policy = _load_policy(args.policy)
     requests, _ = _load_valid_requests(args.input, policy)
-    scenarios = _read_json(scenarios_path, "capacity scenarios")
+    scenarios = _read_json(scenarios_path, "capacity scenarios", "scenario")
     simulation = _build(
         build_capacity_simulation, "capacity simulation", requests, scenarios, policy
     )
@@ -1282,7 +1282,7 @@ def _legacy_main(argv: list[str]) -> int:
         if args.approvals == "" or (args.approvals and args.shared_space_output):
             approvals = _load_approvals(args.approvals)
         if args.capacity_scenarios:
-            scenarios = _read_side_input(args.capacity_scenarios, "capacity simulation")
+            scenarios = _read_side_input(args.capacity_scenarios, "capacity simulation", "scenario")
             simulation = _build(
                 build_capacity_simulation,
                 "capacity simulation",

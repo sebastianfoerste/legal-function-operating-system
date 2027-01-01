@@ -18,6 +18,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from legal_function_os.visible_text import quoted
+
 DATA_PACKAGE = "legal_function_os.data"
 # Python's JSON reader gives up on a text that breaks no rule of the syntax when a whole
 # number has more than 4,300 digits or the values are nested too deeply. How deep is too deep
@@ -29,6 +31,9 @@ _TOO_LONG = "has a whole number with too many digits to read"
 _TOO_DEEP = "nested too deeply to read"
 # How many of the problems the message of one error names; ``problems`` holds all of them.
 _NAMED = 5
+# How many characters of the place of an object they name, so that a file with long names deep
+# down gives no message of many megabytes.
+_MAX_PLACE = 200
 
 
 class JsonLimitError(ValueError):
@@ -167,9 +172,12 @@ def repeated_keys(text: str, entry: str = "entry") -> list[str]:
             counts = Counter(key for key, _inner in value.items())
             problems.extend(f"{place}the key {key!r} is given more than once" for key in value if counts[key] > 1)
             for key in value:
-                look(value[key], f"{place}{key}")
+                look(value[key], f"{place}{quoted(key)}"[:_MAX_PLACE])
 
-    look(parse_json(text, every_pair=True), "")
+    try:
+        look(parse_json(text, every_pair=True), "")
+    except RecursionError:  # the caller is deep in the stack itself
+        raise JsonLimitError(_TOO_DEEP) from None
     return problems
 
 

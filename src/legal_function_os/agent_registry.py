@@ -244,7 +244,7 @@ def _load(path: str | None, bundled: str) -> tuple[Any, str]:
         problems = [f"not valid JSON: {exc}"]
     except JsonLimitError as exc:
         problems = exc.problems
-    raise AgentFileError(source, problems)
+    raise AgentFileError(source, problems) from None
 
 
 def _envelope(
