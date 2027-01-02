@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: proposed 2026-10-20, decided 2026-11-18
+- Amended: 2027-01-02: a reviewed document was opened in Word, and the item on Word display
+  says so. The decision is unchanged.
 - Answers owner decision 4 in `docs/research/adaptation-plan.md` (Python-Redlines).
 
 ## Context
@@ -104,7 +106,10 @@ Python-Redlines is not adopted.
   file. It is a dated record and is not regenerated; a fresh rehearsal shows the
   per-change labels.
 - Word display was not checked here; step 5 of the case study (open the reviewed
-  documents in Word) stays with a person who has Word.
+  documents in Word) stays with a person who has Word. Added on 2027-01-02: a person did
+  it that day with one synthetic contract in Microsoft 365 on Windows, and the seven
+  tracked changes showed as intended. The
+  [case study](../../supervised-agent/docs/pilot/CASE_STUDY.md) has the result.
 - Tests: `supervised-agent/tests/test_docx_redline.py` (per-change marks, unchanged
   single-mark output, `w:ins`/`w:del`/`w:delText` markup, checked and XML-safe marks),
   `supervised-agent/tests/test_pilot_workflow.py` (the deciding role and decision time
