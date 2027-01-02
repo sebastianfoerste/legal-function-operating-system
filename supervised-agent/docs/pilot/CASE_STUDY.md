@@ -37,6 +37,8 @@ The end-to-end rehearsal runs three scripted scenarios with synthetic participan
 
 The reviewed documents were read back by two independent DOCX readers, pandoc and Apple's text importer, and the review room and a rendered customer package were inspected in a browser against a running server.
 
+On 2027-01-02 a person opened one reviewed document in Microsoft 365 on Windows and compared it with a list of what to expect. It was a synthetic contract of two pages made for this check, with headings, an automatically lettered list, a table, a page header and footer and empty paragraphs, and it had gone through the workflow to its delivery package with the code of v0.5.4. Word opened it without reporting a problem. The seven tracked changes showed as listed, each with its simulated local role and its date. "Accept all" gave the reviewed wording and "Reject all" the customer draft. This was a check of the display in one version of Word, not of the wording, and no part of the trial. The contract is not kept in the repository.
+
 ## What it does not show
 
 - **No outcome.** Times and effort in the rehearsal are scripted. They demonstrate that the measures compute and that delay is attributed separately to the requester, to each reviewer role and to the software. They support no statement about time saved. The baseline has not been collected.
@@ -53,6 +55,6 @@ Ready for a supervised trial. Before any wider claim:
 2. Have the legal team review and approve the playbook rules and fallback positions.
 3. Collect the baseline with the method in `examples/pilot/measurement-plan.json`.
 4. Run the three scenarios with the named participants, then eligible matters within the charter, on synthetic or expressly approved material only.
-5. Open reviewed documents in Microsoft Word and confirm the tracked changes read as intended.
+5. Open reviewed documents in Microsoft Word and confirm the tracked changes read as intended. Done for one synthetic contract on 2027-01-02 (see above), and to be repeated with the documents of the trial.
 6. Hold the retrospective in [RETROSPECTIVE.md](RETROSPECTIVE.md), Part B, and decide against the acceptance criteria in the charter.
 7. Put the identity controls in place before any use with real matters.
